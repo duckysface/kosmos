@@ -115,6 +115,19 @@ class TestDesignPackage(unittest.TestCase):
         self.assertIn("kosmos design audit", lint["settings"]["kosmos"]["note"])
         self.assertEqual(lint["settings"]["kosmos"]["components"]["Button"]["variant"], ["primary", "ghost"])
 
+    def test_lint_override_disables_both_rules_in_components(self):
+        off = build_lint(self.ds, PRESET_A)["overrides"][0]
+        self.assertEqual(off["files"], ["components/**"])
+        self.assertEqual(off["rules"], {"no-restricted-imports": "off", "react/forbid-elements": "off"})
+
+    def test_report_warns_when_contrast_unavailable(self):
+        toks = {"color": {"a": {"$type": "color", "$value": "#ffffff"}}}
+        tf = self.tmp / "nokosmos.json"
+        write(tf, json.dumps(toks))
+        r = run(["package", self.ds, "--tokens", tf])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("matrice de contraste non calculée", r.stdout)
+
     def test_doc_checks(self):
         found = check_doc(self.ds, PRESET_A)
         ids = {f.rule for f in found}

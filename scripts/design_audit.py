@@ -24,7 +24,8 @@ from design_check import BLOCK, RULES, WARN, check_all  # noqa: E402
 from design_dtcg import (build_css, build_kotlin, build_swift, build_tailwind, contrast_matrix,  # noqa: E402
                          load, validate)
 from design_tokens import cluster_colors, scan_styles, to_dtcg  # noqa: E402
-from design_package import build_index, build_lint, build_manifest, check_doc, render_report  # noqa: E402
+from design_package import (build_index, build_lint, build_manifest, check_doc, contrast_error,  # noqa: E402
+                            render_report)  # noqa: E402
 from foundations import guard_source, looks_like_design_export  # noqa: E402
 
 SKILL = HERE.parent
@@ -322,7 +323,9 @@ def cmd_package(args):
     outputs = {"components/index.js": build_index(ds),
                "manifest.json": json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
                "adherence.oxlintrc.json": json.dumps(lint, ensure_ascii=False, indent=2) + "\n"}
-    print(render_report(ds, manifest, findings, list(outputs)))
+    reason = contrast_error(tokens)
+    warnings = [f"matrice de contraste non calculée (contrast: [] dans le manifest) : {reason}"] if reason else []
+    print(render_report(ds, manifest, findings, list(outputs), warnings))
     if args.write:
         for rel, text in outputs.items():
             _write(ds / rel, text)

@@ -197,6 +197,15 @@ def resolve_namespace(ds, tokens, namespace=None):
     return str(_package_json(Path(ds)).get("name") or Path(ds).resolve().name)
 
 
+def contrast_error(tokens):
+    """Motif pour lequel la matrice de contraste n'a pas pu être calculée, ou None."""
+    try:
+        contrast_matrix(tokens)
+    except (ValueError, KeyError) as e:
+        return str(e) or e.__class__.__name__
+    return None
+
+
 def build_manifest(ds, tokens, namespace=None):
     ds = Path(ds)
     themes = _ext(tokens).get("theme", [])
@@ -261,7 +270,7 @@ def build_lint(ds, tokens):
                           "message": "Prop ou valeur non déclarée dans %s." % c["dts"].name})
     return {"$schema": "./node_modules/oxlint/configuration_schema.json", "plugins": ["react", "import"],
             "rules": rules,
-            "overrides": [{"files": ["components/**"], "rules": {"no-restricted-imports": "off"}}],
+            "overrides": [{"files": ["components/**"], "rules": {"no-restricted-imports": "off", "react/forbid-elements": "off"}}],
             "settings": {"kosmos": {
                 "note": "oxlint n'exprime pas les contrôles par regex : `kosmos design audit` applique les "
                         "contrôles listés sous « adherence » (tous en erreur).",
@@ -370,7 +379,7 @@ def check_doc(ds, tokens, namespace=None):
 
 # --- rapport --------------------------------------------------------------------------------------------------
 
-def render_report(ds, manifest, findings, planned):
+def render_report(ds, manifest, findings, planned, warnings=()):
     lines = ["Paquet design system — %s" % Path(ds).resolve().name, "",
              "Résumé : %d composant(s), %d token(s), %d point(s) de départ, %d carte(s), %d constat(s) %s"
              % (len(manifest["components"]), len(manifest["tokens"]), len(manifest["startingPoints"]),
@@ -380,5 +389,6 @@ def render_report(ds, manifest, findings, planned):
              "Constats :"]
     lines += ["  %s %s %s%s" % (f.level, f.rule, f.message, " (%s)" % f.where if f.where else "")
               for f in findings] or ["  aucun"]
+    lines += [x for w in warnings for x in ("", "Avertissement : " + w)]
     lines += ["", "À écrire avec --write :"] + ["  %s" % p for p in planned]
     return "\n".join(lines)
