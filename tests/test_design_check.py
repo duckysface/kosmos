@@ -1,0 +1,133 @@
+#!/usr/bin/env python3
+"""Tests : règles d'audit design (design_check). Stdlib uniquement.
+
+    python tests/test_design_check.py
+"""
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+
+from design_check import check_all, check_computed, check_files  # noqa: E402
+from design_dtcg import build_css, load  # noqa: E402
+from design_tokens import scan_styles  # noqa: E402
+
+PRESET_A = ROOT / "templates" / "design" / "presets" / "famille-a.tokens.json"
+
+
+def write(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w", encoding="utf-8", newline="") as f:
+        f.write(text)
+
+
+class TestDesignCheck(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        tmp = Path(tempfile.mkdtemp())
+        cls.addClassCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        cls.broken, cls.clean, cls.geist_only, cls.misc = (tmp / n for n in ("broken", "clean", "geist", "misc"))
+        write(cls.broken / "index.html",
+              '<!doctype html>\n<html>\n<head><meta name="viewport" content="width=device-width, user-scalable=no">'
+              '</head>\n<body>\n<img src=a.png>\n<div onClick="go()">Aller</div>\n</body>\n</html>\n')
+        write(cls.broken / "style.css",
+              "a { outline:none; transition: all .6s; font-family: Inter, sans-serif;\n"
+              "  background: linear-gradient(#7c3aed, #06b6d4); font-size: 10px; color: var(--ghost); }\n")
+        write(cls.broken / "écran.css", "/* écran */\r\na { color: #222; }\r\nb { outline: none; }\r\n")
+
+        css = build_css(load(PRESET_A))
+        write(cls.clean / "tokens" / "tokens.css", css)
+        write(cls.clean / "index.html",
+              '<!doctype html>\n<html lang="fr">\n<head><meta name="viewport" content="width=device-width">'
+              "<style>:focus-visible { box-shadow: var(--focus-ring); }\n"
+              "@media (prefers-reduced-motion: reduce) { * { transition: none; } }</style></head>\n"
+              '<body><button type="button">Valider</button></body>\n</html>\n')
+
+        write(cls.geist_only / "a.css", "body { font-family: 'Geist', system-ui, sans-serif; }\n")
+
+        write(cls.misc / "a.css",
+              ".ok { color: var(--x, #333); }\n"
+              ".low { color: #999; background: #fff; }\n"
+              ".glow { box-shadow: 0 0 40px #8b5cf6; }\n.soft { box-shadow: 0 1px 2px rgba(0,0,0,.2); }\n"
+              ".bounce { transition: transform 200ms cubic-bezier(.34,1.56,.64,1); }\n"
+              ".layout { transition: width 200ms ease; }\n.zero { transform: scale(0); }\n"
+              ".tag { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; }\n"
+              ".blue { background: linear-gradient(#1d4ed8, #0ea5e9); }\n")
+        write(cls.misc / "b.html",
+              '<html lang="fr"><body><button>🚀 Go</button><input type="email" id="e">\n'
+              '<label for="p">Mot</label><input id="p" type="text"><input aria-label="x" type="password" autocomplete="off">\n'
+              "<div role=\"button\" onClick=\"x()\">ok</div></body></html>\n")
+
+    def ids(self, root, fn=check_all):
+        return {f.rule for f in fn(root)}
+
+    def test_broken_fixture_rules(self):
+        ids = self.ids(self.broken)
+        for r in ("A11Y-ZOOM", "A11Y-IMG-ALT", "A11Y-DIV-CLICK", "A11Y-LANG", "A11Y-OUTLINE", "MOTION-ALL",
+                  "MOTION-LONG", "SLOP-FONT", "SLOP-VIOLET-GRADIENT", "G09-SMALL", "G05-UNDEFINED", "G03-FOCUS"):
+            self.assertIn(r, ids)
+
+    def test_clean_fixture_has_no_blocker(self):
+        self.assertEqual([f for f in check_all(self.clean) if f.level == "❌"], [])
+
+    def test_clean_fixture_with_tokens_has_no_blocker(self):
+        self.assertEqual([f for f in check_all(self.clean, PRESET_A) if f.level == "❌"], [])
+
+    def test_sorted_blockers_first(self):
+        levels = [f.level for f in check_all(self.broken)]
+        self.assertEqual(levels, sorted(levels, key=lambda lv: 0 if lv == "❌" else 1))
+
+    def test_crlf_and_accents_location(self):          # point d'attention 5
+        f = next(f for f in check_all(self.broken) if f.where.startswith("écran.css"))
+        self.assertEqual(f.where, "écran.css:3")
+
+    def test_geist_is_not_slop(self):
+        self.assertNotIn("SLOP-FONT", self.ids(self.geist_only, check_files))
+
+    def test_pair_contrast_without_tokens(self):
+        f = next(f for f in check_all(self.misc) if f.rule == "G01-CONTRAST")
+        self.assertEqual(f.level, "❌")
+        self.assertIn("#999999", f.message)
+        self.assertIn("#ffffff", f.message)
+        self.assertEqual(f.where, "a.css:2")
+
+    def test_fallback_var_is_not_undefined(self):
+        s = scan_styles(self.misc)
+        self.assertIn("--x", s["undefined_vars"])
+        self.assertNotIn("G05-UNDEFINED", {f.rule for f in check_computed(s, None, self.misc)})
+
+    def test_token_contrast_failure_is_blocker(self):
+        tokens = load(PRESET_A)
+        tokens["role"]["text"]["muted"]["$value"] = "#222222"
+        tokens["role"]["border"]["field"]["$value"] = "#111111"
+        found = {f.rule for f in check_computed(scan_styles(self.clean), tokens, self.clean)}
+        self.assertTrue({"G01-CONTRAST", "G02-FIELD"} <= found)
+
+    def test_slop_and_motion_rules(self):
+        by_rule = {}
+        for f in check_files(self.misc):
+            by_rule.setdefault(f.rule, []).append(f.where)
+        self.assertEqual(by_rule["SLOP-GLOW"], ["a.css:3"])          # l'ombre douce n'est pas signalée
+        self.assertEqual(by_rule["SLOP-BOUNCE"], ["a.css:5"])
+        self.assertEqual(by_rule["MOTION-LAYOUT"], ["a.css:6"])
+        self.assertEqual(by_rule["MOTION-SCALE0"], ["a.css:7"])
+        self.assertNotIn("SLOP-VIOLET-GRADIENT", by_rule)            # bleu/cyan : hors 270-330°
+        self.assertIn("SLOP-EMOJI-ICON", by_rule)
+
+    def test_small_text_exemption_for_tracked_caps(self):
+        self.assertNotIn("a.css:8", {f.where for f in check_all(self.misc) if f.rule == "G09-SMALL"})
+
+    def test_label_and_autocomplete(self):
+        found = {(f.rule, f.where) for f in check_files(self.misc)}
+        self.assertIn(("A11Y-AUTOCOMPLETE", "b.html:1"), found)
+        self.assertIn(("A11Y-LABEL", "b.html:1"), found)               # l'email n'a ni label ni aria-label
+        self.assertNotIn(("A11Y-LABEL", "b.html:2"), found)
+        self.assertFalse([f for f in check_files(self.misc) if f.rule == "A11Y-DIV-CLICK"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,496 @@
+#!/usr/bin/env python3
+"""Règles d'audit design : accessibilité, anti-« bouillie IA », motion et garde-fous du système. Stdlib uniquement.
+
+    python scripts/design_check.py <dossier> [--tokens fichier.tokens.json] [--json]
+
+Deux familles de règles :
+  - règles regex (`RULES`, `check_files`) : un constat par occurrence, avec `chemin/relatif:ligne` ;
+  - garde-fous calculés (`check_computed`) : contraste, focus, variables, couverture, échelles, texte trop petit.
+`check_all` fusionne les deux et trie les ❌ (bloquants pour la livraison design) avant les ⚠️.
+Sources reformulées : web-design-guidelines (a11y), emil-design-eng (motion), impeccable et
+design-taste-frontend (anti-slop). Voir NOTICE.md.
+"""
+import json
+import math
+import re
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable, Optional
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from design_color import contrast, parse_color, to_hex, to_oklab  # noqa: E402
+from design_tokens import (STYLE_EXT, _FUNC, _HEX, _LEN, _VAR_ONLY, _read, _style_files,  # noqa: E402
+                           _to_px, resolve_var, scan_styles)
+
+BLOCK = "❌"
+WARN = "⚠️"
+MAX_PER_RULE_FILE = 50
+WEB_EXT = {".html", ".htm", ".jsx", ".tsx", ".vue", ".svelte", ".astro", ".js", ".ts"}
+MARKUP_EXT = {".html", ".htm"}
+FONT_BLACKLIST = {"inter", "roboto", "open sans", "lato", "montserrat", "poppins", "space grotesk",
+                  "plus jakarta sans", "outfit", "instrument sans", "instrument serif", "fraunces",
+                  "ibm plex sans"}
+LAYOUT_PROPS = ("width", "height", "top", "left", "margin", "padding")
+_WEBDESIGN = "web-design-guidelines"
+_EMIL = "emil-design-eng"
+_SLOP = "impeccable, design-taste-frontend"
+_KOSMOS = "kosmos"
+_NUMB = r"(-?(?:\d+\.?\d*|\.\d+))"
+_TAG = r"(?:=>|[^>])*"
+_EMOJI = re.compile("[\U0001F300-\U0001FAFF☀-➿⭐⭕️]")
+
+
+@dataclass
+class Finding:
+    rule: str
+    level: str          # "❌" | "⚠️"
+    category: str       # "a11y" | "slop" | "motion" | "systeme"
+    message: str
+    where: str          # "chemin/relatif:ligne" ou ""
+    source: str
+
+
+@dataclass
+class Rule:
+    id: str
+    level: str
+    category: str
+    pattern: "re.Pattern"
+    exts: set
+    message: str
+    source: str
+    test: Optional[Callable] = None   # test(match, texte) -> bool : confirme (ou écarte) une occurrence
+
+
+# --- aides ----------------------------------------------------------------------------------------------------
+
+def _line_of(text, pos):
+    return text.count("\n", 0, pos) + 1
+
+
+def _line_text(text, pos):
+    a = text.rfind("\n", 0, pos) + 1
+    b = text.find("\n", pos)
+    return text[a:b if b >= 0 else len(text)]
+
+
+def _attr(tag, name):
+    m = re.search(r"(?<![\w-])" + name + r"\s*=\s*(?:\"([^\"]*)\"|'([^']*)'|\{?([^\s>}]+))", tag, re.I)
+    return next((g for g in m.groups() if g is not None), None) if m else None
+
+
+def _chroma_hue(color_text):
+    c = parse_color(color_text)
+    if c is None:
+        return None
+    _, a, b = to_oklab(c[:3])
+    return math.hypot(a, b), math.degrees(math.atan2(b, a)) % 360
+
+
+def _colors_in(text):
+    return [m.group(0) for rx in (_HEX, _FUNC) for m in rx.finditer(text)]
+
+
+def _split_top(text, sep=","):
+    out, depth, cur = [], 0, []
+    for ch in text:
+        depth += (ch == "(") - (ch == ")")
+        if ch == sep and depth == 0:
+            out.append("".join(cur))
+            cur = []
+        else:
+            cur.append(ch)
+    out.append("".join(cur))
+    return out
+
+
+def _layer_lengths(layer):
+    bare = re.sub(r"(?:rgba?|hsla?)\([^()]*\)|#[0-9a-fA-F]{3,8}\b", " ", layer)
+    return [_to_px(n, u or None) for n, u in
+            re.findall(r"(?<![\w.#-])" + _NUMB + r"(px|rem|em)?(?![\w%.-])", bare)]
+
+
+# --- tests contextuels des règles ----------------------------------------------------------------------------
+
+def _t_div_click(m, text):
+    tag = m.group(0)
+    return re.search(r"\bonclick\s*=", tag, re.I) is not None and not re.search(r"\brole\s*=", tag, re.I)
+
+
+def _t_outline(m, text):
+    return ":focus-visible" not in text
+
+
+def _t_lang(m, text):
+    return not re.search(r"\blang\s*=", m.group(0), re.I)
+
+
+def _t_autocomplete(m, text):
+    tag = m.group(0)
+    kind = (_attr(tag, "type") or "").lower()
+    return kind in ("email", "password", "tel") and not re.search(r"\bautocomplete\s*=", tag, re.I)
+
+
+def _t_label(m, text):
+    tag = m.group(0)
+    if (_attr(tag, "type") or "").lower() in ("hidden", "submit", "button", "reset", "image"):
+        return False
+    if re.search(r"\baria-label(?:ledby)?\s*=", tag, re.I):
+        return False
+    ident = _attr(tag, "id")
+    if ident and re.search(r"(?:\bfor|\bhtmlFor)\s*=\s*[\"'{]*" + re.escape(ident) + r"(?![\w-])", text):
+        return False
+    return "<label" not in _line_text(text, m.start()).lower()
+
+
+def _t_long(m, text):
+    decl = m.group(0)
+    if re.search(r"modal|drawer|toast", decl, re.I):
+        return False
+    for seg in _split_top(decl.split(":", 1)[1]):
+        d = re.search(r"(?<![\w.-])" + _NUMB + r"(ms|s)(?![\w-])", seg)
+        if d and float(d.group(1)) * (1000 if d.group(2) == "s" else 1) > 500:
+            return True
+    return False
+
+
+def _t_layout(m, text):
+    for seg in _split_top(m.group(0).split(":", 1)[1]):
+        words = re.findall(r"[a-z-]+", seg.strip().lower())
+        if words and any(words[0] == p or words[0].startswith(p + "-") for p in LAYOUT_PROPS):
+            return True
+    return False
+
+
+def _t_font(m, text):
+    families = _split_top(m.group(1))
+    return families[0].strip().strip("\"'").strip().lower() in FONT_BLACKLIST
+
+
+def _t_violet(m, text):
+    for c in _colors_in(m.group(0)):
+        ch = _chroma_hue(c)
+        if ch and ch[0] > 0.08 and 270 <= ch[1] <= 330:
+            return True
+    return False
+
+
+def _t_glow(m, text):
+    for layer in _split_top(m.group(1)):
+        lens = _layer_lengths(layer)
+        if len(lens) >= 3 and lens[2] >= 24:
+            for c in _colors_in(layer):
+                ch = _chroma_hue(c)
+                if ch and ch[0] >= 0.1:
+                    return True
+    return False
+
+
+def _t_emoji(m, text):
+    return _EMOJI.search(m.group(2)) is not None
+
+
+def _t_bounce(m, text):
+    return float(m.group(1)) > 1 or float(m.group(2)) > 1
+
+
+def _rx(p, flags=re.I):
+    return re.compile(p, flags)
+
+
+RULES = [
+    Rule("A11Y-ZOOM", BLOCK, "a11y", _rx(r"user-scalable\s*=\s*(?:no|0)\b|maximum-scale\s*=\s*1(?:\.0*)?(?![\d.])"),
+         WEB_EXT, "Zoom bloqué par le viewport : l'utilisateur doit pouvoir agrandir la page.", _WEBDESIGN),
+    Rule("A11Y-PASTE", BLOCK, "a11y", _rx(r"on-?paste\s*=\s*(?:\{[^}]*?|\"[^\"]*?|'[^']*?)preventDefault"),
+         WEB_EXT, "Collage interdit dans un champ : laisser coller (mots de passe, codes).", _WEBDESIGN),
+    Rule("A11Y-IMG-ALT", WARN, "a11y", _rx(r"<img\b(?![^>]*\balt\s*=)" + _TAG + ">"),
+         WEB_EXT, "Image sans attribut alt (alt=\"\" si elle est décorative).", _WEBDESIGN),
+    Rule("A11Y-DIV-CLICK", WARN, "a11y", _rx(r"<(?:div|span)\b" + _TAG + ">"),
+         WEB_EXT, "div/span cliquable sans role : utiliser <button> ou ajouter role, tabindex et clavier.",
+         _WEBDESIGN, _t_div_click),
+    Rule("A11Y-OUTLINE", WARN, "a11y", _rx(r"outline\s*:\s*(?:none|0)(?![\w.-])"),
+         STYLE_EXT, "outline supprimé sans :focus-visible dans le fichier : le focus clavier disparaît.",
+         _WEBDESIGN, _t_outline),
+    Rule("A11Y-LANG", WARN, "a11y", _rx(r"<html\b[^>]*>"), MARKUP_EXT,
+         "<html> sans attribut lang : lecteurs d'écran et césure en dépendent.", _WEBDESIGN, _t_lang),
+    Rule("A11Y-AUTOCOMPLETE", WARN, "a11y", _rx(r"<input\b" + _TAG + ">"), WEB_EXT,
+         "Champ email/password/tel sans autocomplete.", _WEBDESIGN, _t_autocomplete),
+    Rule("A11Y-LABEL", WARN, "a11y", _rx(r"<input\b" + _TAG + ">"), WEB_EXT,
+         "Champ sans nom accessible (aria-label, <label for> ou <label> parent).", _WEBDESIGN, _t_label),
+    Rule("MOTION-ALL", WARN, "motion", _rx(r"transition\s*:\s*all\b"), STYLE_EXT,
+         "transition: all anime des propriétés non voulues : lister les propriétés.", _EMIL),
+    Rule("MOTION-SCALE0", WARN, "motion", _rx(r"scale\(\s*0(?:\.0+)?\s*\)"), STYLE_EXT,
+         "scale(0) : un élément ne naît pas de rien, partir de 0.95 avec l'opacité.", _EMIL),
+    Rule("MOTION-LONG", WARN, "motion", _rx(r"(?:transition|animation)(?:-duration)?\s*:[^;{}]*"), STYLE_EXT,
+         "Durée > 500 ms pour une interface : viser 100 à 300 ms (hors modal, drawer, toast).", _EMIL, _t_long),
+    Rule("MOTION-LAYOUT", WARN, "motion", _rx(r"transition(?:-property)?\s*:[^;{}]*"), STYLE_EXT,
+         "Transition d'une propriété de mise en page : animer transform et opacity.", _EMIL, _t_layout),
+    Rule("SLOP-FONT", WARN, "slop", _rx(r"font-?family\s*:\s*[\"']?([^;}{\n]*)"), STYLE_EXT,
+         "Police par défaut des interfaces génériques : choisir une famille qui porte la marque.", _SLOP, _t_font),
+    Rule("SLOP-VIOLET-GRADIENT", WARN, "slop", _rx(r"linear-gradient\((?:[^()]|\([^()]*\))*\)"), STYLE_EXT,
+         "Dégradé violet/indigo (teinte 270-330°, chroma > 0,08) : signature d'interface générique.", _SLOP,
+         _t_violet),
+    Rule("SLOP-GLOW", WARN, "slop", _rx(r"box-shadow\s*:\s*([^;}{]*)"), STYLE_EXT,
+         "Halo coloré diffus (flou ≥ 24 px, couleur saturée) : préférer une ombre sobre.", _SLOP, _t_glow),
+    Rule("SLOP-EMOJI-ICON", WARN, "slop", _rx(r"<(button|h[1-3])\b[^>]*>(.*?)</\1\s*>", re.I | re.S),
+         WEB_EXT, "Emoji utilisé comme icône dans un bouton ou un titre : utiliser un jeu d'icônes.", _SLOP,
+         _t_emoji),
+    Rule("SLOP-BOUNCE", WARN, "slop",
+         _rx(r"cubic-bezier\(\s*[^,()]+,\s*" + _NUMB + r"\s*,\s*[^,()]+,\s*" + _NUMB + r"\s*\)"), STYLE_EXT,
+         "Courbe à rebond (y > 1) : effet gadget, préférer une décélération nette.", _SLOP, _t_bounce),
+]
+
+
+# --- règles regex ---------------------------------------------------------------------------------------------
+
+def _files(root):
+    root = Path(root)
+    for path in _style_files(root):
+        text = _read(path)
+        if text is not None:
+            yield path.relative_to(root).as_posix(), path.suffix.lower(), text
+
+
+def check_files(root):
+    """Applique les règles regex à chaque fichier de style/markup de `root`."""
+    out = []
+    for rel, ext, text in _files(root):
+        for rule in RULES:
+            if ext not in rule.exts:
+                continue
+            n = 0
+            for m in rule.pattern.finditer(text):
+                if rule.test is not None and not rule.test(m, text):
+                    continue
+                out.append(Finding(rule.id, rule.level, rule.category, rule.message,
+                                   "%s:%d" % (rel, _line_of(text, m.start())), rule.source))
+                n += 1
+                if n >= MAX_PER_RULE_FILE:
+                    break
+    return out
+
+
+# --- garde-fous calculés --------------------------------------------------------------------------------------
+
+_BLOCK_RX = re.compile(r"([^{}]+)\{([^{}]*)\}")
+_COMMENT = re.compile(r"/\*.*?\*/", re.S)
+_CSS_EXT = {".css", ".scss", ".sass", ".less", ".html", ".htm", ".vue", ".svelte", ".astro"}
+
+
+def _blank_comments(text):
+    """Remplace les commentaires CSS par des espaces (les sauts de ligne restent : les numéros de ligne tiennent)."""
+    return _COMMENT.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)), text)
+
+
+def _resolve_color(value, defined):
+    value = re.sub(r"\s*!important\s*$", "", value.strip().rstrip(";").strip(), flags=re.I)
+    vm = _VAR_ONLY.match(value)
+    if vm:
+        resolved = resolve_var(vm.group(1), defined)
+        if resolved is None and vm.group(2):
+            resolved = vm.group(2)
+        value = resolved if resolved else value
+    c = parse_color(value) if value else None
+    return c if c and c[3] >= 1 else None
+
+
+def _is_large(body):
+    sm = re.search(r"(?<![\w-])font-size\s*:\s*" + _NUMB + r"(px|rem|em)", body)
+    if not sm:
+        return False
+    px = _to_px(sm.group(1), sm.group(2))
+    wm = re.search(r"(?<![\w-])font-weight\s*:\s*(\d{3}|bold)", body)
+    bold = bool(wm) and (wm.group(1) == "bold" or int(wm.group(1)) >= 700)
+    return px >= 24 or (px >= 18.66 and bold)
+
+
+def _pair_findings(root, defined):
+    """Sans tokens : paires color/background d'une même règle CSS, couleurs opaques et lisibles."""
+    out = []
+    for rel, ext, text in _files(root):
+        if ext not in _CSS_EXT:
+            continue
+        clean = _blank_comments(text)
+        for m in _BLOCK_RX.finditer(clean):
+            body = m.group(2)
+            fg = re.search(r"(?<![\w-])color\s*:\s*([^;]+)", body)
+            bg = re.search(r"(?<![\w-])background(?:-color)?\s*:\s*([^;]+)", body)
+            if not fg or not bg or "gradient" in bg.group(1) or "url(" in bg.group(1):
+                continue
+            c1, c2 = _resolve_color(fg.group(1), defined), _resolve_color(bg.group(1), defined)
+            if not c1 or not c2:
+                continue
+            a, b = to_hex(c1[:3]), to_hex(c2[:3])
+            ratio, need = contrast(a, b), (3.0 if _is_large(body) else 4.5)
+            if ratio < need:
+                out.append(Finding("G01-CONTRAST", BLOCK, "a11y",
+                                   "Contraste %.2f:1 < %s:1 entre le texte %s et le fond %s." % (ratio, need, a, b),
+                                   "%s:%d" % (rel, _line_of(text, m.start(2) + fg.start())), _KOSMOS))
+    return out
+
+
+def _token_findings(tokens):
+    """Rôles de tokens sous leur seuil ; None si le jeu de tokens n'a pas de $extensions.kosmos."""
+    from design_dtcg import contrast_matrix
+    try:
+        rows = contrast_matrix(tokens)
+    except (ValueError, KeyError):
+        return None
+    out = []
+    for r in rows:
+        if r["ok"]:
+            continue
+        field = r["text"] in ("border.field", "focus.ring")
+        out.append(Finding("G02-FIELD" if field else "G01-CONTRAST", BLOCK, "a11y",
+                           "%s sur %s : %.2f:1 (minimum %s:1)." % (r["text"], r["surface"], r["ratio"],
+                                                                  "3" if field else "4,5"), "", _KOSMOS))
+    return out
+
+
+def _interactive(text, ext):
+    return ext in WEB_EXT and re.search(
+        r"<(?:button|select|textarea)\b|<input\b|<a\s[^>]*\bhref\b|\bonclick\s*=|role\s*=\s*[\"']button",
+        text, re.I) is not None
+
+
+def _small_findings(root):
+    out, seen = [], set()
+    decl = re.compile(r"(?<![\w-])font-?size\s*:\s*([^;}\n]+)", re.I)
+    for rel, _ext, text in _files(root):
+        clean = _blank_comments(text)
+        for m in decl.finditer(clean):
+            if m.group(1).strip().startswith("var("):
+                continue
+            for lm in _LEN.finditer(m.group(1)):
+                if lm.group(2) is None:
+                    continue
+                px = _to_px(lm.group(1), lm.group(2))
+                if px <= 0 or px >= 12:
+                    continue
+                if px == 11 and _tracked_caps(clean, m):
+                    continue
+                where = "%s:%d" % (rel, _line_of(text, m.start()))
+                if where not in seen:
+                    seen.add(where)
+                    out.append(Finding("G09-SMALL", WARN, "a11y",
+                                       "Texte de %g px : plancher à 12 px (11 px seulement en capitales espacées)."
+                                       % px, where, _KOSMOS))
+    return out
+
+
+def _tracked_caps(clean, m):
+    """Le bloc qui contient cette déclaration met-il en capitales avec un tracking >= 0,06em ?"""
+    a = clean.rfind("{", 0, m.start())
+    b = clean.find("}", m.end())
+    body = clean[a + 1:b if b >= 0 else len(clean)] if a >= 0 else ""
+    ls = re.search(r"letter-spacing\s*:\s*" + _NUMB + r"(em|px|rem)", body)
+    if not ls or not re.search(r"text-transform\s*:\s*uppercase", body):
+        return False
+    return float(ls.group(1)) >= 0.06 if ls.group(2) == "em" else _to_px(ls.group(1), ls.group(2)) / 11 >= 0.06
+
+
+def _undefined_findings(scan, root):
+    """Variable utilisée sans définition : bloquante seulement si au moins un usage n'a pas de repli."""
+    out = []
+    for name in scan.get("undefined_vars", []):
+        rx = re.compile(r"var\(\s*" + re.escape(name) + r"\s*\)")
+        for rel, _ext, text in _files(root):
+            m = rx.search(_blank_comments(text))
+            if m:
+                out.append(Finding("G05-UNDEFINED", BLOCK, "systeme",
+                                   "Variable %s utilisée sans définition ni valeur de repli." % name,
+                                   "%s:%d" % (rel, _line_of(text, m.start())), _KOSMOS))
+                break
+    return out
+
+
+def check_computed(scan, tokens=None, root=None):
+    """Garde-fous issus du scan. `root` (facultatif) active les contrôles qui relisent le texte :
+    paires color/background, focus, variables sans repli, 11 px en capitales, mouvement réduit."""
+    out = []
+    from_tokens = _token_findings(tokens) if tokens else None
+    if from_tokens is not None:
+        out += from_tokens
+    elif root is not None:
+        out += _pair_findings(root, scan.get("vars_defined", {}))
+
+    if root is not None:
+        files = list(_files(root))
+        if (any(_interactive(t, e) for _r, e, t in files)
+                and not any(":focus-visible" in t for _r, _e, t in files)):
+            out.append(Finding("G03-FOCUS", BLOCK, "a11y",
+                               "Aucun :focus-visible alors que le projet a des éléments interactifs.", "", _KOSMOS))
+        out += _undefined_findings(scan, root)
+        moving = scan.get("durations_ms") or any(
+            re.search(r"@keyframes|(?<![\w-])animation\s*:", t) for _r, _e, t in files)
+        if moving and not any("prefers-reduced-motion" in t for _r, _e, t in files):
+            out.append(Finding("G07-REDUCED", WARN, "motion",
+                               "Transitions ou animations sans bloc prefers-reduced-motion.", "", _KOSMOS))
+        out += _small_findings(root)
+    else:
+        for item in scan.get("font_sizes_px", []):
+            if 0 < item["value"] < 12:
+                loc = scan.get("locations", {}).get("%gpx" % item["value"], [""])
+                out.append(Finding("G09-SMALL", WARN, "a11y",
+                                   "Texte de %g px : plancher à 12 px." % item["value"], loc[0], _KOSMOS))
+
+    cov = scan.get("coverage", {}).get("colors", 1.0)
+    if cov < 0.8:
+        out.append(Finding("G04-HARDCODED", WARN, "systeme",
+                           "Couleurs en dur : %d %% seulement passent par des tokens (cible 80 %%)." % round(cov * 100),
+                           "", _KOSMOS))
+    reasons = []
+    for key, label, cap in (("radii_px", "rayons", 7), ("font_sizes_px", "tailles de texte", 10)):
+        if len(scan.get(key, [])) > cap:
+            reasons.append("%d %s (max %d)" % (len(scan[key]), label, cap))
+    weights = [w for w in scan.get("font_weights", []) if isinstance(w["value"], int)]
+    if len(weights) > 4:
+        reasons.append("%d graisses (max 4)" % len(weights))
+    half = sorted({i["value"] for k in ("font_sizes_px", "spacing_px", "radii_px") for i in scan.get(k, [])
+                   if i["value"] != int(i["value"])})
+    if half:
+        reasons.append("valeurs fractionnaires : %s px" % ", ".join("%g" % v for v in half[:5]))
+    if reasons:
+        out.append(Finding("G08-SCALE", WARN, "systeme", "Échelle dispersée : " + " ; ".join(reasons) + ".",
+                           "", _KOSMOS))
+    return out
+
+
+def check_all(root, tokens_path=None):
+    """Règles regex + garde-fous calculés, triés ❌ puis ⚠️ (ordre stable)."""
+    root = Path(root)
+    tokens = None
+    if tokens_path is not None:
+        from design_dtcg import load
+        tokens = load(tokens_path)
+    findings = check_files(root) + check_computed(scan_styles(root), tokens, root)
+    return sorted(findings, key=lambda f: 0 if f.level == BLOCK else 1)
+
+
+def main(argv):
+    args = [a for a in argv if a != "--json"]
+    as_json = len(args) != len(argv)
+    tokens = None
+    if "--tokens" in args:
+        i = args.index("--tokens")
+        tokens = args[i + 1] if i + 1 < len(args) else None
+        del args[i:i + 2]
+    if len(args) != 1:
+        print("usage : design_check.py <dossier> [--tokens fichier.tokens.json] [--json]", file=sys.stderr)
+        return 2
+    findings = check_all(Path(args[0]), tokens)
+    if as_json:
+        print(json.dumps([f.__dict__ for f in findings], ensure_ascii=False, indent=2))
+    else:
+        for f in findings:
+            print("%s %s %s%s" % (f.level, f.rule, f.message, " (%s)" % f.where if f.where else ""))
+        print("%d constat(s), dont %d bloquant(s)." % (len(findings), sum(f.level == BLOCK for f in findings)))
+    return 1 if any(f.level == BLOCK for f in findings) else 0
+
+
+if __name__ == "__main__":
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
+    sys.exit(main(sys.argv[1:]))
