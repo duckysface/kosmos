@@ -53,12 +53,14 @@ _DECL = {
     "motion": re.compile(r"(?<![\w-])(?:transition|animation)(?:-(?:duration|timing-function|delay))?\s*:\s*"
                          r"((?:[^;{}\"'`()]|\([^()]*\))+)", re.I),
 }
+# Objets de style JS : valeur entre guillemets ("12px") ou nombre nu (12) ; jamais `12px;` (c'est du CSS).
+_JS_VALUE = r"(?:[\"'](" + _NUM + r")(px|rem|em)?[\"']|(" + _NUM + r")()(?=\s*[,}\n]))"
 _JS_PROPS = {
-    "font_size": re.compile(r"\bfontSize\s*:\s*[\"']?(" + _NUM + r")(px|rem|em)?[\"']?"),
-    "radius": re.compile(r"\bborderRadius\s*:\s*[\"']?(" + _NUM + r")(px|rem|em)?[\"']?"),
-    "spacing": re.compile(r"\b(?:padding|margin|gap)(?:Top|Right|Bottom|Left|Inline|Block)?\s*:\s*[\"']?(" + _NUM
-                          + r")(px|rem|em)?[\"']?"),
+    "font_size": re.compile(r"\bfontSize\s*:\s*" + _JS_VALUE),
+    "radius": re.compile(r"\bborderRadius\s*:\s*" + _JS_VALUE),
+    "spacing": re.compile(r"\b(?:padding|margin|gap)(?:Top|Right|Bottom|Left|Inline|Block)?\s*:\s*" + _JS_VALUE),
 }
+JS_EXT = {".js", ".jsx", ".ts", ".tsx"}
 _DURATION = re.compile(r"(?<![\w.-])(" + _NUM + r")(ms|s)(?![\w-])")
 _EASING = re.compile(r"(?<![\w-])(cubic-bezier\([^)]*\)|steps\([^)]*\)|ease-in-out|ease-in|ease-out|ease|linear"
                      r"|step-start|step-end)(?![\w-])")
@@ -165,7 +167,7 @@ class _Acc:
             spots.append(spot)
 
 
-def _scan_text(acc, rel, text, is_token):
+def _scan_text(acc, rel, text, is_token, is_js=False):
     starts = [m.end() for m in re.finditer("\n", text)]
 
     def line_of(pos):
@@ -183,6 +185,7 @@ def _scan_text(acc, rel, text, is_token):
         acc.used[m.group(1)] += 1
         acc.use_fallbacks[(m.group(1), (m.group(2) or "").strip())] += 1
 
+    fallback_spans = [(m.start(), m.end()) for m in _VAR_USE.finditer(text) if m.group(2)]
     for rx in (_HEX, _FUNC):
         for m in rx.finditer(text):
             if rx is _HEX and _HREF.search(text[max(0, m.start() - 12):m.start()]):
@@ -193,7 +196,8 @@ def _scan_text(acc, rel, text, is_token):
             acc.colors[value] += 1
             acc.color_files[value].add(rel)
             acc.loc(value, rel, line_of(m.start()))
-            if not is_token:
+            in_fallback = any(a <= m.start() < b for a, b in fallback_spans)
+            if not is_token and not in_fallback:  # un repli var(--x, #fff) compte comme référence, pas comme dur
                 acc.hard_colors += 1
 
     for cat, decl in (("font_sizes_px", "font_size"), ("radii_px", "radius"), ("spacing_px", "spacing")):
@@ -204,8 +208,9 @@ def _scan_text(acc, rel, text, is_token):
                 px = _to_px(lm.group(1), lm.group(2))
                 if px >= 0:
                     add(cat, px, m.start(1) + lm.start(), "%spx" % px, hard_px=True)
-        for m in _JS_PROPS[decl].finditer(text):
-            px = _to_px(m.group(1), m.group(2))
+        for m in (_JS_PROPS[decl].finditer(text) if is_js else ()):
+            num, unit = (m.group(1), m.group(2)) if m.group(1) is not None else (m.group(3), None)
+            px = _to_px(num, unit)
             if px >= 0:
                 add(cat, px, m.start(), "%spx" % px, hard_px=True)
 
@@ -248,7 +253,7 @@ def scan_styles(root):
             continue
         files += 1
         rel = path.relative_to(root).as_posix()
-        _scan_text(acc, rel, text, _is_token_file(rel, text))
+        _scan_text(acc, rel, text, _is_token_file(rel, text), path.suffix.lower() in JS_EXT)
 
     color_refs = 0
     for (name, fallback), n in acc.use_fallbacks.items():

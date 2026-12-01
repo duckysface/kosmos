@@ -15,10 +15,11 @@ from design_tokens import cluster_colors, resolve_var, scan_styles, to_dtcg  # n
 
 
 class TestDesignTokens(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
-        r = self.root = Path(self.tmp)
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp()
+        cls.addClassCleanup(shutil.rmtree, cls.tmp, ignore_errors=True)
+        r = cls.root = Path(cls.tmp)
         (r / "tokens").mkdir()
         (r / "dist").mkdir()
         (r / "tokens" / "colors.css").write_text(
@@ -74,7 +75,7 @@ class TestDesignTokens(unittest.TestCase):
         s = scan_styles(self.root)
         # tokens/colors.css, app.css, Card.jsx, big.css, bad.css (dist/ et _ds_bundle.js ignorés)
         self.assertEqual(s["files"], 5)
-        self.assertIn(4, [x["value"] for x in s["spacing_px"]])
+        self.assertEqual({x["value"]: x["count"] for x in s["spacing_px"]}, {12: 1, 4: 1})
 
     def test_durations_and_easings(self):
         s = scan_styles(self.root)
@@ -98,6 +99,31 @@ class TestDesignTokens(unittest.TestCase):
         self.assertEqual(s["token_refs"], 2)
         self.assertEqual(s["hardcoded"]["colors"], 2)
         self.assertEqual(s["coverage"]["colors"], 0.5)
+
+    def test_css_spacing_counted_once(self):
+        d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        (d / "a.css").write_text("a{padding:12px; margin:0 auto; gap:8px 4px}", encoding="utf-8")
+        s = scan_styles(d)
+        self.assertEqual({x["value"]: x["count"] for x in s["spacing_px"]}, {12: 1, 0: 1, 8: 1, 4: 1})
+        self.assertEqual(s["hardcoded"]["px"], 4)
+
+    def test_js_style_objects_counted_once(self):
+        d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        (d / "a.jsx").write_text('const s = {padding: 12, margin: "8px", borderRadius: 4};', encoding="utf-8")
+        s = scan_styles(d)
+        self.assertEqual({x["value"]: x["count"] for x in s["spacing_px"]}, {12: 1, 8: 1})
+        self.assertEqual([(x["value"], x["count"]) for x in s["radii_px"]], [(4, 1)])
+
+    def test_var_fallback_is_a_ref_not_hardcoded(self):
+        d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        (d / "a.css").write_text("a{color:var(--x,#fff)}", encoding="utf-8")
+        s = scan_styles(d)
+        self.assertEqual(s["hardcoded"]["colors"], 0)
+        self.assertEqual(s["token_refs"], 1)
+        self.assertEqual(s["coverage"]["colors"], 1.0)
 
     def test_no_colors_means_full_coverage(self):
         empty = Path(tempfile.mkdtemp())
