@@ -12,9 +12,12 @@
         "active"
       ],
       "forbidden": {
-        "text.muted": [
-          "active"
-        ]
+        "text.muted": {
+          "surfaces": [
+            "active"
+          ],
+          "raison": "ADN famille A : muted #969696 sur #333 = 4,49, sous 4,5 ; texte muted interdit sur la surface active"
+        }
       }
     }
   },

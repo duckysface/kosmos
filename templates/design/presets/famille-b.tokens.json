@@ -13,12 +13,18 @@
         "selection"
       ],
       "forbidden": {
-        "text.subtle": [
-          "selection"
-        ],
-        "border.field": [
-          "selection"
-        ]
+        "text.subtle": {
+          "surfaces": [
+            "selection"
+          ],
+          "raison": "ADN famille B : subtle #808080 atteint 4,5 seulement jusqu'à #171717, pas sur la sélection #272727"
+        },
+        "border.field": {
+          "surfaces": [
+            "selection"
+          ],
+          "raison": "aucun champ de saisie posé sur cette surface"
+        }
       }
     }
   },

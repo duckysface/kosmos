@@ -11,9 +11,9 @@ Structure d'un preset (obligatoire dès que `$extensions.kosmos` est présent) :
   - `$extensions.kosmos` = {famille, theme: "dark"|"light", surfaces: [noms de `role.surface.*` où le texte
     apparaît], forbidden: {"text.muted": ["active"], ...}}.
 
-`forbidden` (facultatif) exprime « interdit sur cette surface » : `contrast_matrix` saute les couples listés
-(ex. un texte muted interdit sur la surface la plus claire du thème sombre). Clés possibles : `text.<nom>`,
-`border.field`, `focus.ring` ; valeurs : noms de surfaces.
+`forbidden` (facultatif) exprime « interdit sur cette surface » : `contrast_matrix` saute les couples listés.
+Format : {"text.muted": {"surfaces": ["active"], "raison": "…"}} ; la `raison` est obligatoire et non vide
+(`validate` refuse l'entrée sinon). Clés possibles : `text.<nom>`, `border.field`, `focus.ring`.
 
 Polices : ce sont des rôles (`type.family.*`) avec repli système, jamais une police en dur ; la police réelle
 est choisie au cadrage.
@@ -178,10 +178,19 @@ def _validate_structure(tokens, ext):
     if not isinstance(forbidden, dict):
         errs.append("$extensions.kosmos.forbidden doit être un objet {rôle: [surfaces]}")
     else:
-        for key, names in forbidden.items():
+        for key, entry in forbidden.items():
             if _leaf(tokens, "role." + key) is None:
                 errs.append("$extensions.kosmos.forbidden : rôle inconnu « %s »" % key)
-            for s in names if isinstance(names, list) else []:
+            if not isinstance(entry, dict):
+                errs.append("$extensions.kosmos.forbidden.%s : attendu {surfaces: [...], raison: \"...\"}" % key)
+                continue
+            if not str(entry.get("raison", "")).strip():
+                errs.append("$extensions.kosmos.forbidden.%s : « raison » obligatoire (justifier l'interdit)" % key)
+            names = entry.get("surfaces")
+            if not isinstance(names, list) or not names:
+                errs.append("$extensions.kosmos.forbidden.%s : « surfaces » doit être une liste non vide" % key)
+                continue
+            for s in names:
                 if s not in surfaces:
                     errs.append("$extensions.kosmos.forbidden : « %s » n'est pas dans surfaces" % s)
     return errs
@@ -197,8 +206,10 @@ def _last_color(text):
 
 def contrast_matrix(tokens):
     """Rapports de contraste : textes (4,5) puis border.field et focus.ring (3) sur chaque surface listée."""
-    ext = tokens["$extensions"]["kosmos"]
-    forbidden = ext.get("forbidden", {})
+    ext = (tokens.get("$extensions") or {}).get("kosmos") if isinstance(tokens.get("$extensions"), dict) else None
+    if not ext:
+        raise ValueError("contrast_matrix : $extensions.kosmos absent (famille, theme, surfaces requis)")
+    forbidden = {k: v.get("surfaces", []) for k, v in ext.get("forbidden", {}).items()}
     surfaces = [(s, resolve_value(tokens, tokens["role"]["surface"][s]["$value"])) for s in ext["surfaces"]]
     rows = []
 

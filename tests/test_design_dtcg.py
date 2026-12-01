@@ -88,6 +88,26 @@ class TestDesignDtcg(unittest.TestCase):
         row = [m for m in contrast_matrix(a) if m["text"] == "text.muted" and m["surface"] == "active"][0]
         self.assertFalse(row["ok"])          # 4,49 sur #333 : sans l'interdit, le test échouerait
 
+    def test_forbidden_requires_reason(self):
+        for f in "abc":
+            for entry in preset(f)["$extensions"]["kosmos"]["forbidden"].values():
+                self.assertTrue(entry["raison"].strip())
+        a = preset("a")
+        a["$extensions"]["kosmos"]["forbidden"]["text.muted"].pop("raison")
+        self.assertTrue(any("raison" in e for e in validate(a)))
+        a["$extensions"]["kosmos"]["forbidden"]["text.muted"]["raison"] = "  "
+        self.assertTrue(any("raison" in e for e in validate(a)))
+
+    def test_matrix_requires_kosmos_extension(self):
+        with self.assertRaises(ValueError) as cm:
+            contrast_matrix({"role": {}})
+        self.assertIn("$extensions.kosmos", str(cm.exception))
+
+    def test_forbidden_gray_not_used_as_text(self):
+        c, d = preset("c"), preset("d")
+        self.assertNotIn("#A1A1AA", [v["$value"].upper() for v in c["primitive"]["gray"].values()])
+        self.assertNotIn("#7A8189", [v["$value"].upper() for v in d["primitive"]["gray"].values()])
+
     def test_matrix_fails_on_weak_role(self):
         a = copy.deepcopy(preset("a"))
         a["primitive"]["gray"]["450"]["$value"] = "#6b6b6b"

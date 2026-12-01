@@ -11,9 +11,12 @@
         "track"
       ],
       "forbidden": {
-        "border.field": [
-          "track"
-        ]
+        "border.field": {
+          "surfaces": [
+            "track"
+          ],
+          "raison": "aucun champ de saisie posé sur cette surface"
+        }
       }
     }
   },
@@ -42,10 +45,6 @@
       "200": {
         "$type": "color",
         "$value": "#E4E4E7"
-      },
-      "350": {
-        "$type": "color",
-        "$value": "#A1A1AA"
       },
       "400": {
         "$type": "color",
@@ -147,7 +146,7 @@
       },
       "faint": {
         "$type": "color",
-        "$value": "{primitive.gray.350}"
+        "$value": "{primitive.gray.400}"
       }
     },
     "border": {

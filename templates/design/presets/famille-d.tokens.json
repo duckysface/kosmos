@@ -26,9 +26,9 @@
         "$type": "color",
         "$value": "#F4F3F0"
       },
-      "300": {
+      "350": {
         "$type": "color",
-        "$value": "#7A8189"
+        "$value": "#9CA3AB"
       },
       "400": {
         "$type": "color",
@@ -128,7 +128,7 @@
       },
       "faint": {
         "$type": "color",
-        "$value": "{primitive.gray.300}"
+        "$value": "{primitive.gray.350}"
       }
     },
     "border": {
