@@ -29,6 +29,7 @@ jobs:
       - run: python tests/test_design_tokens.py
       - run: python tests/test_design_dtcg.py
       - run: python tests/test_design_check.py
+      - run: python tests/test_design_audit.py
 
   self-check:
     # Dogfooding : le nettoyeur ne doit jamais trouver de retrait automatique dans ce dépôt.
