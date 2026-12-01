@@ -102,6 +102,7 @@ class DesignDocsTest(unittest.TestCase):
                             "--json"], capture_output=True, text=True, encoding="utf-8")
         data = json.loads(r.stdout)
         # examples/messy-export est l'export de démonstration, volontairement truffé de traces : hors périmètre.
+        # Ce dossier fait déjà échouer le self-check CI amont ; il est traité à part, en fin de plan.
         removed = {f["path"]: f["removed"] for f in data["files"]
                    if f["removed"] and not f["path"].replace("\\", "/").startswith("examples/")}
         self.assertEqual(removed, {}, "retraits automatiques possibles")
