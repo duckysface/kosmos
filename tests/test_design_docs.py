@@ -131,6 +131,20 @@ class DesignDocsTest(unittest.TestCase):
         for para in paras:
             self.assertIn("design-parcours.md", para)
 
+    def test_changelog_links(self):
+        text = read(SKILL / "CHANGELOG.md")
+        version = json.loads(read(SKILL / "package.json"))["version"]
+        first = re.search(r"(?m)^## \[(\d+\.\d+\.\d+)\]", text).group(1)
+        self.assertEqual(first, version, "package.json et première entrée du CHANGELOG diffèrent")
+        for v in ("2.7.0", "3.0.0"):
+            self.assertRegex(text, rf"(?m)^\[{re.escape(v)}\]: https://github\.com/\S+/(compare|releases)/\S*v{re.escape(v)}$")
+
+    def test_readmes_document_design_commands(self):
+        for name in ("README.md", "README.fr.md", "docs/commands.md"):
+            text = read(SKILL / name)
+            for sub in ("audit", "tokens", "build", "seed", "package", "qa"):
+                self.assertIn(f"design {sub}", text, f"{name} : design {sub} non documentée")
+
     def test_no_ai_traces(self):
         r = subprocess.run([sys.executable, "-I", str(SKILL / "scripts" / "ai_traces.py"), "scan", str(SKILL),
                             "--json"], capture_output=True, text=True, encoding="utf-8")

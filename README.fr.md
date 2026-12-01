@@ -156,6 +156,29 @@ En quelques secondes, sans toucher à ton code : mémoire `.agents/`, hooks Clau
 
 Tes maquettes utilisent déjà un framework, ou un backend comme Supabase ? Il est gardé. Tu peux aussi imposer tes propres choix avec un profil de stack (`DESIGN_TO_DEV_STACK`). Détails : `references/stacks.md`.
 
+## Design : créer, améliorer, réparer
+
+En plus de ranger un export, la skill peut travailler le design lui-même. À l'étape 0 elle choisit l'un des trois parcours (détails : [`references/design-parcours.md`](references/design-parcours.md)) :
+
+| Parcours | Quand | Résultat |
+|---|---|---|
+| **Créer** | Seulement un brief, un logo, des contenus | Trois directions à choisir, puis une graine de tokens, des composants et un `DESIGN.md` |
+| **Améliorer** | Les écrans existent mais font générique | Critique, puis passes ciblées par risque croissant : typo, espacement, couleur, mouvement, layout |
+| **Réparer** | Les écrans existent avec des défauts de contraste, de focus ou de valeurs en dur | Audit en ✅ / ⚠️ / ❌, puis corrections |
+
+Les sous-commandes `design` exécutent la part mesurable. Elles écrivent dans la cible, jamais dans un export brut (sauf avec `--out` ou `--write`) :
+
+```sh
+npx design-to-dev design seed --famille a --name Acme --out ./graine    # tokens + DESIGN.md + brand.md
+npx design-to-dev design audit ./mon-projet --tokens ./graine/design-system/tokens.json   # → docs/design/audit.md
+npx design-to-dev design tokens ./mon-projet        # tokens implicites extraits du code
+npx design-to-dev design build ./graine/design-system/tokens.json --out ./build --targets css,swift,kotlin
+npx design-to-dev design package ./graine/design-system --write        # index, manifeste, lint d'adhérence
+npx design-to-dev design qa ./mon-projet            # → docs/design/qa.md
+```
+
+La QA note sur 100 : **70 pour l'esthétique et le système** (palette, typo, espacement, forme, adhérence, composants, mouvement, signature) et **30 pour l'accessibilité** (contraste, focus, mouvement réduit, clavier, responsive). **85 ou plus avec une accessibilité d'au moins 24/30** est livrable ; 75–84 à polir ; 60–74 fragile ; sous 60, retour au parcours Réparer. Grille et seuils : [`references/design-qa.md`](references/design-qa.md). Toutes les options : [référence des commandes](docs/commands.md#design-sub-commands).
+
 ## Doublons intelligents — analyser, jamais supprimer à l'aveugle
 
 La détection de doublons est une **aide à la décision, pas une déchiqueteuse** :

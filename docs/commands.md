@@ -18,10 +18,36 @@ The CLI is bilingual-agnostic: all commands work identically on Windows (`python
 | `security <folder>` | Risk patterns (CWE + ASVS + fix hints) |
 | `security-kit list\|install\|verify <folder>` | Pinned security skills kit in `.claude/skills` |
 | `ai-traces scan\|clean <folder>` | Finds or removes AI traces (`--dry-run`, `--strict`, `--json`) |
+| `design audit\|tokens\|build\|seed\|package\|qa` | Design: audit, tokens, generated code, seed, design system package, QA /100 (see [below](#design-sub-commands)) |
 | `requirements --intent dashboard` | Security checklist for the stack |
 | `skills` | Are superpowers and security-audit installed? |
 | `doctor` | Checks Python and installations |
 | `path` | Folder of the installed skill |
+
+### `design` sub-commands
+
+Measurable part of the Create / Improve / Repair paths (`references/design-parcours.md`). Messages are in French. A raw design export (`_ds_manifest.json`…) is never written to without `--out` or `--write`.
+
+| Sub-command | Options | Writes |
+|---|---|---|
+| `design audit <folder>` | `--tokens f.json` (adds the contrast matrix), `--out f.md`, `--json`, `--strict` (exit 1 on any ❌), `--write` | `<folder>/docs/design/audit.md` |
+| `design tokens <folder>` | `--out f.json`, `--write` | `<folder>/docs/design/tokens-extraits.json` |
+| `design build <tokens.json>` | `--out <dir>` (required), `--targets css,tailwind,swift,kotlin` | `tokens.css`, `theme.css`, `Theme.swift`, `Theme.kt` in `<dir>` |
+| `design seed` | `--famille a\|b\|c\|d`, `--name <Name>`, `--out <dir>` (all required) | `design-system/`, `DESIGN.md`, `docs/design/brand.md` |
+| `design package <design-system dir>` | `--tokens f.json`, `--namespace <name>`, `--strict` (exit 1 on any finding), `--write` | `components/index.js`, `manifest.json`, `adherence.oxlintrc.json` (only with `--write`) |
+| `design qa <folder>` | `--tokens f.json`, `--out f.md`, `--json` (prints the score, writes nothing), `--write` | `<folder>/docs/design/qa.md` |
+
+```sh
+npx design-to-dev design seed --famille a --name Acme --out ./seed
+npx design-to-dev design audit ./my-project --tokens ./seed/design-system/tokens.json --strict
+npx design-to-dev design tokens ./my-project --out tokens-extraits.json
+npx design-to-dev design build ./seed/design-system/tokens.json --out ./build --targets css,tailwind,swift,kotlin
+npx design-to-dev design package ./seed/design-system            # preview: nothing written
+npx design-to-dev design package ./seed/design-system --write
+npx design-to-dev design qa ./my-project --json
+```
+
+QA thresholds: 85/100 or more with accessibility at least 24/30 is deliverable; 75–84 to polish; 60–74 fragile; below 60 to repair (`references/design-qa.md`).
 
 ### `init` options
 

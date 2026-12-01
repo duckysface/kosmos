@@ -156,6 +156,29 @@ In a few seconds, without touching your code: `.agents/` memory, Claude Code and
 
 Already using a framework in your mockups, or a backend like Supabase? It's kept. You can also enforce your own choices with a stack profile (`DESIGN_TO_DEV_STACK`). Details: `references/stacks.md`.
 
+## Design: create, improve, repair
+
+Besides tidying an export, the skill can work on the design itself. At step 0 it picks one of three paths (details: [`references/design-parcours.md`](references/design-parcours.md)):
+
+| Path | When | Result |
+|---|---|---|
+| **Create** | Only a brief, a logo, content | Three directions to choose from, then a token seed, components and a `DESIGN.md` |
+| **Improve** | Screens exist but feel generic | Critique, then targeted passes ordered by risk: type, spacing, color, motion, layout |
+| **Repair** | Screens exist with contrast, focus or hard-coded value defects | Audit as ✅ / ⚠️ / ❌, then fixes |
+
+The `design` sub-commands run the measurable part. They write into the target, never into a raw export (unless `--out` or `--write` is given):
+
+```sh
+npx design-to-dev design seed --famille a --name Acme --out ./seed      # tokens + DESIGN.md + brand.md
+npx design-to-dev design audit ./my-project --tokens ./seed/design-system/tokens.json   # → docs/design/audit.md
+npx design-to-dev design tokens ./my-project        # implicit tokens extracted from the code
+npx design-to-dev design build ./seed/design-system/tokens.json --out ./build --targets css,swift,kotlin
+npx design-to-dev design package ./seed/design-system --write           # index, manifest, adherence lint
+npx design-to-dev design qa ./my-project            # → docs/design/qa.md
+```
+
+QA grades out of 100: **70 for aesthetics and system** (palette, type, spacing, shape, adherence, components, motion, signature) and **30 for accessibility** (contrast, focus, reduced motion, keyboard, responsive). **85 or more with accessibility of at least 24/30** is deliverable; 75–84 needs polish; 60–74 is fragile; below 60 goes back to Repair. Grid and thresholds: [`references/design-qa.md`](references/design-qa.md). Every option: [command reference](docs/commands.md#design-sub-commands).
+
 ## Smart duplicates — analyze, never blind-delete
 
 Duplicate detection is a **decision aid, not a shredder**:

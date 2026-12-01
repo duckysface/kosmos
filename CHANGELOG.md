@@ -4,6 +4,39 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.0] - 2026-12-02
+
+### Added
+
+- **Design paths: Create, Improve, Repair.** `scan` detects the likely path (brief only, screens to
+  modernize, screens with defects, tidy-up only) and the skill confirms it at step 0. Step 1c (design audit),
+  5b (design system package) and 6c (design QA) are lettered sub-steps of the existing steps, so the 0–9
+  skeleton is unchanged. Documented in `references/design-parcours.md`, with `design-directions.md`,
+  `design-craft.md`, `design-qa.md`, `design-package.md` and `design-agents.md`.
+- **`design` command** (`npx design-to-dev design <sub>`): `audit` (accessibility, anti-slop, motion and
+  guard-rail rules, contrast matrix), `tokens` (measured extraction of implicit tokens), `build` (CSS,
+  Tailwind, Swift and Kotlin from DTCG tokens), `seed` (token seed from presets A–D) and `package` (index,
+  manifest, adherence lint, doc and code kept in sync), `qa` (measurable part of the 100-point grid).
+  Nothing is written inside a raw design export without `--out` or `--write`.
+- **Design libraries**: `design_color` (WCAG 2.2 contrast, alpha composition, OKLCH), `design_tokens`,
+  `design_dtcg` with presets A–D, and `design_check` (the audit rules).
+- **QA grid out of 100** (70 aesthetics and system, 30 accessibility): 85 or more with accessibility of at
+  least 24/30 is deliverable, 75–84 to polish, 60–74 fragile, below 60 to repair.
+- **Templates** in `templates/design/`: `DESIGN.md`, `brand.md`, `qa.md`, `PRODUCT.md`, `screen-brief.md`,
+  `component.prompt.md`.
+- **Permanent rule**: keep `DESIGN.md` in step with the code that ships.
+- README (English and French) and `docs/commands.md` cover the design paths and sub-commands.
+
+### Changed
+
+- `SKILL.md` has a paths table, and a shortened `description`.
+- The "never redesign a finished screen" rule now has one traced exception: the Improve path, with the
+  user's explicit agreement.
+
+### Fixed
+
+- `--status IGNORÉ` is now `IGNORÉE`: quick mode no longer crashed at steps 7–8.
+
 ## [2.7.0] - 2026-11-05
 
 ### Fixed
@@ -98,5 +131,7 @@ All notable changes to this project are documented here. The format follows
 - Project security kit: pinned, scanned third-party security skills in `.claude/skills`.
 - Dependency, runtime and API audit (`deps`, `--online`).
 
+[3.0.0]: https://github.com/duckysface/design-to-dev/compare/v2.7.0...v3.0.0
+[2.7.0]: https://github.com/duckysface/design-to-dev/compare/v2.6.0...v2.7.0
 [2.6.0]: https://github.com/duckysface/design-to-dev/compare/v2.5.0...v2.6.0
 [2.5.0]: https://github.com/duckysface/design-to-dev/releases/tag/v2.5.0
