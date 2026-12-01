@@ -14,6 +14,12 @@ from pathlib import Path
 SKILL = Path(__file__).resolve().parent.parent
 AUDIT = SKILL / "scripts" / "design_audit.py"
 PRESET_B = SKILL / "templates" / "design" / "presets" / "famille-b.tokens.json"
+sys.path.insert(0, str(SKILL / "scripts"))
+
+from design_audit import score  # noqa: E402
+from design_dtcg import load  # noqa: E402
+
+GREYS = ["#777", "#7a7a7a", "#808080", "#858585", "#888", "#8c8c8c", "#909090", "#959595"]
 
 
 def run(args):
@@ -37,6 +43,13 @@ class TestDesignAudit(unittest.TestCase):
               '<!doctype html>\n<html>\n<head><meta name="viewport" content="width=device-width, user-scalable=no">'
               '</head>\n<body>\n<img src=a.png>\n<div onClick="go()">Aller</div>\n</body>\n</html>\n')
         write(cls.broken / "style.css", "a { color: #777; background: #888; outline: none; }\n")
+        write(cls.tmp / "qa-broken" / "app.css", "".join(
+            ".t%d { color: %s; background: #999999; transition: all 0.9s; border-radius: 5px; }\n" % (i, g)
+            for i, g in enumerate(GREYS)) + "input { outline: none; font-size: 14px; }\n")
+        write(cls.tmp / "qa-broken" / "index.html", "<html lang=fr><body><button>ok</button></body></html>\n")
+        cls.qa_broken = cls.tmp / "qa-broken"
+        cls.seed_a = cls.tmp / "qa-seed-a"
+        run(["seed", "--famille", "a", "--name", "Démo", "--out", cls.seed_a])
         write(cls.export / "index.html", "<html lang=fr><body><p>x</p></body></html>\n")
 
     def test_audit_writes_report_and_counts(self):
@@ -151,6 +164,73 @@ class TestDesignAudit(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         for word in ("audit", "tokens", "build", "seed"):
             self.assertIn(word, r.stdout)
+
+    def test_qa_seed_scores_high_on_auto_part(self):
+        s = score(self.seed_a, load(self.seed_a / "design-system/tokens.json"))
+        self.assertEqual(s["criteres"]["A1"]["points"], 10)
+        self.assertEqual(s["criteres"]["A3"]["points"], 4)
+        self.assertEqual(set(s["a_noter"]), {"E3", "E6", "E8", "A4"})
+        for cid in s["a_noter"]:
+            self.assertFalse(s["criteres"][cid]["auto"])
+            self.assertIsNone(s["criteres"][cid]["points"])
+        self.assertEqual(s["criteres"]["A5"]["points"], 4)
+        self.assertEqual(s["a11y_auto"], sum(s["criteres"][c]["points"] for c in ("A1", "A2", "A3", "A5")))
+        self.assertGreater(s["esthetique_auto"], 20)
+        for c in s["criteres"].values():
+            self.assertTrue(c["justification"])
+            if c["auto"]:
+                self.assertLessEqual(c["points"], c["max"])
+        self.assertEqual(sum(c["max"] for c in s["criteres"].values()), 100)
+
+    def test_qa_seed_tokens_found_without_argument(self):
+        self.assertEqual(score(self.seed_a, None)["criteres"]["A1"]["points"], 10)
+
+    def test_qa_broken_scores_low(self):
+        s = score(self.qa_broken, None)
+        self.assertLess(s["a11y_auto"], 10)
+        self.assertEqual(s["criteres"]["A3"]["points"], 0)
+        self.assertEqual(s["criteres"]["A2"]["points"], 3)  # aucune bordure de champ mesurée en échec
+        self.assertEqual(s["criteres"]["A1"]["points"], 2)  # 8 rôles en échec, -1 chacun
+        self.assertEqual(s["criteres"]["A5"]["points"], 2)  # pas de breakpoint
+        self.assertIn("(heuristique)", s["criteres"]["E1"]["justification"])
+
+    def test_qa_reduced_motion_partial(self):
+        proj = self.tmp / "qa-partial"
+        write(proj / "a.css", "a { transition: opacity 200ms; }\n"
+              "@media (prefers-reduced-motion: reduce) { .x { transition: none; } }\n")
+        self.assertEqual(score(proj, None)["criteres"]["A3"]["points"], 2)
+
+    def test_qa_report(self):
+        out = self.tmp / "qa-report"
+        shutil.copytree(self.seed_a, out)
+        r = run(["qa", out])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        text = (out / "docs/design/qa.md").read_text(encoding="utf-8")
+        self.assertIn("à noter", text)
+        self.assertIn("≥ 85", text)
+        self.assertIn("mesurés", text)
+        self.assertNotIn("{{", text)
+        self.assertEqual(sum(1 for l in text.splitlines() if l.startswith("| E") or l.startswith("| A")), 13)
+
+    def test_qa_json_writes_nothing(self):
+        proj = self.tmp / "qa-json"
+        shutil.copytree(self.qa_broken, proj)
+        r = run(["qa", proj, "--json"])
+        data = json.loads(r.stdout)
+        self.assertIn("criteres", data)
+        self.assertFalse((proj / "docs").exists())
+
+    def test_qa_refuses_raw_export(self):
+        exp = self.tmp / "qa-export"
+        write(exp / "index.html", "<html lang=fr><body><p>x</p></body></html>\n")
+        write(exp / "_ds_manifest.json", "{}")
+        r = run(["qa", exp])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertFalse((exp / "docs").exists())
+        self.assertIn("export de design détecté", r.stderr)
+
+    def test_qa_bad_tokens_file(self):
+        self.assertEqual(run(["qa", self.qa_broken, "--tokens", self.tmp / "absent.json"]).returncode, 2)
 
 
 if __name__ == "__main__":
