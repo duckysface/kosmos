@@ -6,6 +6,7 @@
 import shutil
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -127,6 +128,34 @@ class TestDesignCheck(unittest.TestCase):
         self.assertIn(("A11Y-LABEL", "b.html:1"), found)               # l'email n'a ni label ni aria-label
         self.assertNotIn(("A11Y-LABEL", "b.html:2"), found)
         self.assertFalse([f for f in check_files(self.misc) if f.rule == "A11Y-DIV-CLICK"])
+
+    def test_tailwind_focus_visible_is_accepted(self):
+        d = self.misc.parent / "tw"
+        write(d / "App.jsx", 'export const A = () => <button className="focus-visible:ring-2">Ok</button>;\n')
+        self.assertNotIn("G03-FOCUS", self.ids(d))
+
+    def test_img_alt_after_arrow_function(self):
+        d = self.misc.parent / "img"
+        write(d / "a.jsx", 'const a = <img onLoad={() => x()} alt="y"/>;\nconst b = <img onLoad={() => x()} />;\n')
+        self.assertEqual([f.where for f in check_files(d) if f.rule == "A11Y-IMG-ALT"], ["a.jsx:2"])
+
+    def test_oklch_gradient_is_violet(self):
+        d = self.misc.parent / "ok"
+        write(d / "a.css", "a { background: linear-gradient(oklch(0.5 0.25 295), #fff); }\n")
+        self.assertIn("SLOP-VIOLET-GRADIENT", self.ids(d, check_files))
+
+    def test_unclosed_tags_stay_fast(self):
+        d = self.misc.parent / "perf"
+        write(d / "a.html", "<button class=x>" * 5000 + "\n<img " * 2000)
+        t = time.time()
+        check_files(d)
+        self.assertLess(time.time() - t, 2)
+
+    def test_half_pixel_only(self):
+        only_a = [f for f in check_computed({"font_sizes_px": [{"value": 14.4, "count": 1}]}) if f.rule == "G08-SCALE"]
+        half = [f for f in check_computed({"font_sizes_px": [{"value": 13.5, "count": 1}]}) if f.rule == "G08-SCALE"]
+        self.assertEqual(only_a, [])
+        self.assertEqual(len(half), 1)
 
 
 if __name__ == "__main__":

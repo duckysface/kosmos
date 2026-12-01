@@ -38,7 +38,9 @@ _EMIL = "emil-design-eng"
 _SLOP = "impeccable, design-taste-frontend"
 _KOSMOS = "kosmos"
 _NUMB = r"(-?(?:\d+\.?\d*|\.\d+))"
-_TAG = r"(?:=>|[^>])*"
+_TAG = r"(?:=>|[^>]){0,2000}"
+_OK_FUNC = re.compile(r"(?<![\w-])ok(?:lch|lab)\(\s*[^()]*\)", re.I)
+_FOCUS_VISIBLE = re.compile(r"(?<![\w-])focus-visible(?![\w-])")
 _EMOJI = re.compile("[\U0001F300-\U0001FAFF☀-➿⭐⭕️]")
 
 
@@ -90,7 +92,7 @@ def _chroma_hue(color_text):
 
 
 def _colors_in(text):
-    return [m.group(0) for rx in (_HEX, _FUNC) for m in rx.finditer(text)]
+    return [m.group(0) for rx in (_HEX, _FUNC, _OK_FUNC) for m in rx.finditer(text)]
 
 
 def _split_top(text, sep=","):
@@ -117,6 +119,10 @@ def _layer_lengths(layer):
 def _t_div_click(m, text):
     tag = m.group(0)
     return re.search(r"\bonclick\s*=", tag, re.I) is not None and not re.search(r"\brole\s*=", tag, re.I)
+
+
+def _t_img_alt(m, text):
+    return re.search(r"(?<![\w-])alt\s*=", m.group(0), re.I) is None
 
 
 def _t_outline(m, text):
@@ -205,8 +211,8 @@ RULES = [
          WEB_EXT, "Zoom bloqué par le viewport : l'utilisateur doit pouvoir agrandir la page.", _WEBDESIGN),
     Rule("A11Y-PASTE", BLOCK, "a11y", _rx(r"on-?paste\s*=\s*(?:\{[^}]*?|\"[^\"]*?|'[^']*?)preventDefault"),
          WEB_EXT, "Collage interdit dans un champ : laisser coller (mots de passe, codes).", _WEBDESIGN),
-    Rule("A11Y-IMG-ALT", WARN, "a11y", _rx(r"<img\b(?![^>]*\balt\s*=)" + _TAG + ">"),
-         WEB_EXT, "Image sans attribut alt (alt=\"\" si elle est décorative).", _WEBDESIGN),
+    Rule("A11Y-IMG-ALT", WARN, "a11y", _rx(r"<img\b" + _TAG + ">"),
+         WEB_EXT, "Image sans attribut alt (alt=\"\" si elle est décorative).", _WEBDESIGN, _t_img_alt),
     Rule("A11Y-DIV-CLICK", WARN, "a11y", _rx(r"<(?:div|span)\b" + _TAG + ">"),
          WEB_EXT, "div/span cliquable sans role : utiliser <button> ou ajouter role, tabindex et clavier.",
          _WEBDESIGN, _t_div_click),
@@ -234,7 +240,7 @@ RULES = [
          _t_violet),
     Rule("SLOP-GLOW", WARN, "slop", _rx(r"box-shadow\s*:\s*([^;}{]*)"), STYLE_EXT,
          "Halo coloré diffus (flou ≥ 24 px, couleur saturée) : préférer une ombre sobre.", _SLOP, _t_glow),
-    Rule("SLOP-EMOJI-ICON", WARN, "slop", _rx(r"<(button|h[1-3])\b[^>]*>(.*?)</\1\s*>", re.I | re.S),
+    Rule("SLOP-EMOJI-ICON", WARN, "slop", _rx(r"<(button|h[1-3])\b[^>]*>(.{0,500}?)</\1\s*>", re.I | re.S),
          WEB_EXT, "Emoji utilisé comme icône dans un bouton ou un titre : utiliser un jeu d'icônes.", _SLOP,
          _t_emoji),
     Rule("SLOP-BOUNCE", WARN, "slop",
@@ -408,7 +414,8 @@ def _undefined_findings(scan, root):
 
 def check_computed(scan, tokens=None, root=None):
     """Garde-fous issus du scan. `root` (facultatif) active les contrôles qui relisent le texte :
-    paires color/background, focus, variables sans repli, 11 px en capitales, mouvement réduit."""
+    paires color/background, focus, variables sans repli, 11 px en capitales, mouvement réduit.
+    Sans `root`, G01 (paires), G03, G05, G07 et l'exemption des 11 px en capitales sont ignorés."""
     out = []
     from_tokens = _token_findings(tokens) if tokens else None
     if from_tokens is not None:
@@ -419,7 +426,7 @@ def check_computed(scan, tokens=None, root=None):
     if root is not None:
         files = list(_files(root))
         if (any(_interactive(t, e) for _r, e, t in files)
-                and not any(":focus-visible" in t for _r, _e, t in files)):
+                and not any(_FOCUS_VISIBLE.search(t) for _r, _e, t in files)):
             out.append(Finding("G03-FOCUS", BLOCK, "a11y",
                                "Aucun :focus-visible alors que le projet a des éléments interactifs.", "", _KOSMOS))
         out += _undefined_findings(scan, root)
@@ -449,7 +456,7 @@ def check_computed(scan, tokens=None, root=None):
     if len(weights) > 4:
         reasons.append("%d graisses (max 4)" % len(weights))
     half = sorted({i["value"] for k in ("font_sizes_px", "spacing_px", "radii_px") for i in scan.get(k, [])
-                   if i["value"] != int(i["value"])})
+                   if abs(i["value"] * 2 - round(i["value"] * 2)) < 1e-9 and i["value"] != int(i["value"])})
     if half:
         reasons.append("valeurs fractionnaires : %s px" % ", ".join("%g" % v for v in half[:5]))
     if reasons:
