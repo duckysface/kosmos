@@ -168,18 +168,19 @@ def _ratio(l1, l2):
 
 
 def contrast(a, b, surface="#ffffff"):
-    """Rapport de contraste WCAG entre a et b (composés sur `surface` si alpha < 1), arrondi à 2 décimales."""
+    """Rapport de contraste WCAG entre a et b (composés sur `surface` si alpha < 1), tronqué à 2 décimales."""
     s = parse_color(surface)
     if s is None:
         raise ValueError("couleur illisible : %r" % (surface,))
     bg = _opaque(b, s[:3])           # le fond est composé sur la surface...
     fg = _opaque(a, bg)              # ...puis le texte sur ce fond
-    return round(_ratio(luminance(fg), luminance(bg)), 2)
+    # Troncature (jamais d'arrondi vers le haut) : 4,495 ne doit pas passer pour 4,5.
+    return math.floor(_ratio(luminance(fg), luminance(bg)) * 100 + 1e-9) / 100
 
 
 def to_oklab(rgb):
     """(r, g, b) 0-255 -> (L, a, b) OKLab."""
-    r, g, b = (_srgb_to_linear(c) for c in rgb[:3])
+    r, g, b = (max(0.0, _srgb_to_linear(c)) for c in rgb[:3])
     l = (0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b) ** (1 / 3)
     m = (0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b) ** (1 / 3)
     s = (0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b) ** (1 / 3)
@@ -215,7 +216,11 @@ def min_gray_for(bg, target=4.5):
 
 def _main(argv):
     if len(argv) >= 4 and argv[1] == "contrast":
-        print(contrast(argv[2], argv[3], *argv[4:5]))
+        try:
+            print(contrast(argv[2], argv[3], *argv[4:5]))
+        except ValueError as e:
+            print(e, file=sys.stderr)
+            return 2
         return 0
     print("Usage : design_color.py contrast <texte> <fond> [surface]", file=sys.stderr)
     return 2
