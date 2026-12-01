@@ -41,3 +41,21 @@ Avec `--online` seulement : [OSV.dev](https://osv.dev) (données d'avis sous lic
 ## Marques
 
 Claude, Claude Code et Claude Design sont des marques d'Anthropic. Codex est une marque d'OpenAI. Figma, v0, Lovable, Bolt, Cursor, Gemini, GitHub Copilot, Supabase, Cloudflare et les frameworks cités appartiennent à leurs propriétaires respectifs. design-to-dev est un projet indépendant, **sans lien ni approbation** de ces sociétés ; leurs noms servent seulement à indiquer la compatibilité.
+
+## Sources des références design (parcours Créer, Améliorer, Réparer)
+
+Les fichiers `references/design-*.md` et les gabarits `templates/design/PRODUCT.md`, `screen-brief.md` et `component.prompt.md` reprennent des **idées** des skills ci-dessous, **reformulées en français : idées reformulées, aucun fichier copié**. Chaque référence cite ses sources dans sa section « Sources ». Les analyses détaillées (licence vérifiée sur le fichier `LICENSE` de chaque dépôt) sont dans le dossier de recherche du projet (`design-to-dev-evolution/docs/03-skills/`), hors du paquet publié.
+
+| Skill | Dépôt | Licence | Ce qui est repris (reformulé) |
+|---|---|---|---|
+| impeccable | [github.com/pbakaus/impeccable](https://github.com/pbakaus/impeccable) | Apache 2.0 | modes visiteur, `PRODUCT.md`, contrat de direction, stratégie couleur, tics et regroupements esthétiques, revue neuve en 4 verdicts |
+| web-interface-guidelines | [github.com/vercel-labs/web-interface-guidelines](https://github.com/vercel-labs/web-interface-guidelines) (skill `web-design-guidelines` publiée dans [github.com/vercel-labs/agent-skills](https://github.com/vercel-labs/agent-skills)) | MIT | règles statiques d'accessibilité, de formulaires et de focus |
+| design-taste-frontend | [github.com/leonxlnx/taste-skill](https://github.com/leonxlnx/taste-skill) | MIT | cadrans variété / mouvement / densité, leviers par risque, liste « ne change jamais sans accord », tics de contenu |
+| emil-design-eng | [github.com/emilkowalski/skills](https://github.com/emilkowalski/skills) | MIT | quand ne pas animer, courbes, durées, appui, origine au déclencheur |
+| apple-design | [github.com/emilkowalski/skills](https://github.com/emilkowalski/skills) | MIT | ressorts, matériaux translucides et leurs replis, typographie selon la taille |
+| extract-design-system | [github.com/arvindrk/extract-design-system](https://github.com/arvindrk/extract-design-system) | MIT | extraction des tokens implicites, couverture, sortie DTCG |
+| brand-guidelines | [github.com/anthropics/skills](https://github.com/anthropics/skills) (`skills/brand-guidelines/LICENSE.txt`) | Apache 2.0, format seulement | structure valeur + rôle + repli de la charte ; ni couleur ni police de la marque d'origine |
+| design-mobile-apps (Sleek) | [github.com/designed-by-ai/skills](https://github.com/designed-by-ai/skills) | MIT | navigation déduite par 4 signaux, safe areas, pièges HTML → React Native |
+| codebase-design | [github.com/mattpocock/skills](https://github.com/mattpocock/skills) | MIT | une seule entrée publique par module, test du passe-plat |
+
+Aucune de ces skills n'est installée ni exécutée par design-to-dev. Les avis de copyright et licences restent ceux de leurs dépôts.
