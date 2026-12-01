@@ -25,7 +25,7 @@
     "README.fr.md"
   ],
   "scripts": {
-    "test": "node bin/cli.js --version && python tests/test_memory.py && python tests/test_project.py && python tests/test_pipeline.py"
+    "test": "node bin/cli.js --version && python tests/test_memory.py && python tests/test_project.py && python tests/test_pipeline.py && python tests/test_design_color.py"
   },
   "engines": {
     "node": ">=18"
