@@ -173,7 +173,7 @@ class TestDesignAudit(unittest.TestCase):
         for cid in s["a_noter"]:
             self.assertFalse(s["criteres"][cid]["auto"])
             self.assertIsNone(s["criteres"][cid]["points"])
-        self.assertEqual(s["criteres"]["A5"]["points"], 4)
+        self.assertEqual(s["criteres"]["A5"]["points"], 3)  # cibles non mesurées : 1/2
         self.assertEqual(s["a11y_auto"], sum(s["criteres"][c]["points"] for c in ("A1", "A2", "A3", "A5")))
         self.assertGreater(s["esthetique_auto"], 20)
         for c in s["criteres"].values():
@@ -191,8 +191,25 @@ class TestDesignAudit(unittest.TestCase):
         self.assertEqual(s["criteres"]["A3"]["points"], 0)
         self.assertEqual(s["criteres"]["A2"]["points"], 3)  # aucune bordure de champ mesurée en échec
         self.assertEqual(s["criteres"]["A1"]["points"], 2)  # 8 rôles en échec, -1 chacun
-        self.assertEqual(s["criteres"]["A5"]["points"], 2)  # pas de breakpoint
+        self.assertEqual(s["criteres"]["A5"]["points"], 0)  # pas de breakpoint, champ à 14 px
         self.assertIn("(heuristique)", s["criteres"]["E1"]["justification"])
+
+    def test_qa_a5_targets_measured(self):
+        ok = self.tmp / "qa-a5-ok"
+        write(ok / "a.css", "input { font-size: 16px; } .btn { min-height: 44px; }\n")
+        self.assertEqual(score(ok, None)["criteres"]["A5"]["points"], 2)
+        small = self.tmp / "qa-a5-small"
+        write(small / "a.css", "button { height: 32px; }\n")
+        self.assertEqual(score(small, None)["criteres"]["A5"]["points"], 0)
+        none = self.tmp / "qa-a5-none"
+        write(none / "a.css", "p { margin: 0; }\n")
+        a5 = score(none, None)["criteres"]["A5"]
+        self.assertEqual(a5["points"], 1)
+        self.assertIn("non mesuré (aucune taille de champ ni de cible déclarée) (heuristique)", a5["justification"])
+
+    def test_qa_accent_without_usage_is_partial(self):
+        e1 = score(self.seed_a, None)["criteres"]["E1"]["justification"]
+        self.assertIn("aucun usage mesuré (heuristique)", e1)
 
     def test_qa_reduced_motion_partial(self):
         proj = self.tmp / "qa-partial"

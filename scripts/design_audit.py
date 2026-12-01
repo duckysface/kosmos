@@ -351,7 +351,9 @@ CRITERES = [
 HEUR = " (heuristique)"
 _NUMQ = r"(-?(?:\d+\.?\d*|\.\d+))"
 _MONO = ("mono", "courier", "consolas", "menlo", "code")
-_TARGET_RULE = re.compile(r"TARGET|TOUCH|INPUT-FONT|INPUT-SIZE|FIELD-FONT", re.I)
+_FIELD_SEL = re.compile(r"(?<![\w.#-])(?:input|select|textarea)(?![\w-])|\.[\w-]*(?:input|field)[\w-]*", re.I)
+_TARGET_SEL = re.compile(r"(?<![\w.#-])(?:button|a)(?![\w-])|\.[\w-]*(?:btn|button)[\w-]*", re.I)
+_RULE = re.compile(r"([^{}]+)\{([^{}]*)\}")
 _PX = re.compile(_NUMQ + r"\s*(px|rem|em)?\s*$")
 _FOCUS_VISIBLE = re.compile(r"(?<![\w-])focus-visible(?![\w-])")
 _CSS_COMMENT = re.compile(r"/\*.*?\*/", re.S)
@@ -442,7 +444,9 @@ def _e1(tokens, scan, usage):
         tot = sum(c["count"] for c in colors)
         share = (max(c["count"] for c in sat) / tot) if sat and tot else 0.0
         note = "accent %d %% des couleurs" % round(100 * share)
-    accent = _share_points(share)
+    accent = _share_points(share) if tot else 2
+    if not tot:
+        note = "accent : aucun usage mesuré (heuristique)"
     if _group(tokens, "role", "signal"):
         sig = [v for p, v in _group(tokens, "role", "signal") if "soft" not in p[-1] and not p[-1].startswith("on")]
         dupes = len(sig) - len({str(v).lower() for v in sig})
@@ -641,14 +645,55 @@ def _a2(tokens, findings, sources):
                   ("anneau ≥ 3:1", fring, 2, ring_h))
 
 
-def _a5(tokens, findings, scan):
+def _mobile_split(text):
+    """(texte hors media mobile, texte des media (max-width) <= 768 px)."""
+    mobile, rest, pos = [], [], 0
+    for m in re.finditer(r"@media[^{]*max-width\s*:\s*" + _NUMQ + r"\s*(px|em|rem)[^{]*\{", text):
+        if float(m.group(1)) * (1 if m.group(2) == "px" else 16) > 768:
+            continue
+        depth, i = 1, m.end()
+        while i < len(text) and depth:
+            depth += (text[i] == "{") - (text[i] == "}")
+            i += 1
+        rest.append(text[pos:m.start()])
+        mobile.append(text[m.end():i - 1])
+        pos = i
+    rest.append(text[pos:])
+    return "".join(rest), "".join(mobile)
+
+
+def _declared(text, selector, prop):
+    out = []
+    for sel, body in _RULE.findall(text):
+        if selector.search(sel):
+            out += [px for m in re.finditer(r"(?<![\w-])" + prop + r"\s*:\s*([^;}]+)", body)
+                    if (px := _px(m.group(1).strip())) is not None]
+    return out
+
+
+def _a5_targets(sources):
+    """Texte de champ >= 16 px (au point de rupture mobile s'il existe) et cibles >= 40 px, mesurés dans les styles."""
+    fields, mobile_fields, targets = [], [], []
+    for _r, text, _k in sources:
+        rest, mobile = _mobile_split(text)
+        fields += _declared(rest, _FIELD_SEL, "font-size")
+        mobile_fields += _declared(mobile, _FIELD_SEL, "font-size")
+        targets += _declared(text, _TARGET_SEL, "min-height") + _declared(text, _TARGET_SEL, "height")
+    fields = mobile_fields or fields
+    if not fields and not targets:
+        return 1, "non mesuré (aucune taille de champ ni de cible déclarée) (heuristique)"
+    bad = [f for f in fields if f < 16] + [t for t in targets if t < 40]
+    return (0 if bad else 2), "%d taille(s) de champ, %d cible(s) mesurée(s), %d sous le seuil" % (
+        len(fields), len(targets), len(bad))
+
+
+def _a5(tokens, scan, sources):
     bps = [v for v in _items(scan, "breakpoints_px") if v <= 768] + [v for v in _tok_px(tokens, "breakpoint")
                                                                     if v <= 768]
     bps += [v for n, raw in scan.get("vars_defined", {}).items()
             if re.match(r"--(?:bp|breakpoint)", n) and (v := _px(raw)) is not None and v <= 768]
-    bad = any(_TARGET_RULE.search(f.rule) for f in findings)
-    return _parts(("breakpoint ≤ 768 px", 2 if bps else 0, 2, False),
-                  ("cibles et champs 16 px", 0 if bad else 2, 2, True))
+    pts, why = _a5_targets(sources)
+    return _parts(("breakpoint ≤ 768 px", 2 if bps else 0, 2, False)) [0] + pts,         "breakpoint ≤ 768 px %g/2 · cibles et champs : %s %g/2" % (2 if bps else 0, why, pts)
 
 
 def _find_tokens(root, tokens):
@@ -678,7 +723,7 @@ def score(root, tokens=None):
     auto = {"E1": _e1(tokens, scan, usage), "E2": _e2(tokens, scan, sources), "E4": _e4(tokens, scan, sources),
             "E5": _e5(root, tokens, scan, usage), "E7": _e7(tokens, scan, sources),
             "A1": _a1(tokens, findings, scan, usage), "A2": _a2(tokens, findings, sources),
-            "A3": _a3(tokens, sources), "A5": _a5(tokens, findings, scan)}
+            "A3": _a3(tokens, sources), "A5": _a5(tokens, scan, sources)}
     out = {}
     for cid, _title, mx in CRITERES:
         if cid in auto:

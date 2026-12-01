@@ -2,6 +2,7 @@
 
 Relevé du {{DATE}}. La part mesurable est calculée sur le code et les tokens ; les critères « à noter » sont
 laissés à la revue (sous-agent critique). Barème : `ADN-commun.md` §6.1.
+Les seuils des sous-critères « (heuristique) » ont été calibrés sur les graines, ils ne sont pas fixés par la spécification.
 
 ## Notes
 
