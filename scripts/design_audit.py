@@ -5,6 +5,7 @@
     python scripts/design_audit.py tokens <dossier> [--out f.json] [--write]
     python scripts/design_audit.py build <tokens.json> --out <dossier> [--targets css,tailwind,swift,kotlin]
     python scripts/design_audit.py seed --famille a|b|c|d --name NOM --out <dossier>
+    python scripts/design_audit.py package <ds> [--tokens f.json] [--namespace NOM] [--strict] [--write]
 
 La source n'est jamais modifiée : sur un export de design brut, rien n'est écrit sans --out ou --write.
 Codes de sortie : 0 ok · 1 échec en mode --strict · 2 erreur d'usage ou jetons invalides. Stdlib uniquement.
@@ -23,7 +24,8 @@ from design_check import BLOCK, RULES, WARN, check_all  # noqa: E402
 from design_dtcg import (build_css, build_kotlin, build_swift, build_tailwind, contrast_matrix,  # noqa: E402
                          load, validate)
 from design_tokens import cluster_colors, scan_styles, to_dtcg  # noqa: E402
-from foundations import guard_source  # noqa: E402
+from design_package import build_index, build_lint, build_manifest, check_doc, render_report  # noqa: E402
+from foundations import guard_source, looks_like_design_export  # noqa: E402
 
 SKILL = HERE.parent
 TEMPLATES = SKILL / "templates" / "design"
@@ -291,13 +293,52 @@ def cmd_seed(args):
     return 0
 
 
+# --- package --------------------------------------------------------------------------------------------------
+
+def cmd_package(args):
+    ds = Path(args.ds).resolve()
+    if not ds.is_dir():
+        print(f"Dossier introuvable : {ds}", file=sys.stderr)
+        return 2
+    tokens_path = Path(args.tokens) if args.tokens else ds / "tokens.json"
+    try:
+        tokens = load(tokens_path)
+    except (OSError, ValueError) as e:
+        print(f"Jetons illisibles ({tokens_path}) : {e}", file=sys.stderr)
+        return 2
+    errors = validate(tokens)
+    if errors:
+        print("Jetons invalides, rien n'est écrit :", file=sys.stderr)
+        for e in errors:
+            print(f"  - {e}", file=sys.stderr)
+        return 2
+    if args.write and looks_like_design_export(ds):
+        print("Refus : export de design brut détecté : la source n'est jamais modifiée, rien n'est écrit. "
+              "Copier le design system dans un projet (design-to-dev) puis relancer.", file=sys.stderr)
+        return 2
+    manifest = build_manifest(ds, tokens, args.namespace)
+    findings = check_doc(ds, tokens, manifest["namespace"])
+    lint = build_lint(ds, tokens)
+    outputs = {"components/index.js": build_index(ds),
+               "manifest.json": json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
+               "adherence.oxlintrc.json": json.dumps(lint, ensure_ascii=False, indent=2) + "\n"}
+    print(render_report(ds, manifest, findings, list(outputs)))
+    if args.write:
+        for rel, text in outputs.items():
+            _write(ds / rel, text)
+        print(f"\n{len(outputs)} fichier(s) écrit(s) dans {ds}")
+    else:
+        print("\nRien n'a été écrit (relancer avec --write).")
+    return 1 if args.strict and findings else 0
+
+
 # --- CLI ------------------------------------------------------------------------------------------------------
 
 def parser():
     p = argparse.ArgumentParser(
         prog="design", description="Système de design : audit, extraction de tokens, génération de code, graine. "
-        "Sous-commandes : audit, tokens, build, seed.")
-    sub = p.add_subparsers(dest="cmd", required=True, metavar="{audit,tokens,build,seed}")
+        "Sous-commandes : audit, tokens, build, seed, package.")
+    sub = p.add_subparsers(dest="cmd", required=True, metavar="{audit,tokens,build,seed,package}")
     a = sub.add_parser("audit", help="règles d'accessibilité, anti-bouillie, motion → docs/design/audit.md")
     a.add_argument("dossier")
     a.add_argument("--tokens", metavar="FICHIER", help="jetons DTCG (ajoute la matrice de contrastes)")
@@ -321,6 +362,13 @@ def parser():
     s.add_argument("--name", required=True, metavar="NOM")
     s.add_argument("--out", required=True, metavar="DOSSIER")
     s.set_defaults(fn=cmd_seed)
+    k = sub.add_parser("package", help="index des composants, manifest, lint d'adhérence, cohérence doc <-> code")
+    k.add_argument("ds", metavar="DOSSIER")
+    k.add_argument("--tokens", metavar="FICHIER", help="jetons DTCG (défaut : <dossier>/tokens.json)")
+    k.add_argument("--namespace", metavar="NOM", help="défaut : $extensions.kosmos.namespace, package.json, dossier")
+    k.add_argument("--strict", action="store_true", help="code 1 s'il y a un constat")
+    k.add_argument("--write", action="store_true", help="écrire index.js, manifest.json, adherence.oxlintrc.json")
+    k.set_defaults(fn=cmd_package)
     return p
 
 
