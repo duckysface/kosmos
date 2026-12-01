@@ -69,6 +69,11 @@ class MemoryTest(unittest.TestCase):
         self.assertIn("--agent codex", codex["hooks"]["SessionStart"][0]["hooks"][0]["command"])
         self.assertNotIn("events.jsonl", "".join(p.name for p in (self.p / ".agents" / "graph").iterdir()))
 
+    def test_agents_md_has_design_rule(self):
+        agents_md = (self.p / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertIn("DESIGN.md", agents_md)
+        self.assertIn("kosmos design audit", agents_md)
+
     def test_idempotent_and_keeps_foreign_hooks(self):
         settings = self.p / ".claude" / "settings.json"
         data = json.loads(settings.read_text(encoding="utf-8"))

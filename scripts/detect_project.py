@@ -354,6 +354,8 @@ DELIVERABLES = {
     "requirements": ("exigences `docs/security/exigences.md`", ["docs/security/exigences.md"]),
     "plan": ("plan `docs/superpowers/plans/`", ["docs/superpowers/plans", "docs/plans"]),
     "file_map": ("carte `docs/cleanup/file-map.json`", ["docs/cleanup/file-map.json"]),
+    "design_md": ("design `DESIGN.md`", ["DESIGN.md", "docs/design/DESIGN.md"]),
+    "design_audit": ("audit design `docs/design/audit.md`", ["docs/design/audit.md"]),
 }
 
 
@@ -363,6 +365,22 @@ def deliverables(root):
         found[key] = next((r for r in rels if (root / r).is_file()
                            or ((root / r).is_dir() and any((root / r).iterdir()))), None)
     return found
+
+
+def design_state(root, screens):
+    """État du design : « design-system » (export de design system), « ecrans » ou « aucun »."""
+    root = Path(root)
+    is_ds = (root / "_ds_manifest.json").is_file() or (root / "tokens").is_dir() and (root / "components").is_dir()
+    manifest = root / "manifest.json"
+    if not is_ds and manifest.is_file():
+        try:
+            data = json.loads(manifest.read_text(encoding="utf-8"))
+            is_ds = isinstance(data, dict) and "components" in data
+        except (OSError, ValueError):
+            pass  # manifest.json illisible ou web-app (PWA) : pas un design system
+    if is_ds:
+        return "design-system"
+    return "ecrans" if any(s["kind"] in ("page", "demo") for s in screens) else "aucun"
 
 
 def has_code(folder):
@@ -630,6 +648,8 @@ def analyse(root):
         "screens": screens,
         "backend_contract": contract,
     }
+    dstate = design_state(root, screens)
+    result["design"] = {"state": dstate, "parcours_suggere": "creer" if dstate == "aucun" else "organiser"}
     result["next_step"] = next_step(state, result["intent"], frameworks, screens, contract, backend,
                                     {**FIRST_STEP, **profile["first_step"]})
     return result
@@ -668,6 +688,7 @@ def print_summary(r, out):
     if have:
         print("Déjà en place : " + ", ".join(have))
         print("Manque (mode compléter) : " + (", ".join(DELIVERABLES[k][0] for k in st["missing"]) or "rien"))
+    print(f"Design : {r['design']['state']} — parcours suggéré : {r['design']['parcours_suggere']}")
     kinds = Counter(s["kind"] for s in r["screens"])
     status = Counter(s["status"] for s in r["screens"] if s["kind"] != "component")
     print(f"Écrans existants : {kinds.get('page', 0)} pages, {kinds.get('demo', 0)} démos, "

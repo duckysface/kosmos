@@ -128,6 +128,52 @@ class ProjectTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertTrue(json.loads(self.inv.read_text(encoding="utf-8"))["intent"]["ambiguous"])
 
+    def test_empty_folder_suggests_create(self):
+        empty = self.tmp / "vide2"
+        empty.mkdir()
+        r = run([DETECT, "scan", empty, "--out", self.inv])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        design = json.loads(self.inv.read_text(encoding="utf-8"))["design"]
+        self.assertEqual(design, {"state": "aucun", "parcours_suggere": "creer"})
+        self.assertIn("Design : aucun — parcours suggéré : creer", r.stdout)
+
+    def test_ds_export_detected(self):
+        ds = self.tmp / "ds"
+        ds.mkdir()
+        (ds / "_ds_manifest.json").write_text("{}", encoding="utf-8")
+        r = run([DETECT, "scan", ds, "--out", self.inv])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        design = json.loads(self.inv.read_text(encoding="utf-8"))["design"]
+        self.assertEqual(design, {"state": "design-system", "parcours_suggere": "organiser"})
+
+    def test_manifest_components_and_pwa(self):
+        for name, content, state in (("m1", '{"components": {}}', "design-system"),
+                                     ("m2", '{"name": "app", "display": "standalone"}', "aucun"),
+                                     ("m3", "pas du json", "aucun")):
+            d = self.tmp / name
+            d.mkdir()
+            (d / "manifest.json").write_text(content, encoding="utf-8")
+            run([DETECT, "scan", d, "--out", self.inv])
+            self.assertEqual(json.loads(self.inv.read_text(encoding="utf-8"))["design"]["state"], state, name)
+
+    def test_tokens_and_components_dirs_are_design_system(self):
+        d = self.tmp / "ds2"
+        (d / "tokens").mkdir(parents=True)
+        (d / "components").mkdir()
+        run([DETECT, "scan", d, "--out", self.inv])
+        self.assertEqual(json.loads(self.inv.read_text(encoding="utf-8"))["design"]["state"], "design-system")
+
+    def test_screens_state_organise(self):
+        run([DETECT, "scan", self.src, "--out", self.inv])
+        design = json.loads(self.inv.read_text(encoding="utf-8"))["design"]
+        self.assertEqual(design, {"state": "ecrans", "parcours_suggere": "organiser"})
+
+    def test_missing_design_md_listed(self):
+        run([DETECT, "scan", self.src, "--out", self.inv])
+        missing = json.loads(self.inv.read_text(encoding="utf-8"))["project"]["missing"]
+        self.assertIn("design_md", missing)
+        self.assertIn("design_audit", missing)
+
     # ---- mode fresh / existing et prochaine étape
 
     def make_existing(self):
