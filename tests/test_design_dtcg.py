@@ -1,0 +1,136 @@
+#!/usr/bin/env python3
+"""Tests : tokens DTCG, générateurs et presets des familles A à D (design_dtcg). Stdlib uniquement.
+
+    python tests/test_design_dtcg.py
+"""
+import copy
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+
+from design_dtcg import (build_css, build_kotlin, build_swift, build_tailwind,  # noqa: E402
+                         contrast_matrix, load, validate)
+
+PRESETS = ROOT / "templates" / "design" / "presets"
+
+
+def preset(f):
+    return load(PRESETS / ("famille-%s.tokens.json" % f))
+
+
+class TestDesignDtcg(unittest.TestCase):
+    def test_presets_valid(self):
+        for f in "abcd":
+            self.assertEqual(validate(load(PRESETS / f"famille-{f}.tokens.json")), [], f)
+
+    def test_presets_pass_contrast(self):          # aucun preset ne doit livrer un rôle en échec
+        for f in "abcd":
+            rows = contrast_matrix(load(PRESETS / f"famille-{f}.tokens.json"))
+            self.assertTrue(rows, f)
+            bad = [m for m in rows if not m["ok"]]
+            self.assertEqual(bad, [], f)
+
+    def test_guessed_type_refused(self):
+        errs = validate({"role": {"text": {"x": {"$type": "fontFamily", "$value": "#ffffff"}}}})
+        self.assertTrue(any("type deviné" in e for e in errs))
+
+    def test_unknown_reference_and_missing_type(self):
+        errs = validate({"role": {"a": {"$type": "color", "$value": "{primitive.nope}"},
+                                  "b": {"$value": "#fff"}}})
+        self.assertTrue(any("référence inconnue" in e for e in errs))
+        self.assertTrue(any("$type manquant" in e for e in errs))
+
+    def test_circular_reference(self):
+        errs = validate({"a": {"$type": "color", "$value": "{b}"}, "b": {"$type": "color", "$value": "{a}"}})
+        self.assertTrue(any("circulaire" in e for e in errs))
+
+    def test_missing_structure_reported(self):
+        t = preset("a")
+        del t["role"]["text"]["muted"]
+        del t["motion"]["dur-3"]
+        errs = validate(t)
+        self.assertTrue(any("role.text.muted" in e for e in errs))
+        self.assertTrue(any("motion.dur-3" in e for e in errs))
+
+    def test_known_values_from_adn(self):
+        a, b, c, d = (preset(f) for f in "abcd")
+        css_a = build_css(a)
+        self.assertIn("--gray-450: #969696;", css_a)
+        self.assertIn("rgba(255,255,255,.38)", css_a)
+        self.assertIn("0 0 0 4px var(--gray-50)", css_a)
+        self.assertEqual(b["primitive"]["gray"]["450"]["$value"], "#8d8d8d")
+        self.assertEqual(b["primitive"]["gray"]["500"]["$value"], "#808080")
+        self.assertEqual(b["primitive"]["gray"]["550"]["$value"], "#6b6b6b")
+        self.assertEqual(b["role"]["focus"]["ring"]["$value"], "2px solid {primitive.gray.0}")
+        self.assertEqual(c["primitive"]["gray"]["500"]["$value"], "#6B6B74")
+        self.assertEqual(c["primitive"]["gray"]["400"]["$value"], "#8A8A93")
+        self.assertEqual(d["primitive"]["gray"]["600"]["$value"], "#585E66")
+        self.assertEqual(d["primitive"]["amber"]["700"]["$value"], "#946016")
+
+    def test_fonts_are_roles_with_fallback(self):
+        for f in "abcd":
+            raw = (PRESETS / f"famille-{f}.tokens.json").read_text(encoding="utf-8").lower()
+            self.assertNotIn("archivo", raw)
+            self.assertNotIn("geist", raw)
+            fam = preset(f)["type"]["family"]
+            for role in ("display", "ui", "mono"):
+                self.assertEqual(fam[role]["$type"], "fontFamily")
+                self.assertEqual(fam[role]["$value"][0], "<à choisir>")
+                self.assertIn(fam[role]["$value"][-1], ("sans-serif", "monospace"))
+
+    def test_forbidden_skipped_by_matrix(self):
+        a = preset("a")
+        self.assertFalse([m for m in contrast_matrix(a) if m["text"] == "text.muted" and m["surface"] == "active"])
+        a["$extensions"]["kosmos"]["forbidden"] = {}
+        row = [m for m in contrast_matrix(a) if m["text"] == "text.muted" and m["surface"] == "active"][0]
+        self.assertFalse(row["ok"])          # 4,49 sur #333 : sans l'interdit, le test échouerait
+
+    def test_matrix_fails_on_weak_role(self):
+        a = copy.deepcopy(preset("a"))
+        a["primitive"]["gray"]["450"]["$value"] = "#6b6b6b"
+        self.assertTrue([m for m in contrast_matrix(a) if not m["ok"]])
+
+    def test_css_two_layers_and_reduced_motion(self):
+        css = build_css(load(PRESETS / "famille-a.tokens.json"))
+        self.assertIn("--color-text-muted: var(--", css)
+        self.assertIn("prefers-reduced-motion: reduce", css); self.assertIn("--dur-2:1ms", css.replace(" ", ""))
+        self.assertIn("couche 1", css.lower()); self.assertIn("couche 2", css.lower())
+        for name in ("--gray-900:", "--color-surface-page:", "--type-size-14:", "--radius-card:", "--dur-2:",
+                     "--ease-out:", "--bp-mobile:"):
+            self.assertIn(name, css)
+        layer1, layer2 = css.split("Couche 2")
+        self.assertNotIn("var(", layer1)       # la couche 1 ne contient que des valeurs brutes
+        self.assertIn("cubic-bezier(", css)
+        self.assertIn('"<à choisir>", system-ui, sans-serif', css)
+
+    def test_tailwind_no_duplicate_values(self):
+        tw = build_tailwind(load(PRESETS / "famille-c.tokens.json"))
+        self.assertNotRegex(tw, r"#[0-9a-fA-F]{6}")
+        self.assertIn("@theme inline {", tw)
+        self.assertIn("--color-surface-page: var(--color-surface-page);", tw)
+
+    def test_swift_kotlin(self):
+        t = load(PRESETS / "famille-b.tokens.json")
+        self.assertIn("enum KosmosTheme", build_swift(t)); self.assertIn("Color(0xFF", build_kotlin(t))
+
+    def test_swift_kotlin_details(self):
+        a = preset("a")
+        sw, kt = build_swift(a), build_kotlin(a, package="app.theme")
+        self.assertIn("static let textMuted = Color(red: 0.5882, green: 0.5882, blue: 0.5882, opacity: 1.00)", sw)
+        self.assertIn("static let radiusCard: CGFloat = 24", sw)
+        self.assertIn("static let typeSize12_5: CGFloat = 12.5", sw)
+        self.assertIn("static let motionDur2: Double = 0.16", sw)
+        self.assertIn("package app.theme", kt)
+        self.assertIn("val textMuted = Color(0xFF969696)", kt)
+        self.assertIn("val borderField = Color(0x61FFFFFF)", kt)       # alpha .38 -> 0x61
+        self.assertIn("val radiusCard = 24.dp", kt)
+        d = build_swift(preset("d"), name="Papier")
+        self.assertIn("enum Papier", d)
+        self.assertNotIn("clamp", d)                                    # valeurs fluides non converties
+
+
+if __name__ == "__main__":
+    unittest.main()
