@@ -124,6 +124,13 @@ class DesignDocsTest(unittest.TestCase):
         lines = read(SKILL / "SKILL.md").count("\n")
         self.assertLessEqual(lines, 110, f"SKILL.md : {lines} lignes")
 
+    def test_workflow_parcours_paragraphs_point_to_parcours(self):
+        text = read(SKILL / "references" / "workflow-steps.md")
+        paras = [ln for ln in text.splitlines() if ln.startswith("**Parcours créer / améliorer / réparer.**")]
+        self.assertEqual(len(paras), 10)
+        for para in paras:
+            self.assertIn("design-parcours.md", para)
+
     def test_no_ai_traces(self):
         r = subprocess.run([sys.executable, "-I", str(SKILL / "scripts" / "ai_traces.py"), "scan", str(SKILL),
                             "--json"], capture_output=True, text=True, encoding="utf-8")

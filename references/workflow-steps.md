@@ -55,7 +55,7 @@ Lire les résumés affichés, pas tout le JSON. `scan` donne aussi `project.mode
 
 ## Étape 2 — Analyse par sous-agents (en parallèle, un seul message)
 
-**Parcours créer / améliorer / réparer.** Sous-agents design en plus de l'équipe habituelle : `art-director`, `marque`, `motion`, `a11y`, `screens` (Créer) ; `critique`, `gout`, `motion` (Améliorer) ; `a11y`, `tokens` (Réparer). Rôles : `design-agents.md`.
+**Parcours créer / améliorer / réparer.** Sous-agents design en plus de l'équipe habituelle : `art-director`, `marque`, `motion`, `a11y`, `screens` (Créer) ; `critique`, `gout`, `motion` (Améliorer) ; `a11y`, `tokens` (Réparer). Rôles : `design-agents.md` ; tableaux par parcours : `design-parcours.md` §2–4.
 
 Lancer **dans le même message** (Claude Code : outil Agent ; Codex : `spawn_agent` si disponible ; sinon l'un après l'autre) :
 
@@ -136,7 +136,7 @@ Créer dans la cible (s'ils n'existent pas) :
 
 ## Étape 6 — Fondations et exigences de sécurité (avant tout plan)
 
-**Parcours créer / améliorer / réparer.** Les fondations et la sécurité restent inchangées ; le parcours design y ajoute la sous-étape **6c**, QA design (audit, `kosmos design qa`, captures 390 / 768 / 1280 / 1440, revue neuve). Un ❌ design bloque la livraison design, jamais le backend.
+**Parcours créer / améliorer / réparer.** Les fondations et la sécurité restent inchangées ; le parcours design y ajoute la sous-étape **6c**, QA design (audit, `kosmos design qa`, captures 390 / 768 / 1280 / 1440, revue neuve). Un ❌ design bloque la livraison design, jamais le backend. Voir `design-parcours.md` §2–4.
 
 Lire `references/security.md`.
 
