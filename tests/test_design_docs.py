@@ -97,6 +97,33 @@ class DesignDocsTest(unittest.TestCase):
         lines = [ln for ln in read(TEMPLATES[2]).splitlines() if ln.strip() and not ln.startswith("<!--")]
         self.assertLessEqual(len(lines), 10)
 
+    def test_description_length(self):
+        text = read(SKILL / "SKILL.md")
+        m = re.match(r"---\n(.*?)\n---\n", text, re.S)
+        self.assertIsNotNone(m)
+        desc = re.search(r"(?m)^description:\s*(.+)$", m.group(1)).group(1).strip()
+        if desc[:1] == '"':
+            desc = json.loads(desc)
+        elif desc[:1] == "'":
+            desc = desc[1:-1].replace("''", "'")
+        self.assertLessEqual(len(desc), 1024, f"description : {len(desc)} caractères")
+        for trigger in ("crée un design", "modernise ce design", "répare ce design", "audit design"):
+            self.assertIn(trigger, desc)
+
+    def test_no_ignore_typo(self):
+        files = [SKILL / "SKILL.md"] + sorted((SKILL / "references").glob("*.md"))
+        for path in files:
+            text = read(path)
+            self.assertNotRegex(text, r"--status IGNORÉ(?!E)", path.name)
+            self.assertNotIn('IGNORÉ"', text, path.name)
+
+    def test_skill_mentions_parcours(self):
+        self.assertIn("design-parcours.md", read(SKILL / "SKILL.md"))
+
+    def test_skill_core_short(self):
+        lines = read(SKILL / "SKILL.md").count("\n")
+        self.assertLessEqual(lines, 110, f"SKILL.md : {lines} lignes")
+
     def test_no_ai_traces(self):
         r = subprocess.run([sys.executable, "-I", str(SKILL / "scripts" / "ai_traces.py"), "scan", str(SKILL),
                             "--json"], capture_output=True, text=True, encoding="utf-8")

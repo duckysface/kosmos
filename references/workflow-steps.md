@@ -21,6 +21,8 @@ Le `SKILL.md` (noyau) donne les règles et la vue d'ensemble. Ce document est ch
 
 ## Étape 0 — Cadrage (demander, ne pas deviner)
 
+**Parcours créer / améliorer / réparer.** Question groupée enrichie (plateformes, public, action principale, mode visiteur, charte, références, gestes, mouvement) ; le parcours confirmé et la lecture design d'une ligne vont dans `etat.md`. Tableaux : `design-parcours.md` §1–2.
+
 Confirmer avec l'utilisateur (une seule question groupée) :
 1. Dossier source (chemin exact).
 2. Dossier cible — défaut : dossier frère `<nom-en-kebab-case>/`. Il doit être vide ou inexistant.
@@ -32,6 +34,8 @@ Confirmer avec l'utilisateur (une seule question groupée) :
 Dès la réponse : `etat --step 0 --objective "…"`, `journal --step 0`, `decision` (mode, stack).
 
 ## Étape 1 — Inventaire et détection du projet
+
+**Parcours créer / améliorer / réparer.** Créer : seulement les entrées (brief, logo, textes). Améliorer / Réparer : sous-étape **1c**, audit de l'existant (`kosmos design audit`, `kosmos design tokens`) et captures « avant ». Voir `design-parcours.md` §3–4.
 
 ```bash
 python "$SKILL/scripts/organize.py" inventory "<source>" --out "<scratchpad>/inventory.json"
@@ -51,6 +55,8 @@ Lire les résumés affichés, pas tout le JSON. `scan` donne aussi `project.mode
 
 ## Étape 2 — Analyse par sous-agents (en parallèle, un seul message)
 
+**Parcours créer / améliorer / réparer.** Sous-agents design en plus de l'équipe habituelle : `art-director`, `marque`, `motion`, `a11y`, `screens` (Créer) ; `critique`, `gout`, `motion` (Améliorer) ; `a11y`, `tokens` (Réparer). Rôles : `design-agents.md`.
+
 Lancer **dans le même message** (Claude Code : outil Agent ; Codex : `spawn_agent` si disponible ; sinon l'un après l'autre) :
 
 - **Équipe nettoyage** — `references/subagent-prompts.md` : `code`, `assets`, `docs-tooling`, `architect` (3 à 6 selon la taille ; découper au-delà de ~150 fichiers par agent). Entrées : `inventory.json`, `design-inventory.json`, leur tranche, `references/classification-rules.md`, `references/folder-conventions.md`. Sortie : `{src, action, dst, reason, confidence}`.
@@ -63,6 +69,8 @@ Ne pas faire leur travail en parallèle : attendre leurs résultats.
 Si `design-inventory.json` dit `ambiguous`, si l'agent `intent` a une confiance < 0.7, ou si le design utilise déjà un framework différent de la stack conseillée : **poser une seule question groupée** (questions proposées par `scan` et par `intent`, choix garder/porter le framework, stack confirmée — voir `references/stacks.md`). Ne pas continuer avant la réponse. Questions → `etat --question`, réponses → `decision`.
 
 ## Étape 3 — Plan de réorganisation (selon la stack)
+
+**Parcours créer / améliorer / réparer.** Le plan design est validé explicitement : directions et choix tracés en `decision` (Créer), passes par risque croissant (Améliorer), correction chiffrée par ❌/⚠️ (Réparer). La liste « ne change jamais sans accord » s'applique : `design-parcours.md` §5.
 
 Fusionner les résultats dans `<scratchpad>/plan.json` (format : `references/plan-format.md`). L'arborescence cible suit l'intention confirmée (`references/stacks.md`, `references/folder-conventions.md` § « Selon l'intention »). Règles :
 - Tout fichier de l'inventaire a **exactement une** action (`keep` | `move` | `delete`).
@@ -79,6 +87,8 @@ python "$SKILL/scripts/organize.py" apply "<scratchpad>/plan.json"            # 
 **Présenter à l'utilisateur et attendre son accord explicite** (`etat --status "EN ATTENTE DE VALIDATION"`) : intention et stack retenues, arbre cible, écrans réutilisés (et ce qu'il faudra brancher), suppressions groupées avec raison et taille, éléments `review`. Rien n'est appliqué avant un « oui ».
 
 ## Étape 4 — Application, puis installation de la mémoire
+
+**Parcours créer / améliorer / réparer.** Créer : génération de la graine de tokens, des composants et des écrans. Améliorer / Réparer : corrections dans la cible, originaux gardés dans `prototypes/`, chaque fichier touché tracé (`changement`). Redessiner un écran = exception tracée (`design-parcours.md` §6).
 
 ```bash
 python "$SKILL/scripts/organize.py" apply "<scratchpad>/plan.json" --apply
@@ -112,6 +122,8 @@ python "$SKILL/scripts/ai_traces.py" clean "<cible>"             # → docs/clea
 
 ## Étape 5 — Fichiers racine et contrat de production
 
+**Parcours créer / améliorer / réparer.** Créer : `DESIGN.md`, `brand.md`, `PRODUCT.md`, `docs/design/screens.md` enrichi et sous-étape **5b**, le paquet design system (`kosmos design package`). Améliorer / Réparer : `screens.md` et rapports d'audit. Voir `design-parcours.md` §2 et §7.
+
 Créer dans la cible (s'ils n'existent pas) :
 - `README.md` : ce qu'est le projet, stack, comment lancer, arborescence commentée.
 - `.gitignore` (node_modules, dist, build, .next, target, .env, .DS_Store, Thumbs.db, `.agents/graph/events.jsonl`, `.claude/settings.local.json`).
@@ -123,6 +135,8 @@ Créer dans la cible (s'ils n'existent pas) :
 - Ne pas inventer de `LICENSE` : demander.
 
 ## Étape 6 — Fondations et exigences de sécurité (avant tout plan)
+
+**Parcours créer / améliorer / réparer.** Les fondations et la sécurité restent inchangées ; le parcours design y ajoute la sous-étape **6c**, QA design (audit, `kosmos design qa`, captures 390 / 768 / 1280 / 1440, revue neuve). Un ❌ design bloque la livraison design, jamais le backend.
 
 Lire `references/security.md`.
 
@@ -157,7 +171,9 @@ python "$SKILL/scripts/security_kit.py" verify "<cible>" --strict      # → doc
 
 ## Étape 7 — Plan du projet (superpowers) — mode complet
 
-Mode rapide — un seul appel : `journal --step 7 --title "(ignorée — mode rapide)" --status IGNORÉ --next "<première tâche de docs/design/screens.md, ou premier ❌ de fondations.md>" "mode rapide"`.
+**Parcours créer / améliorer / réparer.** Inchangée pour les parcours design (mode complet seulement) ; le plan reprend les corrections ou écrans issus de la validation de l'étape 3. Voir `design-parcours.md` §2.
+
+Mode rapide — un seul appel : `journal --step 7 --title "(ignorée — mode rapide)" --status IGNORÉE --next "<première tâche de docs/design/screens.md, ou premier ❌ de fondations.md>" "mode rapide"`.
 
 ```bash
 python "$SKILL/scripts/detect_project.py" skills --require superpowers
@@ -175,11 +191,15 @@ Exigences sur le plan :
 
 ## Étape 8 — Audit Cloudflare — mode complet
 
-Mode rapide : `journal --step 8 --title "(ignorée — mode rapide)" --status IGNORÉ "mode rapide"`.
+**Parcours créer / améliorer / réparer.** Inchangée pour les parcours design (mode complet seulement). Les ❌ de sécurité restent seuls à bloquer le backend. Voir `design-parcours.md` §2.
+
+Mode rapide : `journal --step 8 --title "(ignorée — mode rapide)" --status IGNORÉE "mode rapide"`.
 
 `python "$SKILL/scripts/detect_project.py" skills --require security-audit`. Absente → **demander** avant `npx skills add https://github.com/cloudflare/security-audit-skill --skill security-audit --global` ; **repli** s'il refuse : relire `docs/security/exigences.md` contre `references/security.md` à la main. Présente → mode guidance sur `docs/architecture/stack.md` et `docs/security/exigences.md` ; l'audit complet seulement sur demande explicite, une fois le backend écrit. Reporter les `confirmed` dans `.agents/memory/problemes.md` et dans le plan.
 
 ## Étape 9 — Git et clôture
+
+**Parcours créer / améliorer / réparer.** Créer : `DESIGN.md` régénéré depuis le code livré ; refus de clore sous 85/100 ou avec accessibilité < 24/30, ou avec un ❌ design ouvert (`kosmos design qa`). Améliorer / Réparer : écart avant / après dans `etat.md`. Voir `design-parcours.md`.
 
 - Demander avant `git init` + premier commit (`chore: structure initiale du projet depuis l'export design`).
 - Un seul appel : `journal --dir "<cible>/.agents/memory" --step 9 --status TERMINÉ --next "<action exacte>" --commands "Installer : …" --commands "Lancer : …" "résumé : …"` (journal + état à jour d'un coup), puis `scaffold_memory.py "<cible>" --check` doit répondre « ok ».
