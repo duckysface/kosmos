@@ -1,28 +1,29 @@
-# design-to-dev — installation Windows sans npm ni clone.
+# Kosmos (anciennement design-to-dev) — installation Windows sans npm ni clone.
 #   irm https://raw.githubusercontent.com/duckysface/design-to-dev/main/install.ps1 | iex
-#   $env:DESIGN_TO_DEV_AGENTS = "codex"; irm .../install.ps1 | iex     (claude, codex ou all ; défaut : all)
+#   $env:KOSMOS_AGENTS = "codex"; irm .../install.ps1 | iex     (claude, codex ou all ; défaut : all)
 # Avec Node 18+, délègue à bin/cli.js ; sinon copie la skill directement.
 $ErrorActionPreference = "Stop"
 
 $Repo = "duckysface/design-to-dev"
-$Ref = if ($env:DESIGN_TO_DEV_REF) { $env:DESIGN_TO_DEV_REF } else { "main" }
-$Name = "design-to-dev"
-$Choice = if ($env:DESIGN_TO_DEV_AGENTS) { $env:DESIGN_TO_DEV_AGENTS.ToLower() } else { "all" }
+$Ref = if ($env:KOSMOS_REF) { $env:KOSMOS_REF } elseif ($env:DESIGN_TO_DEV_REF) { $env:DESIGN_TO_DEV_REF } else { "main" }
+$Name = "kosmos"
+$OldName = "design-to-dev"   # ancien nom ; le dépôt GitHub garde ce nom
+$Choice = if ($env:KOSMOS_AGENTS) { $env:KOSMOS_AGENTS.ToLower() } elseif ($env:DESIGN_TO_DEV_AGENTS) { $env:DESIGN_TO_DEV_AGENTS.ToLower() } else { "all" }
 $Agents = switch ($Choice) {
     "claude" { @("claude") }
     "codex" { @("codex") }
     "all" { @("claude", "codex") }
-    default { throw "DESIGN_TO_DEV_AGENTS doit valoir claude, codex ou all (reçu : $Choice)" }
+    default { throw "KOSMOS_AGENTS (ou DESIGN_TO_DEV_AGENTS) doit valoir claude, codex ou all (reçu : $Choice)" }
 }
 
-$Tmp = Join-Path ([IO.Path]::GetTempPath()) "design-to-dev-$([guid]::NewGuid().ToString('N'))"
+$Tmp = Join-Path ([IO.Path]::GetTempPath()) "kosmos-$([guid]::NewGuid().ToString('N'))"
 New-Item -ItemType Directory -Path $Tmp | Out-Null
 try {
     Write-Host "Téléchargement de $Repo ($Ref)…"
     $Zip = Join-Path $Tmp "src.zip"
     Invoke-WebRequest -UseBasicParsing "https://codeload.github.com/$Repo/zip/refs/heads/$Ref" -OutFile $Zip
     Expand-Archive -Path $Zip -DestinationPath $Tmp
-    $Src = Join-Path $Tmp "$Name-$Ref"
+    $Src = Join-Path $Tmp "$(($Repo -split '/')[-1])-$Ref"
     if (-not (Test-Path (Join-Path $Src "SKILL.md"))) { throw "Archive inattendue : SKILL.md introuvable." }
 
     $Node = Get-Command node -ErrorAction SilentlyContinue
@@ -38,6 +39,10 @@ try {
         } else { Join-Path $HOME ".agents" }
         $Dst = Join-Path (Join-Path $Base "skills") $Name
         $Skill = Join-Path $Dst "SKILL.md"
+        $Old = Join-Path (Join-Path $Base "skills") $OldName
+        if (Test-Path (Join-Path $Old "SKILL.md")) {
+            Write-Warning "Ancien dossier $Old trouvé (laissé intact) : le retirer avec « kosmos uninstall » si l'ancien nom n'est plus utile."
+        }
         if ((Test-Path $Dst) -and -not ((Test-Path $Skill) -and (Select-String -Path $Skill -Pattern "^name:\s*$Name\s*$" -Quiet))) {
             Write-Warning "$Dst existe et ne contient pas $Name : ignoré."
             continue
@@ -58,7 +63,7 @@ try {
     if (-not (Get-Command python -ErrorAction SilentlyContinue)) {
         Write-Warning "Python 3.9+ introuvable : l'installer avant d'utiliser la skill."
     }
-    Write-Host 'Redémarrer l''agent. Claude Code : /design-to-dev <dossier> — Codex : $design-to-dev <dossier>'
+    Write-Host 'Redémarrer l''agent. Claude Code : /kosmos <dossier> — Codex : $kosmos <dossier>'
 }
 finally {
     Remove-Item -Recurse -Force $Tmp -ErrorAction SilentlyContinue

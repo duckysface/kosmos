@@ -2,7 +2,7 @@
 
 *Dernière mise à jour : 25 octobre 2026*
 
-design-to-dev est un outil local. Il ne collecte, ne stocke et ne transmet **aucune donnée** à son auteur.
+Kosmos est un outil local. Il ne collecte, ne stocke et ne transmet **aucune donnée** à son auteur.
 
 ## En bref
 
@@ -26,7 +26,7 @@ Les scripts lisent les fichiers du dossier que tu leur donnes et écrivent :
 
 ## Quand le réseau est utilisé
 
-design-to-dev ne contacte aucun serveur de lui-même. Le réseau sert seulement dans ces cas, tous déclenchés par toi :
+Kosmos ne contacte aucun serveur de lui-même. Le réseau sert seulement dans ces cas, tous déclenchés par toi :
 
 | Action | Contacte |
 |---|---|
@@ -38,7 +38,7 @@ design-to-dev ne contacte aucun serveur de lui-même. Le réseau sert seulement 
 
 ## Ton agent d'IA
 
-La skill tourne **dans** ton agent (Claude Code, Codex…). Pour faire son travail, l'agent lit le contenu de tes fichiers et l'envoie au fournisseur de son modèle (Anthropic, OpenAI…). Ce traitement relève de la politique de confidentialité de ce fournisseur, pas de design-to-dev. Ne donne pas à l'agent un dossier que tu ne veux pas lui confier.
+La skill tourne **dans** ton agent (Claude Code, Codex…). Pour faire son travail, l'agent lit le contenu de tes fichiers et l'envoie au fournisseur de son modèle (Anthropic, OpenAI…). Ce traitement relève de la politique de confidentialité de ce fournisseur, pas de Kosmos. Ne donne pas à l'agent un dossier que tu ne veux pas lui confier.
 
 ## Secrets et données personnelles
 

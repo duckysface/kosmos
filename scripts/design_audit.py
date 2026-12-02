@@ -246,7 +246,7 @@ def split_css(css):
         parts[key].append("  " + s)
     out = {}
     for key, lines in parts.items():
-        body = ["/* Généré par design-to-dev à partir de tokens.json : ne pas éditer à la main. */", ":root {"]
+        body = ["/* Généré par Kosmos à partir de tokens.json : ne pas éditer à la main. */", ":root {"]
         body += lines + ["}"]
         if key == "motion" and reduced:
             body += ["", reduced]
@@ -319,7 +319,7 @@ def cmd_package(args):
         return 2
     if args.write and looks_like_design_export(ds):
         print("Refus : export de design brut détecté : la source n'est jamais modifiée, rien n'est écrit. "
-              "Copier le design system dans un projet (design-to-dev) puis relancer.", file=sys.stderr)
+              "Copier le design system dans un projet (Kosmos) puis relancer.", file=sys.stderr)
         return 2
     manifest = build_manifest(ds, tokens, args.namespace)
     findings = check_doc(ds, tokens, manifest["namespace"])

@@ -29,6 +29,19 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- **BREAKING — the skill is renamed Kosmos (formerly design-to-dev).** The npm package becomes
+  `kosmos-skill` (`kosmos` is taken on npm), so `npm install -g design-to-dev` and `npx design-to-dev` no
+  longer follow new releases: install `kosmos-skill` instead. The command is `kosmos`; `design-to-dev` stays as
+  an alias (same binary). The skill folder becomes `~/.claude/skills/kosmos` and `~/.agents/skills/kosmos`,
+  and the slash command `/kosmos` (Codex: `$kosmos`). `install` warns about an old `design-to-dev` folder
+  without deleting it; `uninstall` removes either one. The GitHub repository keeps its name for now.
+  Kept for compatibility:
+  - the `<!-- design-to-dev:memoire:start/end -->` markers in `AGENTS.md`, `CLAUDE.md` and the other adapters
+    (and the `fondations` and `securite` markers), so existing projects update without duplicates;
+  - the `.agents/design-to-dev.json` manifest and the Codex hook strings;
+  - `DESIGN_TO_DEV_STACK` and `~/.design-to-dev/stack.json` (the new `KOSMOS_STACK` and `~/.kosmos/stack.json`
+    are read first), plus the `DESIGN_TO_DEV_*` test and install variables;
+  - an old `SKILL.md` with `name: design-to-dev` is still recognised by `install`, `uninstall` and `doctor`.
 - `SKILL.md` has a paths table, and a shortened `description`.
 - The "never redesign a finished screen" rule now has one traced exception: the Improve path, with the
   user's explicit agreement.

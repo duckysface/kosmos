@@ -2,7 +2,9 @@
 
 The CLI is bilingual-agnostic: all commands work identically on Windows (`python`), macOS and Linux (`python3`). Python 3.9+ standard library only.
 
-## CLI `npx design-to-dev`
+## CLI `kosmos`
+
+> `design-to-dev …` is an alias of `kosmos …` (same binary). Kosmos was formerly called design-to-dev. Install: `npm install -g kosmos-skill` (npm publication pending — until then `npm install -g <path to the clone>`).
 
 | Command | What it does |
 |---|---|
@@ -38,13 +40,13 @@ Measurable part of the Create / Improve / Repair paths (`references/design-parco
 | `design qa <folder>` | `--tokens f.json`, `--out f.md`, `--json` (prints the score, writes nothing), `--write` | `<folder>/docs/design/qa.md` |
 
 ```sh
-npx design-to-dev design seed --famille a --name Acme --out ./seed
-npx design-to-dev design audit ./my-project --tokens ./seed/design-system/tokens.json --strict
-npx design-to-dev design tokens ./my-project --out tokens-extraits.json
-npx design-to-dev design build ./seed/design-system/tokens.json --out ./build --targets css,tailwind,swift,kotlin
-npx design-to-dev design package ./seed/design-system            # preview: nothing written
-npx design-to-dev design package ./seed/design-system --write
-npx design-to-dev design qa ./my-project --json
+kosmos design seed --famille a --name Acme --out ./seed
+kosmos design audit ./my-project --tokens ./seed/design-system/tokens.json --strict
+kosmos design tokens ./my-project --out tokens-extraits.json
+kosmos design build ./seed/design-system/tokens.json --out ./build --targets css,tailwind,swift,kotlin
+kosmos design package ./seed/design-system            # preview: nothing written
+kosmos design package ./seed/design-system --write
+kosmos design qa ./my-project --json
 ```
 
 QA thresholds: 85/100 or more with accessibility at least 24/30 is deliverable; 75–84 to polish; 60–74 fragile; below 60 to repair (`references/design-qa.md`).
@@ -52,18 +54,18 @@ QA thresholds: 85/100 or more with accessibility at least 24/30 is deliverable; 
 ### `init` options
 
 ```sh
-npx design-to-dev init . --agents claude,codex,cursor
-npx design-to-dev init . --next-step "Create the monorepo with apps/web"
-npx design-to-dev init . --no-detect    # blank etat.md
-npx design-to-dev init . --check        # verifies without writing
-npx design-to-dev init . --update       # updates the hook
+kosmos init . --agents claude,codex,cursor
+kosmos init . --next-step "Create the monorepo with apps/web"
+kosmos init . --no-detect    # blank etat.md
+kosmos init . --check        # verifies without writing
+kosmos init . --update       # updates the hook
 ```
 
 ### `dedupe` — duplicate analysis
 
 ```sh
-npx design-to-dev dedupe ./my-design                  # prints the analysis + actions JSON
-npx design-to-dev dedupe ./my-design --out merge.json # writes plan actions to merge into plan.json
+kosmos dedupe ./my-design                  # prints the analysis + actions JSON
+kosmos dedupe ./my-design --out merge.json # writes plan actions to merge into plan.json
 ```
 
 - Exact duplicate → `delete` + `replaced_by` (canonical = most-referenced, cleanest name); references are rewritten on `apply`.
@@ -73,8 +75,8 @@ npx design-to-dev dedupe ./my-design --out merge.json # writes plan actions to m
 ### `ai-traces` — AI trace removal
 
 ```sh
-npx design-to-dev ai-traces scan <folder> [--strict] [--json]
-npx design-to-dev ai-traces clean <folder> [--dry-run] [--out docs/cleanup/traces-ia.md] [--json]
+kosmos ai-traces scan <folder> [--strict] [--json]
+kosmos ai-traces clean <folder> [--dry-run] [--out docs/cleanup/traces-ia.md] [--json]
 ```
 
 Auto-removed (per-file proof): signature comments, AI `<meta name="generator">`, Markdown footers, "built with" lines, boilerplate sections, tracking attributes (`data-lov-id`, `data-component-*`), injected scripts, badges, the `lovable-tagger` plugin (import + calls + `package.json` entry), invisible watermarks. Only flagged: badges with nested content, content links (favicon, og:image, deploy URL), functional dependencies, traces inside code or strings.
@@ -162,10 +164,10 @@ That's the "⚠️ to verify" section: content links (deployment URLs, og:image)
 No. Only `lovable-tagger` (a pure dev-time marker) is removed. Packages your code actually imports are functional dependencies and are only flagged.
 
 **The skill didn't detect the right intent.**
-Run `npx design-to-dev scan <folder>` and read the `intent.scores`. You can force the stack with a profile (`DESIGN_TO_DEV_STACK=path/to/stack.json`) — see `references/stacks.md`.
+Run `kosmos scan <folder>` and read the `intent.scores`. You can force the stack with a profile (`KOSMOS_STACK=path/to/stack.json`; `DESIGN_TO_DEV_STACK` still works) — see `references/stacks.md`.
 
 **`--check` on `init` reports missing journal entries.**
 The memory expects one journal entry per step 0–9. Skipped steps (quick mode) must be logged too, with title `(ignored — quick mode)`.
 
 **Where are the installed files?**
-`npx design-to-dev path` prints the installed skill folder; `npx design-to-dev doctor` checks everything.
+`kosmos path` prints the installed skill folder; `kosmos doctor` checks everything.

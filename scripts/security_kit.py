@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""design-to-dev : kit de skills de sécurité du projet (copie épinglée dans .claude/skills).
+"""Kosmos : kit de skills de sécurité du projet (copie épinglée dans .claude/skills).
 
 Les skills tierces retenues (Trail of Bits, UnitOne, Cloudflare) sont décrites dans
 references/security-kit.json : dépôt, commit épinglé, licence et empreinte SHA-256 de chaque fichier.
@@ -39,7 +39,7 @@ CATALOG_ENV = "DESIGN_TO_DEV_KIT_CATALOG"  # tests : catalogue de substitution
 BASE_ENV = "DESIGN_TO_DEV_KIT_BASE"        # tests : remplace codeload.github.com par un serveur local
 CODELOAD = "https://codeload.github.com"
 LOCAL = {"127.0.0.1", "localhost", "::1"}
-USER_AGENT = "design-to-dev (+https://github.com/duckysface/design-to-dev)"
+USER_AGENT = "kosmos (+https://github.com/duckysface/design-to-dev)"
 TIMEOUT, MAX_ARCHIVE, MAX_FILE = 60, 200 * 1024 * 1024, 4 * 1024 * 1024
 LOCK_REL = ".claude/security-kit.lock.json"
 NOTICE_REL = ".claude/skills/THIRD_PARTY_NOTICES.md"
@@ -291,7 +291,7 @@ def write_skill(root, name, files):
 
 def notices(catalog, lock):
     lines = ["# Skills tierces — licences et attribution", "",
-             "Copiées sans modification par `design-to-dev security-kit` depuis un commit épinglé ; chaque fichier est "
+             "Copiées sans modification par `kosmos security-kit` depuis un commit épinglé ; chaque fichier est "
              f"vérifié par son empreinte SHA-256 (`{LOCK_REL}`). Les fichiers non copiés sont listés comme exclus.", ""]
     for name, e in sorted(lock["skills"].items()):
         src = catalog["sources"].get(e["source"], {})
@@ -388,8 +388,8 @@ def rules_block(catalog, lock):
         if by[m]:
             lines.append(f"- **{label}** : {', '.join(by[m])}.")
     lines += [
-        "- Toujours aussi : `npx design-to-dev foundations .` après un ajout de dépendance ou de fichier tiers, et "
-        "`npx design-to-dev security-kit verify .` avant un commit (empreintes des skills + scan de `.claude/`).",
+        "- Toujours aussi : `kosmos foundations .` après un ajout de dépendance ou de fichier tiers, et "
+        "`kosmos security-kit verify .` avant un commit (empreintes des skills + scan de `.claude/`).",
         "- Un résultat de ces skills est un candidat à vérifier : le confirmer dans le code, puis le noter dans "
         "`.agents/memory/problemes.md` (faille) ou `decisions.md` (choix de correction).",
         "- Ne jamais lancer un script fourni par ces skills (ni une commande réseau) sans l'accord de l'utilisateur.",

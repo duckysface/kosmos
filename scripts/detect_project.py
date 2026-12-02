@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""design-to-dev : intention du projet, écrans/démos déjà faits, besoins backend, skills compagnes.
+"""Kosmos : intention du projet, écrans/démos déjà faits, besoins backend, skills compagnes.
 
 Lecture seule : aucun fichier du dossier analysé n'est exécuté ni modifié.
 
   detect_project.py scan <dossier> [--out design-inventory.json]   (+ mode fresh/existing, prochaine étape)
-  Profil de stack : ~/.design-to-dev/stack.json (ou variable DESIGN_TO_DEV_STACK), fusionné sur les choix par défaut.
+  Profil de stack : ~/.kosmos/stack.json (ou variable KOSMOS_STACK), fusionné sur les choix par défaut ;
+  anciens noms toujours lus : ~/.design-to-dev/stack.json et DESIGN_TO_DEV_STACK.
   detect_project.py skills [--require superpowers,security-audit] [--json]
 """
 import argparse
@@ -314,7 +315,13 @@ def detect_backend(root):
 
 def load_stack_profile():
     """Profil utilisateur {"stacks": {...}, "first_step": {...}} ; absent = choix par défaut."""
-    path = Path(os.environ.get("DESIGN_TO_DEV_STACK") or Path.home() / ".design-to-dev" / "stack.json")
+    # nouveaux noms d'abord ; anciens (DESIGN_TO_DEV_STACK, ~/.design-to-dev/) conservés pour compatibilité
+    env = os.environ.get("KOSMOS_STACK") or os.environ.get("DESIGN_TO_DEV_STACK")
+    if env:
+        path = Path(env)
+    else:
+        path = next((p for p in (Path.home() / ".kosmos" / "stack.json", Path.home() / ".design-to-dev" / "stack.json")
+                     if p.is_file()), Path.home() / ".kosmos" / "stack.json")
     empty = {"path": None, "stacks": {}, "first_step": {}}
     if not path.is_file():
         return empty
@@ -344,7 +351,7 @@ LOCKFILES = (("pnpm-lock.yaml", "pnpm"), ("yarn.lock", "yarn"), ("bun.lockb", "b
              ("package-lock.json", "npm"))
 
 
-# livrables design-to-dev : un projet à moitié fait ne regénère que ceux qui manquent (mode « compléter »)
+# livrables Kosmos : un projet à moitié fait ne regénère que ceux qui manquent (mode « compléter »)
 DELIVERABLES = {
     "memory": ("mémoire `.agents/memory/etat.md`", [".agents/memory/etat.md"]),
     "agents": ("`AGENTS.md`", ["AGENTS.md"]),
@@ -681,7 +688,7 @@ def print_summary(r, out):
     print("Frameworks déjà présents : " + (", ".join(r["frameworks"]) or "aucun"))
     if r["existing_backend"]:
         print(f"Backend déjà en place : {', '.join(r['existing_backend'])} → à garder (pas de nouveau backend)")
-    print("Profil de stack : " + (r["stack_profile"] or "défaut (~/.design-to-dev/stack.json absent)"))
+    print("Profil de stack : " + (r["stack_profile"] or "défaut (~/.kosmos/stack.json absent)"))
     for i, s in r["recommended_stack"].items():
         print(f"  stack {i} : {s}")
     have = [DELIVERABLES[k][0] for k, v in st["deliverables"].items() if v]
@@ -724,7 +731,7 @@ COMPANIONS = {
     "security-audit": {
         "skills": ["security-audit"],
         "install": {"all": "npx skills add https://github.com/cloudflare/security-audit-skill --skill security-audit --global",
-                    "projet": "npx design-to-dev security-kit install . (copie épinglée et scannée dans .claude/skills)"},
+                    "projet": "kosmos security-kit install . (copie épinglée et scannée dans .claude/skills)"},
         "repo": "https://github.com/cloudflare/security-audit-skill",
     },
 }

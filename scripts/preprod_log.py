@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""design-to-dev : écrit la mémoire au fil de la préproduction, dès l'étape 0.
+"""Kosmos : écrit la mémoire au fil de la préproduction, dès l'étape 0.
 
 Avant l'étape 4 la mémoire est provisoire (`<scratchpad>/memoire-preprod`) : la source ne doit pas
 être modifiée et la cible n'existe pas encore. `scaffold_memory.py --import-preprod` la rejoue ensuite
@@ -79,7 +79,7 @@ ETAT = """# État courant — mis à jour le {stamp}
 - Résultat connu : non commencé
 
 ## Commandes pour reprendre
-- Reprendre la préproduction design-to-dev à l'étape indiquée dans « Tâche en cours »
+- Reprendre la préproduction Kosmos à l'étape indiquée dans « Tâche en cours »
 
 ## Fichiers clés touchés dans cette tâche
 - aucun pour l'instant
@@ -167,7 +167,7 @@ def cmd_changement(a, d, stamp):
 
 def cmd_etat(a, d, stamp):
     p = d / "etat.md"
-    label = step_label(a.step, a.title or " ".join(a.text)) or "Préproduction design-to-dev"
+    label = step_label(a.step, a.title or " ".join(a.text)) or "Préproduction Kosmos"
     task = f"{label} — statut : {a.status or 'EN COURS'}"
     text = p.read_text(encoding="utf-8") if p.exists() else ETAT.format(stamp=stamp, task=task)
     text = re.sub(r"^# État courant — mis à jour le .*$", f"# État courant — mis à jour le {stamp}", text, count=1,
@@ -196,7 +196,7 @@ def main():
     ap.add_argument("kind", choices=("journal", "decision", "probleme", "changement", "etat"))
     ap.add_argument("text", nargs="*", help="une puce par argument (journal), sinon le texte principal")
     ap.add_argument("--dir", required=True, help="<scratchpad>/memoire-preprod, ou <cible>/.agents/memory")
-    ap.add_argument("--agent", default="design-to-dev", help="signature (ex. claude-code, codex)")
+    ap.add_argument("--agent", default="kosmos", help="signature (ex. claude-code, codex)")
     ap.add_argument("--step", type=int, choices=sorted(STEPS))
     ap.add_argument("--title")
     ap.add_argument("--at", help="horodatage AAAA-MM-JJ HH:MM (par défaut : maintenant)")

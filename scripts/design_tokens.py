@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""design-to-dev : extraction mesurée des tokens implicites d'un projet (couleurs, tailles, rayons, espacements,
+"""Kosmos : extraction mesurée des tokens implicites d'un projet (couleurs, tailles, rayons, espacements,
 ombres, durées, courbes, points de rupture, variables CSS). Hors ligne, lecture seule, stdlib uniquement.
 
     python scripts/design_tokens.py <dossier> [--dtcg]

@@ -1,23 +1,25 @@
 ---
-name: design-to-dev
+name: kosmos
 description: Skill de pré-production et de design — transforme un export design ou des maquettes (Claude Design, Figma, v0, Lovable, Bolt, fait main) en projet prêt à coder et agent-ready, avec mémoire multi-agents .agents/, deux modes (rapide, complet), projet déjà commencé (nettoyer + compléter), intention (vitrine, dashboard, desktop, iOS, Android, backend), sous-agents réutilisant les écrans existants au lieu de les redessiner, fondations vérifiées (CDN vulnérables, dépendances, code caché, consignes cachées pour IA), plan superpowers et audit Cloudflare en mode complet. Parcours design (créer, améliorer, réparer). À utiliser quand l'utilisateur dit « organise ce dossier », « rends ce projet agent-ready », « ajoute la mémoire multi-agents », « nettoie ce design system », « prépare ce projet pour le dev / la prod », « passe ce design en production », « branche ce design au backend », « vérifie que la base est saine », « crée un design », « modernise ce design », « répare ce design », « audit design / accessibilité ».
 user-invocable: true
 ---
 
-# design-to-dev
+# Kosmos
+
+*Skill Kosmos, anciennement design-to-dev : la commande `design-to-dev` et les anciens marqueurs de mémoire restent reconnus.*
 
 Skill de pré-production : transforme un export de design en projet prêt à coder, organisé selon ce que l'utilisateur veut construire, avec des fondations vérifiées, des exigences de sécurité et une **mémoire multi-agents remplie pendant tout le travail** (Claude Code, Codex, Cursor, Gemini CLI, Copilot). Le nettoyage n'est qu'une étape : le livrable, c'est un projet agent-ready dès le premier jour, dont `etat.md` dit déjà par quoi commencer et dont le journal raconte comment il est né.
 
 Ce fichier est le **noyau** : règles, modes, journalisation, vue d'ensemble. Le détail d'une étape n'est chargé que quand on y est — `references/workflow-steps.md` (une section par étape : commandes complètes, cas particuliers, replis), `references/design-reuse.md`, `references/design-parcours.md` (créer / améliorer / réparer), `references/stacks.md`, `references/security.md`, `references/plan-format.md`.
 
-**Raccourci — mémoire seule.** Si l'utilisateur veut juste la mémoire, ou si le dossier est déjà propre : `npx design-to-dev init <dossier>` (ou `python "$SKILL/scripts/scaffold_memory.py" <dossier>`) puis `npx design-to-dev foundations <dossier>` suffisent, sans les étapes 1 à 5. Le proposer dès qu'aucun nettoyage n'est nécessaire.
+**Raccourci — mémoire seule.** Si l'utilisateur veut juste la mémoire, ou si le dossier est déjà propre : `kosmos init <dossier>` (ou `python "$SKILL/scripts/scaffold_memory.py" <dossier>`) puis `kosmos foundations <dossier>` suffisent, sans les étapes 1 à 5. Le proposer dès qu'aucun nettoyage n'est nécessaire.
 
 **Règles absolues :**
 - Le dossier source n'est JAMAIS modifié. Le résultat est construit dans un nouveau dossier cible (rollback = supprimer la cible). Les rapports ne s'écrivent jamais dans un export de design brut (voir étape 6).
 - **On réutilise le design existant.** Une page ou une démo déjà faite est adaptée à la stack et branchée au backend, jamais redessinée, **sauf parcours Améliorer ou Réparer validé par l'utilisateur et tracé en décision** (`references/design-parcours.md` § 6). Voir `references/design-reuse.md`.
 - **La mémoire s'écrit au fil de l'eau** : chaque étape est notée avant (EN COURS) et après (résultat), jamais en fin de session.
 
-Scripts (Python 3.9+, stdlib uniquement) dans `scripts/` à côté de ce fichier. Sur Windows, utiliser `python` ; ailleurs `python3`. Noté `$SKILL` ci-dessous = dossier qui contient ce `SKILL.md` (ex. `~/.claude/skills/design-to-dev`). Installé via npm : `npx design-to-dev path` l'affiche. Les mêmes outils existent en raccourci : `npx design-to-dev scan|skills|inventory|foundations|security|requirements …`.
+Scripts (Python 3.9+, stdlib uniquement) dans `scripts/` à côté de ce fichier. Sur Windows, utiliser `python` ; ailleurs `python3`. Noté `$SKILL` ci-dessous = dossier qui contient ce `SKILL.md` (ex. `~/.claude/skills/kosmos`). Installé via npm : `kosmos path` l'affiche. Les mêmes outils existent en raccourci : `kosmos scan|skills|inventory|foundations|security|requirements …`.
 
 ## Modes
 
@@ -64,7 +66,7 @@ python "$SKILL/scripts/preprod_log.py" decision --dir "$M" --title "…" --why "
 python "$SKILL/scripts/preprod_log.py" probleme --dir "$M" --context "…" --cause "…" --fix "…" --avoid "…" "…"
 ```
 
-Chaque entrée est horodatée et signée (`--agent`, défaut `design-to-dev` ; mettre `claude-code`, `codex`…). Le script **refuse** un secret ou une consigne pour agent et n'écrit rien : écrire le nom de la variable d'environnement, décrire le fait sans recopier la consigne. Quoi noter à chaque étape : table dans `references/workflow-steps.md` ; `scaffold_memory.py <cible> --check` exige à la fin une entrée de journal par étape 0 à 9.
+Chaque entrée est horodatée et signée (`--agent`, défaut `kosmos` ; mettre `claude-code`, `codex`…). Le script **refuse** un secret ou une consigne pour agent et n'écrit rien : écrire le nom de la variable d'environnement, décrire le fait sans recopier la consigne. Quoi noter à chaque étape : table dans `references/workflow-steps.md` ; `scaffold_memory.py <cible> --check` exige à la fin une entrée de journal par étape 0 à 9.
 
 ## Les étapes en bref
 

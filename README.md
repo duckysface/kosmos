@@ -1,11 +1,13 @@
-# design-to-dev
+# Kosmos
+
+> Formerly **design-to-dev**. The `design-to-dev` command still works as an alias, and existing projects keep working unchanged.
 
 **Turn a design export into a coding-ready project — with a shared memory every agent can pick up.**
 
 Works on exports from Claude Design, Figma, v0, Lovable, Bolt, or a hand-made folder of mockups.
 Skill for **Claude Code** and **Codex** · the memory is also read by Cursor, Gemini CLI and Copilot · Windows, macOS, Linux
 
-[![npm](https://img.shields.io/npm/v/design-to-dev)](https://www.npmjs.com/package/design-to-dev)
+[![npm](https://img.shields.io/npm/v/kosmos-skill)](https://www.npmjs.com/package/kosmos-skill)
 [![CI](https://github.com/duckysface/design-to-dev/actions/workflows/ci.yml/badge.svg)](https://github.com/duckysface/design-to-dev/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue)](https://www.python.org)
@@ -29,7 +31,7 @@ My Design System/
 └── screen 1.html  screen-1-final.html
 ```
 
-design-to-dev turns it into a real project, in four moves:
+Kosmos turns it into a real project, in four moves:
 
 1. **Tidy up**: sorts files, proposes a clean tree, **waits for your approval**, then builds a copy with every path rewritten. Your original folder is never modified.
 2. **Keep your work**: every screen you already made is preserved and mapped to its future route and endpoint — not rebuilt from scratch.
@@ -55,8 +57,11 @@ Already a started project (`package.json`, `src/`…)? The skill detects it, kee
 ### 1. Install
 
 ```sh
-npx design-to-dev
+npm install -g kosmos-skill
+kosmos
 ```
+
+> npm publication pending — until then: `npm install -g <path to the clone>`.
 
 A menu asks where to install: Claude Code, Codex, or both. Requirements: **Node 18+** (for the CLI) and **Python 3.9+** (stdlib only, no pip dependencies).
 
@@ -66,20 +71,20 @@ A menu asks where to install: Claude Code, Codex, or both. Requirements: **Node 
 **Non-interactive:**
 
 ```sh
-npx design-to-dev install --claude -y
+kosmos install --claude -y
 ```
 
 | Option | Installs into |
 |---|---|
-| `--claude` | `~/.claude/skills/design-to-dev` |
-| `--codex` | `~/.agents/skills/design-to-dev` |
+| `--claude` | `~/.claude/skills/kosmos` |
+| `--codex` | `~/.agents/skills/kosmos` |
 | `--all` | both |
 | `--project [dir]` | into the project instead of your home folder |
 
 **Without Node, macOS / Linux** — download, read, then run (never pipe a script you haven't inspected):
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/duckysface/design-to-dev/main/install.sh
+curl -fsSLO https://raw.githubusercontent.com/duckysface/Kosmos/main/install.sh
 less install.sh        # read it first
 sh install.sh          # then run it ; add -- --codex (or --claude, --all) to pick an agent
 ```
@@ -87,34 +92,34 @@ sh install.sh          # then run it ; add -- --codex (or --claude, --all) to pi
 **Without Node, Windows (PowerShell):**
 
 ```powershell
-Invoke-WebRequest https://raw.githubusercontent.com/duckysface/design-to-dev/main/install.ps1 -OutFile install.ps1
+Invoke-WebRequest https://raw.githubusercontent.com/duckysface/Kosmos/main/install.ps1 -OutFile install.ps1
 Get-Content install.ps1          # read it first
-.\install.ps1                    # then run it ; set $env:DESIGN_TO_DEV_AGENTS = "codex" to pick an agent
+.\install.ps1                    # then run it ; set $env:KOSMOS_AGENTS = "codex" to pick an agent
 ```
 
-> Why the extra step? design-to-dev pins and hash-checks every third-party file it installs — the install scripts get the same discipline: read them, then run them. The most auditable method remains `git clone` (below).
+> Why the extra step? Kosmos pins and hash-checks every third-party file it installs — the install scripts get the same discipline: read them, then run them. The most auditable method remains `git clone` (below).
 
 **Manually (most auditable):**
 
 ```sh
-git clone https://github.com/duckysface/design-to-dev ~/.claude/skills/design-to-dev   # Claude Code
-git clone https://github.com/duckysface/design-to-dev ~/.agents/skills/design-to-dev   # Codex
+git clone https://github.com/duckysface/design-to-dev ~/.claude/skills/kosmos   # Claude Code
+git clone https://github.com/duckysface/design-to-dev ~/.agents/skills/kosmos   # Codex
 ```
 
-**Maintenance:** `npx design-to-dev doctor` to check, re-run the install to update, `npx design-to-dev uninstall --all` to remove.
+**Maintenance:** `kosmos doctor` to check, re-run the install to update, `kosmos uninstall --all` to remove.
 
 ### 2. Run it on a design folder
 
 | Agent | Command |
 |---|---|
-| Claude Code | `/design-to-dev ~/Downloads/My Design System` |
-| Codex | `$design-to-dev ~/Downloads/My Design System` |
+| Claude Code | `/kosmos ~/Downloads/My Design System` |
+| Codex | `$kosmos ~/Downloads/My Design System` |
 
 You can also ask in natural language (*"organize this design folder for development"*) or use the terminal:
 
 ```sh
-npx design-to-dev run "~/Downloads/My Design System"           # Claude Code
-npx design-to-dev run "~/Downloads/My Design System" --codex   # Codex
+kosmos run "~/Downloads/My Design System"           # Claude Code
+kosmos run "~/Downloads/My Design System" --codex   # Codex
 ```
 
 The skill asks **one grouped question** up front (target folder, what you're building, mode, agents), then runs the rest.
@@ -122,7 +127,7 @@ The skill asks **one grouped question** up front (target folder, what you're bui
 ### Or: just the memory, on an existing project
 
 ```sh
-npx design-to-dev init .
+kosmos init .
 ```
 
 In a few seconds, without touching your code: `.agents/` memory, Claude Code and Codex hooks, `AGENTS.md`, and an `etat.md` already filled with the project's commands and the **exact next step**. More options in the [command reference](docs/commands.md).
@@ -154,7 +159,7 @@ In a few seconds, without touching your code: `.agents/` memory, Claude Code and
 | Desktop app | Tauri 2 |
 | iOS / Android | SwiftUI / Jetpack Compose |
 
-Already using a framework in your mockups, or a backend like Supabase? It's kept. You can also enforce your own choices with a stack profile (`DESIGN_TO_DEV_STACK`). Details: `references/stacks.md`.
+Already using a framework in your mockups, or a backend like Supabase? It's kept. You can also enforce your own choices with a stack profile (`KOSMOS_STACK`). Details: `references/stacks.md`.
 
 ## Design: create, improve, repair
 
@@ -169,12 +174,12 @@ Besides tidying an export, the skill can work on the design itself. At step 0 it
 The `design` sub-commands run the measurable part. They write into the target, never into a raw export (unless `--out` or `--write` is given):
 
 ```sh
-npx design-to-dev design seed --famille a --name Acme --out ./seed      # tokens + DESIGN.md + brand.md
-npx design-to-dev design audit ./my-project --tokens ./seed/design-system/tokens.json   # → docs/design/audit.md
-npx design-to-dev design tokens ./my-project        # implicit tokens extracted from the code
-npx design-to-dev design build ./seed/design-system/tokens.json --out ./build --targets css,swift,kotlin
-npx design-to-dev design package ./seed/design-system --write           # index, manifest, adherence lint
-npx design-to-dev design qa ./my-project            # → docs/design/qa.md
+kosmos design seed --famille a --name Acme --out ./seed      # tokens + DESIGN.md + brand.md
+kosmos design audit ./my-project --tokens ./seed/design-system/tokens.json   # → docs/design/audit.md
+kosmos design tokens ./my-project        # implicit tokens extracted from the code
+kosmos design build ./seed/design-system/tokens.json --out ./build --targets css,swift,kotlin
+kosmos design package ./seed/design-system --write           # index, manifest, adherence lint
+kosmos design qa ./my-project            # → docs/design/qa.md
 ```
 
 QA grades out of 100: **70 for aesthetics and system** (palette, type, spacing, shape, adherence, components, motion, signature) and **30 for accessibility** (contrast, focus, reduced motion, keyboard, responsive). **85 or more with accessibility of at least 24/30** is deliverable; 75–84 needs polish; 60–74 is fragile; below 60 goes back to Repair. Grid and thresholds: [`references/design-qa.md`](references/design-qa.md). Every option: [command reference](docs/commands.md#design-sub-commands).
@@ -184,7 +189,7 @@ QA grades out of 100: **70 for aesthetics and system** (palette, type, spacing, 
 Duplicate detection is a **decision aid, not a shredder**:
 
 ```sh
-npx design-to-dev dedupe ./my-design --out merge-actions.json
+kosmos dedupe ./my-design --out merge-actions.json
 ```
 
 - **Exact duplicates** (identical bytes): the canonical copy is the most-referenced one with the cleanest name. Others get a **merge** action (`delete` + `replaced_by`) — every reference pointing to them is rewritten to the canonical file when the plan is applied.
@@ -194,8 +199,8 @@ npx design-to-dev dedupe ./my-design --out merge-actions.json
 ## AI trace removal — thorough by default
 
 ```sh
-npx design-to-dev ai-traces clean ./my-project --dry-run   # preview, nothing written
-npx design-to-dev ai-traces clean ./my-project             # → docs/cleanup/traces-ia.md
+kosmos ai-traces clean ./my-project --dry-run   # preview, nothing written
+kosmos ai-traces clean ./my-project             # → docs/cleanup/traces-ia.md
 ```
 
 Removed automatically (with a per-file proof the design is unchanged):
@@ -264,10 +269,10 @@ One source of truth in `.agents/`, versioned with the project. Each agent reache
 Security comes **before** planning: a plan built on a shaky base inherits its flaws.
 
 ```sh
-npx design-to-dev foundations ./my-project --strict
-npx design-to-dev deps ./my-project --online     # known CVEs, stable versions, end-of-life
-npx design-to-dev security-kit install ./my-project   # pinned security skills in .claude/skills (consent required)
-npx design-to-dev security-kit verify ./my-project    # before each commit
+kosmos foundations ./my-project --strict
+kosmos deps ./my-project --online     # known CVEs, stable versions, end-of-life
+kosmos security-kit install ./my-project   # pinned security skills in .claude/skills (consent required)
+kosmos security-kit verify ./my-project    # before each commit
 ```
 
 | Check | Examples |
@@ -298,16 +303,16 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
-      - run: npx -y design-to-dev foundations . --strict
-      - run: npx -y design-to-dev ai-traces scan . --strict
+      - run: npx -y -p kosmos-skill kosmos foundations . --strict
+      - run: npx -y -p kosmos-skill kosmos ai-traces scan . --strict
 ```
 
 ## Environment variables
 
 | Variable | Role |
 |---|---|
-| `DESIGN_TO_DEV_STACK` | Path to a JSON stack profile overriding the recommended stacks (see `references/stacks.md`) |
-| `DESIGN_TO_DEV_AGENTS` | Agents pre-selected by `install.ps1` (`claude`, `codex`, `all`) |
+| `KOSMOS_STACK` | Path to a JSON stack profile overriding the recommended stacks (see `references/stacks.md`). Formerly `DESIGN_TO_DEV_STACK`, still read as a fallback; default profile `~/.kosmos/stack.json`, then `~/.design-to-dev/stack.json` |
+| `KOSMOS_AGENTS` | Agents pre-selected by `install.ps1` (`claude`, `codex`, `all`). Formerly `DESIGN_TO_DEV_AGENTS`, still read as a fallback |
 | `CLAUDE_CONFIG_DIR` | Claude Code config directory (default `~/.claude`) — respected by the installer |
 | `DESIGN_TO_DEV_ADVISORY_BASE` | Override OSV/npm/endoflife.date base URL (tests, offline mirrors) |
 | `DESIGN_TO_DEV_KIT_BASE` / `DESIGN_TO_DEV_KIT_CATALOG` | Override security-kit download base / catalog (tests) |
@@ -318,7 +323,7 @@ jobs:
 - **Nothing without your agreement**: no deletion without an approved plan; doubtful cases are asked.
 - **Nothing broken**: a file still in use can't be deleted; every link is checked after the copy.
 - **No secrets**: `.env` is never copied (→ `.env.example`); secrets are masked everywhere.
-- **Your settings kept**: only design-to-dev entries are added to `settings.json` / `hooks.json`.
+- **Your settings kept**: only Kosmos entries are added to `settings.json` / `hooks.json`.
 - **Personal data**: photos, names, emails are never decided without you.
 - **Design preserved**: a finished screen is never deleted nor redrawn.
 - **Nothing installed silently**: companion skills install only with your agreement.

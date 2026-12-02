@@ -5,7 +5,7 @@ parcours ajoutent seulement des **sous-étapes lettrées**, journalisées sous l
 `5b` paquet design system, `6c` QA design. Aucune étape numérotée en plus.
 
 Commandes : écrites `kosmos design …`. Tant que l'alias `kosmos` n'existe pas, taper
-`node bin/cli.js design …` (ou `npx design-to-dev design …`) avec les mêmes arguments.
+`node bin/cli.js design …` (ou `kosmos design …`) avec les mêmes arguments.
 
 ## 1. Choisir le parcours (étapes 0–1)
 

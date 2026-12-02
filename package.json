@@ -1,8 +1,9 @@
 {
-  "name": "design-to-dev",
+  "name": "kosmos-skill",
   "version": "3.0.0",
   "description": "Pre-production skill for Claude Code and Codex: turns any design export (Claude Design, Figma, v0, Lovable…) into a coding-ready project — clean structure, safe duplicate merging, AI trace removal with proof, a shared multi-agent memory from day one, and a design path to create, improve or repair the UI (tokens, WCAG contrast audit, QA out of 100).",
   "bin": {
+    "kosmos": "bin/cli.js",
     "design-to-dev": "bin/cli.js"
   },
   "files": [
@@ -25,7 +26,7 @@
     "README.fr.md"
   ],
   "scripts": {
-    "test": "node bin/cli.js --version && python tests/test_memory.py && python tests/test_project.py && python tests/test_pipeline.py && python tests/test_design_color.py && python tests/test_design_tokens.py && python tests/test_design_dtcg.py && python tests/test_design_check.py && python tests/test_design_audit.py && python tests/test_design_package.py && python tests/test_design_docs.py"
+    "test": "node bin/cli.js --version && python tests/test_memory.py && python tests/test_project.py && python tests/test_pipeline.py && python tests/test_design_color.py && python tests/test_design_tokens.py && python tests/test_design_dtcg.py && python tests/test_design_check.py && python tests/test_design_audit.py && python tests/test_design_package.py && python tests/test_design_docs.py && python tests/test_rename.py"
   },
   "engines": {
     "node": ">=18"

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""design-to-dev : base de sécurité statique et exigences par stack.
+"""Kosmos : base de sécurité statique et exigences par stack.
 
 Lecture seule : rien n'est exécuté. Chaque résultat est un CANDIDAT (motif repéré) ou
 NEEDS_VALIDATION (contrôle invisible dans le code : à vérifier au déploiement). Aucune

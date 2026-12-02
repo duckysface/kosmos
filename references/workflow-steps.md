@@ -27,7 +27,7 @@ Confirmer avec l'utilisateur (une seule question groupée) :
 1. Dossier source (chemin exact).
 2. Dossier cible — défaut : dossier frère `<nom-en-kebab-case>/`. Il doit être vide ou inexistant.
 3. **Mode : rapide (défaut) ou complet** (tableau des modes dans `SKILL.md`).
-4. Ce qu'il veut construire si déjà connu (site vitrine, dashboard, app desktop, iOS, Android, API) et **sa stack** s'il en a une. Un profil `~/.design-to-dev/stack.json` (ou `DESIGN_TO_DEV_STACK`) remplace les stacks par défaut : `scan` l'affiche, ne pas reposer la question s'il existe.
+4. Ce qu'il veut construire si déjà connu (site vitrine, dashboard, app desktop, iOS, Android, API) et **sa stack** s'il en a une. Un profil `~/.kosmos/stack.json` (ancien nom `~/.design-to-dev/stack.json`, toujours lu) ou la variable `KOSMOS_STACK` (ancien nom `DESIGN_TO_DEV_STACK`) remplace les stacks par défaut : `scan` l'affiche, ne pas reposer la question s'il existe.
 5. Mémoire `.agents/memory/` partagée (committée) ou personnelle (gitignorée). Défaut : partagée.
 6. Agents à brancher sur la mémoire : `claude`, `codex`, `cursor`, `gemini`, `copilot`. Défaut : `claude,codex`.
 

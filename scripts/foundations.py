@@ -1,4 +1,4 @@
-"""design-to-dev : contrôle des fondations avant d'écrire du code (appelé par `security_check.py foundations`).
+"""Kosmos : contrôle des fondations avant d'écrire du code (appelé par `security_check.py foundations`).
 
 Hors ligne et en lecture seule sur le projet : rien n'est exécuté, sauf les audits de dépendances
 quand l'utilisateur l'a accepté (`--run-audits`), et rien ne sort de la machine sauf avec `--online`
@@ -311,7 +311,7 @@ def check_unicode(rep, files, root):
             if zw or bom:
                 rep.add(WARN, "invisible-char", f"`{rel}:{n}` : caractère(s) invisible(s) "
                                                 f"{', '.join(zw + (['U+FEFF'] if bom else []))} — "
-                                                "`npx design-to-dev ai-traces clean .`")
+                                                "`kosmos ai-traces clean .`")
 
 
 def check_ai_traces(rep, root):
@@ -396,7 +396,7 @@ def render(rep, root, libs_date, version_str, date, online=False):
     n_ok, n_warn, n_block = len(rep.items[OK]), len(rep.items[WARN]), len(rep.items[BLOCK])
     lines = [f"# Fondations du projet — {date}", "",
              f"<!-- design-to-dev:fondations ok={n_ok} warn={n_warn} block={n_block} date={date} -->", "",
-             f"Contrôlé par design-to-dev {version_str} sur `{root.name}/` ("
+             f"Contrôlé par Kosmos {version_str} sur `{root.name}/` ("
              + ("failles vérifiées en ligne via OSV.dev, registres et endoflife.date" if online else "hors ligne")
              + f" ; base de bibliothèques du {libs_date}). ✅ sain · ⚠️ à remplacer avant de coder · ❌ bloquant. "
              "Détail des dépendances : `docs/security/dependances.md`.", "",
@@ -467,7 +467,7 @@ def guard_source(root, out, default, force_write):
     --out n'a été donné, le rapport part dans un dossier temporaire au lieu de polluer la source."""
     if force_write or out is not None or not looks_like_design_export(root):
         return resolve_out(root, out, default), None
-    tmp = Path(tempfile.mkdtemp(prefix="design-to-dev-")) / default
+    tmp = Path(tempfile.mkdtemp(prefix="kosmos-")) / default
     return tmp, ("export de design détecté : la source n'est jamais modifiée — rapport(s) écrit(s) "
                  f"sous {tmp.parent} (utiliser --out <chemin> ou --write pour choisir)")
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""design-to-dev : inventaire, vérification de plan, application et vérification.
+"""Kosmos : inventaire, vérification de plan, application et vérification.
 
 Le dossier source n'est jamais modifié : `apply` copie vers une cible neuve.
 

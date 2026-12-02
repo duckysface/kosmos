@@ -1,4 +1,4 @@
-"""design-to-dev : inventaire des dépendances, runtimes et API externes, failles connues (appelé par foundations / deps).
+"""Kosmos : inventaire des dépendances, runtimes et API externes, failles connues (appelé par foundations / deps).
 
 Sans `--online`, rien ne sort de la machine : l'inventaire est dressé, comparé à la base hors ligne, et marqué
 « non vérifié en ligne ». Avec `--online` (accord de l'utilisateur), seuls des noms et versions de paquets publics
@@ -17,7 +17,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 OK, WARN, BLOCK = "✅", "⚠️", "❌"
-USER_AGENT = "design-to-dev (+https://github.com/duckysface/design-to-dev)"
+USER_AGENT = "kosmos (+https://github.com/duckysface/design-to-dev)"
 TIMEOUT, MAX_BODY, MAX_QUERY, MAX_DETAILS, MAX_DIRECT = 15, 8 * 1024 * 1024, 3000, 300, 150
 BASE_ENV = "DESIGN_TO_DEV_ADVISORY_BASE"  # tests : remplace tous les services par un serveur local
 LOCAL = {"127.0.0.1", "localhost", "::1"}
@@ -567,7 +567,7 @@ def render(res, date, version_str):
               "**hors ligne** : failles connues et versions stables non vérifiées. Relancer avec `--online` "
               "(accord de l'utilisateur ; seuls des noms et versions de paquets publics sont envoyés)")
     lines = [f"# Dépendances, runtimes et API — {date}", "",
-             f"Contrôlé par design-to-dev {version_str} — {source}.", "",
+             f"Contrôlé par Kosmos {version_str} — {source}.", "",
              f"**Bilan : {len(res['packages'])} paquet(s) dont {len(direct)} direct(s), "
              f"{n_vuln if res['online'] else '?'} faille(s) connue(s), {len(res['runtimes'])} runtime(s), "
              f"{len(res['apis'])} API externe(s)**", ""]

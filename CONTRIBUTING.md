@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for your interest in design-to-dev! This document explains how to propose changes.
+Thanks for your interest in Kosmos! This document explains how to propose changes.
 
 ## Ground rules
 

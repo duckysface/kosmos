@@ -7,7 +7,7 @@ Seule la dernière version publiée sur npm reçoit des correctifs de sécurité
 | Version | Suivie |
 |---|---|
 | 2.5.x | ✅ |
-| < 2.5 | ❌ (mets à jour : `npx design-to-dev install`) |
+| < 2.5 | ❌ (mets à jour : `kosmos install`) |
 
 ## Signaler une faille
 
@@ -31,8 +31,8 @@ Tu reçois une première réponse sous 7 jours. Une fois le correctif publié, l
 
 - Les faux positifs ou faux négatifs des contrôles (`foundations`, `security`) : ce sont des détections de candidats, pas des garanties. Ouvre une issue normale.
 - Les failles des skills compagnons (superpowers, security-audit) : signale-les à leurs auteurs.
-- Les failles du projet que tu analyses avec design-to-dev.
+- Les failles du projet que tu analyses avec Kosmos.
 
 ## Limites de l'outil
 
-design-to-dev pose une base saine ; ce n'est **ni un pen-test ni un audit**. Un projet marqué ✅ peut encore contenir des failles. Avant une mise en production, fais réaliser un audit complet.
+Kosmos pose une base saine ; ce n'est **ni un pen-test ni un audit**. Un projet marqué ✅ peut encore contenir des failles. Avant une mise en production, fais réaliser un audit complet.

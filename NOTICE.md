@@ -1,6 +1,6 @@
 # Droits d'auteur et mentions
 
-## design-to-dev
+## Kosmos (anciennement design-to-dev)
 
 Copyright © 2026 duckysface.
 
@@ -8,20 +8,20 @@ Le code, la documentation et les modèles de ce dépôt sont publiés sous [lice
 
 ## Ton travail t'appartient
 
-design-to-dev ne revendique **aucun droit** sur :
+Kosmos ne revendique **aucun droit** sur :
 
 - tes fichiers de design, d'origine ou réorganisés ;
 - les fichiers générés dans ton projet (README, ADR, `docs/`, mémoire `.agents/`, rapports).
 
 Ils t'appartiennent et tu peux leur appliquer la licence de ton choix. La skill n'ajoute jamais de licence à ton projet sans te le demander.
 
-Les modèles copiés dans ton projet (`AGENTS.md`, `PROTOCOLE.md`, `GRAPHE.md`, `memory_hook.py`) restent sous licence MIT, mais tu peux les modifier librement et tu n'as pas à citer design-to-dev dans ton produit.
+Les modèles copiés dans ton projet (`AGENTS.md`, `PROTOCOLE.md`, `GRAPHE.md`, `memory_hook.py`) restent sous licence MIT, mais tu peux les modifier librement et tu n'as pas à citer Kosmos dans ton produit.
 
 ## Travaux de tiers
 
-design-to-dev **n'inclut aucun code de tiers**. Les projets ci-dessous sont cités ou s'installent séparément, avec ton accord, sous leur propre licence. [`references/security-kit.json`](references/security-kit.json) ne contient que des chemins, des commits et des empreintes ; `security-kit install` télécharge les fichiers depuis GitHub et les copie dans **ton** projet avec leur licence (`LICENSE` dans chaque dossier, `THIRD_PARTY_NOTICES.md`) :
+Kosmos **n'inclut aucun code de tiers**. Les projets ci-dessous sont cités ou s'installent séparément, avec ton accord, sous leur propre licence. [`references/security-kit.json`](references/security-kit.json) ne contient que des chemins, des commits et des empreintes ; `security-kit install` télécharge les fichiers depuis GitHub et les copie dans **ton** projet avec leur licence (`LICENSE` dans chaque dossier, `THIRD_PARTY_NOTICES.md`) :
 
-| Projet | Lien avec design-to-dev |
+| Projet | Lien avec Kosmos |
 |---|---|
 | [cloudflare/security-audit-skill](https://github.com/cloudflare/security-audit-skill) | Méthode d'audit résumée dans [`references/security.md`](references/security.md) ; installable en option et dans le kit de sécurité (MIT, © Cloudflare, Inc.) |
 | [UnitOneAI/SecuritySkills](https://github.com/UnitOneAI/SecuritySkills) | Inspiration des checklists de sécurité ; skills du kit de sécurité (MIT, © UnitOne.ai) |
@@ -30,17 +30,17 @@ design-to-dev **n'inclut aucun code de tiers**. Les projets ci-dessous sont cit�
 
 ## Référentiels
 
-- **OWASP ASVS 4.0.3** — © OWASP Foundation, sous licence CC BY-SA 4.0. design-to-dev cite seulement les identifiants des exigences (ex. `V2.4.1`).
+- **OWASP ASVS 4.0.3** — © OWASP Foundation, sous licence CC BY-SA 4.0. Kosmos cite seulement les identifiants des exigences (ex. `V2.4.1`).
 - **CWE™** — marque de The MITRE Corporation. Seuls les identifiants sont cités (ex. `CWE-79`).
 - **CVE®** — marque de The MITRE Corporation. Les identifiants listés dans [`references/vulnerable-libs.json`](references/vulnerable-libs.json) proviennent des avis publics.
 
 ## Sources de données consultées en ligne
 
-Avec `--online` seulement : [OSV.dev](https://osv.dev) (données d'avis sous licences de leurs sources, majoritairement CC-BY 4.0), [endoflife.date](https://endoflife.date) (MIT) et les API publiques des registres de paquets. Rien de ces sources n'est inclus dans design-to-dev ; les rapports citent les identifiants et les liens.
+Avec `--online` seulement : [OSV.dev](https://osv.dev) (données d'avis sous licences de leurs sources, majoritairement CC-BY 4.0), [endoflife.date](https://endoflife.date) (MIT) et les API publiques des registres de paquets. Rien de ces sources n'est inclus dans Kosmos ; les rapports citent les identifiants et les liens.
 
 ## Marques
 
-Claude, Claude Code et Claude Design sont des marques d'Anthropic. Codex est une marque d'OpenAI. Figma, v0, Lovable, Bolt, Cursor, Gemini, GitHub Copilot, Supabase, Cloudflare et les frameworks cités appartiennent à leurs propriétaires respectifs. design-to-dev est un projet indépendant, **sans lien ni approbation** de ces sociétés ; leurs noms servent seulement à indiquer la compatibilité.
+Claude, Claude Code et Claude Design sont des marques d'Anthropic. Codex est une marque d'OpenAI. Figma, v0, Lovable, Bolt, Cursor, Gemini, GitHub Copilot, Supabase, Cloudflare et les frameworks cités appartiennent à leurs propriétaires respectifs. Kosmos est un projet indépendant, **sans lien ni approbation** de ces sociétés ; leurs noms servent seulement à indiquer la compatibilité.
 
 ## Sources des références design (parcours Créer, Améliorer, Réparer)
 
@@ -58,4 +58,4 @@ Les fichiers `references/design-*.md` et les gabarits `templates/design/PRODUCT.
 | design-mobile-apps (Sleek) | [github.com/designed-by-ai/skills](https://github.com/designed-by-ai/skills) | MIT | navigation déduite par 4 signaux, safe areas, pièges HTML → React Native |
 | codebase-design | [github.com/mattpocock/skills](https://github.com/mattpocock/skills) | MIT | une seule entrée publique par module, test du passe-plat |
 
-Aucune de ces skills n'est installée ni exécutée par design-to-dev. Les avis de copyright et licences restent ceux de leurs dépôts.
+Aucune de ces skills n'est installée ni exécutée par Kosmos. Les avis de copyright et licences restent ceux de leurs dépôts.
