@@ -134,6 +134,24 @@ class TestDesignCheck(unittest.TestCase):
         write(d / "App.jsx", 'export const A = () => <button className="focus-visible:ring-2">Ok</button>;\n')
         self.assertNotIn("G03-FOCUS", self.ids(d))
 
+    def test_focus_outline_pointing_to_shadow_is_blocker(self):     # C1
+        d = self.misc.parent / "focus-shadow"
+        write(d / "a.css", ":root { --focus-ring: 0 0 0 2px #fff, 0 0 0 4px #000; }\n"
+              ":focus-visible { outline: var(--focus-ring); }\n")
+        write(d / "index.html", '<html lang="fr"><body><button>Ok</button></body></html>\n')
+        found = [f for f in check_all(d) if f.rule == "G03-FOCUS"]
+        self.assertTrue(found)
+        self.assertIn("--focus-ring", found[0].message)
+        ok = self.misc.parent / "focus-outline"
+        write(ok / "a.css", ":root { --focus-ring: 2px solid #000; }\n:focus-visible { outline: var(--focus-ring); }\n")
+        write(ok / "index.html", '<html lang="fr"><body><button>Ok</button></body></html>\n')
+        self.assertNotIn("G03-FOCUS", self.ids(ok))
+        sh = self.misc.parent / "focus-box"
+        write(sh / "a.css", ":root { --focus-ring: 0 0 0 2px #fff, 0 0 0 4px #000; }\n"
+              ":focus-visible { box-shadow: var(--focus-ring); outline: 2px solid transparent; }\n")
+        write(sh / "index.html", '<html lang="fr"><body><button>Ok</button></body></html>\n')
+        self.assertNotIn("G03-FOCUS", self.ids(sh))
+
     def test_img_alt_after_arrow_function(self):
         d = self.misc.parent / "img"
         write(d / "a.jsx", 'const a = <img onLoad={() => x()} alt="y"/>;\nconst b = <img onLoad={() => x()} />;\n')

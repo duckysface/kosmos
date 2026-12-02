@@ -412,6 +412,32 @@ def _undefined_findings(scan, root):
     return out
 
 
+_OUTLINE_STYLE = re.compile(r"(?<![\w-])(?:solid|dashed|dotted|double|groove|ridge|inset|outset|auto)(?![\w-])", re.I)
+
+
+def _focus_outline_findings(files, defined):
+    """`outline: var(--x)` dans un bloc :focus-visible alors que --x vaut une ombre (ou n'a pas de style de trait) :
+    la déclaration est invalide au calcul, l'outline tombe à `none` et le focus disparaît."""
+    out = []
+    for rel, _ext, text in files:
+        clean = _blank_comments(text)
+        for m in _BLOCK_RX.finditer(clean):
+            if not _FOCUS_VISIBLE.search(m.group(1)):
+                continue
+            for d in re.finditer(r"(?<![\w-])outline\s*:\s*var\(\s*(--[\w-]+)\s*(?:,[^;}]*)?\)", m.group(2)):
+                value = resolve_var(d.group(1), defined)
+                if value is None or _OUTLINE_STYLE.search(value):
+                    continue
+                kind = "une ombre (box-shadow)" if "," in value or len(_layer_lengths(value)) >= 3 else \
+                    "une valeur sans style de trait"
+                out.append(Finding("G03-FOCUS", BLOCK, "a11y",
+                                   "Focus invisible : outline: var(%s) alors que %s vaut %s ; l'outline tombe à none. "
+                                   "Écrire box-shadow: var(%s) (avec outline: 2px solid transparent)."
+                                   % (d.group(1), d.group(1), kind, d.group(1)),
+                                   "%s:%d" % (rel, _line_of(text, m.start(2) + d.start())), _KOSMOS))
+    return out
+
+
 def check_computed(scan, tokens=None, root=None):
     """Garde-fous issus du scan. `root` (facultatif) active les contrôles qui relisent le texte :
     paires color/background, focus, variables sans repli, 11 px en capitales, mouvement réduit.
@@ -429,6 +455,7 @@ def check_computed(scan, tokens=None, root=None):
                 and not any(_FOCUS_VISIBLE.search(t) for _r, _e, t in files)):
             out.append(Finding("G03-FOCUS", BLOCK, "a11y",
                                "Aucun :focus-visible alors que le projet a des éléments interactifs.", "", _KOSMOS))
+        out += _focus_outline_findings(files, scan.get("vars_defined", {}))
         out += _undefined_findings(scan, root)
         moving = scan.get("durations_ms") or any(
             re.search(r"@keyframes|(?<![\w-])animation\s*:", t) for _r, _e, t in files)

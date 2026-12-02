@@ -15,12 +15,12 @@ typography:
   display: "{type.family.display}"
   ui: "{type.family.ui}"
   mono: "{type.family.mono}"
-  sizes: "{type.size}"
-  weights: "{type.weight}"
+  sizes: {{TAILLES}}
+  weights: {{GRAISSES}}
 spacing:
-  scale: "{space}"
+  scale: {{ESPACES}}
 radius:
-  scale: "{radius}"
+  scale: {{RAYONS}}
 motion:
   ease: "{motion.ease}"
   durations: ["{motion.dur-1}", "{motion.dur-2}", "{motion.dur-3}", "{motion.dur-4}"]
@@ -57,7 +57,7 @@ hors échelle.
 ## 5. Forme et profondeur
 
 Rayons nommés par usage (badge, contrôle, carte, bloc, panneau). Ombres rares, sobres ; la profondeur vient
-d'abord des surfaces. Anneau de focus : `var(--focus-ring)`, jamais supprimé sans équivalent.
+d'abord des surfaces. Anneau de focus : `var(--focus-ring)` ({{FOCUS}}), jamais supprimé sans équivalent.
 
 ## 6. Composants
 
@@ -66,7 +66,8 @@ utilisés, variantes. Un composant n'invente pas de couleur ni de rayon.
 
 ## 7. Mouvement
 
-Une courbe (`--ease-out`), quatre durées (`--dur-1` à `--dur-4`, 100 à 320 ms). Animer `transform` et `opacity`.
+Une courbe (`--ease-out`), quatre durées (`--dur-1` à `--dur-4` : {{DUREES}}). États (survol, appui, ouverture
+d'un menu) entre 120 et 420 ms ; révélations ≤ 900 ms. Animer `transform` et `opacity`.
 Sous `prefers-reduced-motion`, les durées tombent à 1 ms.
 
 ## 8. À faire / À éviter
@@ -80,5 +81,5 @@ Sous `prefers-reduced-motion`, les durées tombent à 1 ms.
 À éviter :
 
 - Couleur en dur, rayon ou espacement hors échelle.
-- `transition: all`, durées supérieures à 500 ms, effets de rebond.
+- `transition: all`, durées > 500 ms pour un état ; révélations ≤ 900 ms ; effets de rebond.
 - Texte de moins de 12 px, texte `muted` sur une surface interdite par la famille.

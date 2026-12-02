@@ -116,6 +116,80 @@ class TestDesignAudit(unittest.TestCase):
             self.assertEqual(css.read_text(encoding="utf-8").count("{"),
                              css.read_text(encoding="utf-8").count("}"), css.name)
 
+    def _seed(self, f):
+        out = self.tmp / f"seed2-{f}"
+        if not out.exists():
+            r = run(["seed", "--famille", f, "--name", "Démo Été", "--out", out])
+            self.assertEqual(r.returncode, 0, r.stderr)
+        return out
+
+    def test_seed_focus_property_matches_ring_type(self):      # C1
+        for f in "abcd":
+            out = self._seed(f)
+            ring = load(out / "design-system/tokens.json")["role"]["focus"]["ring"]["$type"]
+            base = (out / "design-system/tokens/base.css").read_text(encoding="utf-8")
+            if ring == "shadow":
+                self.assertIn("box-shadow: var(--focus-ring);", base, f)
+                self.assertIn("outline: 2px solid transparent;", base, f)
+                self.assertNotIn("outline: var(--focus-ring)", base, f)
+            else:
+                self.assertEqual(ring, "border", f)
+                self.assertIn("outline: var(--focus-ring);", base, f)
+                self.assertNotIn("box-shadow: var(--focus-ring)", base, f)
+            write(out / "index.html", '<html lang="fr"><body><button>Ok</button></body></html>\n')
+            rules = {x["rule"] for x in json.loads(run(["audit", out, "--out", self.tmp / f"focus-{f}.md",
+                                                         "--json"]).stdout)["findings"]}
+            self.assertNotIn("G03-FOCUS", rules, f)
+
+    def test_seed_fields_and_targets(self):                     # D1
+        for f in "abcd":
+            base = (self._seed(f) / "design-system/tokens/base.css").read_text(encoding="utf-8")
+            self.assertRegex(base, r"input, select, textarea \{[^}]*font-size: 16px;")
+            self.assertRegex(base, r"min-height: 40px;")
+            self.assertRegex(base, r"@media \(max-width: \d+px\) \{[^@]*min-height: 44px;")
+        self.assertEqual(score(self._seed("a"))["criteres"]["A5"]["points"], 4)
+
+    def test_seed_durations_consistent(self):                   # I3
+        import re
+        for f in "abcd":
+            out = self._seed(f)
+            tokens = load(out / "design-system/tokens.json")
+            durs = {tokens["motion"]["dur-%d" % i]["$value"].replace("ms", "") for i in range(1, 5)}
+            design = (out / "DESIGN.md").read_text(encoding="utf-8")
+            sect = design.split("## 7.")[1].split("## 8.")[0]
+            said = set(re.findall(r"\d+", re.search(r"--dur-4` : ([^)]*)\)", sect).group(1)))
+            self.assertTrue(said, f)
+            self.assertLessEqual(said, durs, f)
+            self.assertEqual(said, durs, f)
+            self.assertNotIn("100 à 320 ms", design)
+            self.assertIn("> 500 ms pour un état", design)
+            self.assertIn("révélations ≤ 900 ms", design)
+            for i in range(1, 5):
+                v = int(tokens["motion"]["dur-%d" % i]["$value"].replace("ms", ""))
+                self.assertLessEqual(v, 900, f)
+                if i <= 2:
+                    self.assertGreaterEqual(v, 120, f)
+
+    def test_seed_design_yaml_has_valid_aliases(self):          # D3
+        import re
+        from design_dtcg import _leaf
+        for f in "abcd":
+            out = self._seed(f)
+            tokens = load(out / "design-system/tokens.json")
+            front = (out / "DESIGN.md").read_text(encoding="utf-8").split("---")[1]
+            for group in ("{type.size}", "{type.weight}", "{space}", "{radius}"):
+                self.assertNotIn(group, front, f)
+            for ref in re.findall(r"\{([a-z][\w-]*(?:\.[\w-]+)+)\}", front):
+                self.assertIsNotNone(_leaf(tokens, ref), (f, ref))
+            self.assertIn('"11px"', front)
+
+    def test_seed_namespace(self):                              # I9
+        from design_package import build_manifest
+        out = self._seed("b")
+        tokens = load(out / "design-system/tokens.json")
+        self.assertEqual(tokens["$extensions"]["kosmos"]["namespace"], "demo-ete")
+        self.assertEqual(build_manifest(out / "design-system", tokens)["namespace"], "demo-ete")
+
     def test_seed_refuses_non_empty(self):
         out = self.tmp / "occupe"
         write(out / "x.txt", "x")
@@ -173,7 +247,7 @@ class TestDesignAudit(unittest.TestCase):
         for cid in s["a_noter"]:
             self.assertFalse(s["criteres"][cid]["auto"])
             self.assertIsNone(s["criteres"][cid]["points"])
-        self.assertEqual(s["criteres"]["A5"]["points"], 3)  # cibles non mesurées : 1/2
+        self.assertEqual(s["criteres"]["A5"]["points"], 4)  # champs 16 px et cibles 40 px dans base.css
         self.assertEqual(s["a11y_auto"], sum(s["criteres"][c]["points"] for c in ("A1", "A2", "A3", "A5")))
         self.assertGreater(s["esthetique_auto"], 20)
         for c in s["criteres"].values():

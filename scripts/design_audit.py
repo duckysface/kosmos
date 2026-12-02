@@ -16,6 +16,7 @@ import datetime
 import json
 import re
 import sys
+import unicodedata
 from collections import Counter
 from pathlib import Path
 
@@ -254,16 +255,82 @@ def split_css(css):
     return out
 
 
-BASE_CSS = """/* Règles de base du système de design. */
+_BASE_HEAD = """/* Règles de base du système de design. */
 body {
   font-variant-numeric: tabular-nums;
 }
 
+/* Champs à 16 px (pas de zoom forcé sur mobile) ; cibles d'au moins 40 px, 44 px sous le point de rupture mobile. */
+input, select, textarea {
+  font-size: 16px;
+  min-height: 40px;
+}
+
+button, [role="button"], .btn {
+  min-height: 40px;
+}
+
+@media (max-width: %(mobile)s) {
+  input, select, textarea, button, [role="button"], .btn {
+    min-height: 44px;
+  }
+}
+
+"""
+_FOCUS_SHADOW = """/* L'anneau est une ombre : box-shadow, et un outline transparent pour le mode contraste élevé. */
+:focus-visible {
+  box-shadow: var(--focus-ring);
+  outline: 2px solid transparent;
+}
+"""
+_FOCUS_BORDER = """/* L'anneau est un trait : outline. */
 :focus-visible {
   outline: var(--focus-ring);
   outline-offset: var(--focus-offset, 2px);
 }
 """
+
+
+def base_css(tokens):
+    """base.css selon le type de l'anneau : `shadow` -> box-shadow, `border` -> outline (jamais outline sur une
+    ombre : la déclaration serait invalide et le focus disparaîtrait)."""
+    ring = tokens["role"]["focus"]["ring"]["$type"]
+    mobile = resolve_value(tokens, tokens["breakpoint"]["mobile"]["$value"])
+    return _BASE_HEAD % {"mobile": mobile} + (_FOCUS_SHADOW if ring == "shadow" else _FOCUS_BORDER)
+
+
+def slug(text):
+    """« Démo Été » -> « demo-ete » : sert de namespace au paquet."""
+    plain = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii")
+    return re.sub(r"[^a-z0-9]+", "-", plain.lower()).strip("-") or "design-system"
+
+
+def _flow(values):
+    """Valeurs résolues en séquence ou table YAML (forme JSON, lisible par tout parseur YAML)."""
+    return json.dumps(values, ensure_ascii=False)
+
+
+def _resolved_group(tokens, *path):
+    node = tokens
+    for p in path:
+        node = node[p]
+    return {k: resolve_value(tokens, v["$value"]) for k, v in node.items() if not k.startswith("$")}
+
+
+def _durations_text(tokens):
+    vals = [str(resolve_value(tokens, tokens["motion"]["dur-%d" % i]["$value"])).replace("ms", "") for i in range(1, 5)]
+    return "%s et %s ms" % (", ".join(vals[:-1]), vals[-1])
+
+
+def seed_values(name, famille, tokens):
+    ring = tokens["role"]["focus"]["ring"]["$type"]
+    return {"NOM": name, "FAMILLE": famille.upper(), "MATRICE": matrix_markdown(tokens),
+            "TAILLES": _flow(list(_resolved_group(tokens, "type", "size").values())),
+            "GRAISSES": _flow(list(_resolved_group(tokens, "type", "weight").values())),
+            "ESPACES": _flow(list(_resolved_group(tokens, "space").values())),
+            "RAYONS": _flow(_resolved_group(tokens, "radius")),
+            "DUREES": _durations_text(tokens),
+            "FOCUS": "une ombre, posée en box-shadow" if ring == "shadow" else "un trait, posé en outline"}
 
 
 def fill(template, values):
@@ -285,13 +352,14 @@ def cmd_seed(args):
         print("Preset invalide : " + " ; ".join(errors), file=sys.stderr)
         return 2
     tokens["$extensions"]["kosmos"]["name"] = args.name
+    tokens["$extensions"]["kosmos"]["namespace"] = slug(args.name)
     ds = out / "design-system"
     _write(ds / "tokens.json", json.dumps(tokens, ensure_ascii=False, indent=2) + "\n")
     for key, text in split_css(build_css(tokens)).items():
         _write(ds / "tokens" / f"{key}.css", text)
-    _write(ds / "tokens" / "base.css", BASE_CSS)
+    _write(ds / "tokens" / "base.css", base_css(tokens))
     _write(ds / "styles.css", "".join(f'@import "./tokens/{n}.css";\n' for n in (*CSS_PARTS, "base")))
-    values = {"NOM": args.name, "FAMILLE": args.famille.upper(), "MATRICE": matrix_markdown(tokens)}
+    values = seed_values(args.name, args.famille, tokens)
     _write(out / "DESIGN.md", fill("DESIGN.md", values))
     _write(out / "docs" / "design" / "brand.md", fill("brand.md", values))
     print(f"Graine famille {args.famille.upper()} « {args.name} » → {out}")
@@ -632,7 +700,9 @@ def _a2(tokens, findings, sources):
         rows = []
     field = [r for r in rows if r["text"] == "border.field"]
     ring = [r for r in rows if r["text"] == "focus.ring"]
-    present = any(_FOCUS_VISIBLE.search(t) for _r, t, _k in sources)
+    # Un :focus-visible dont l'outline pointe une ombre est invalide (G03) : il ne compte pas comme présent.
+    present = (any(_FOCUS_VISIBLE.search(t) for _r, t, _k in sources)
+               and not any(f.rule == "G03-FOCUS" for f in findings))
     if field:
         border, border_h = round(3 * sum(1 for r in field if r["ok"]) / len(field)), False
     else:
