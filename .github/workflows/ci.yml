@@ -49,7 +49,11 @@ jobs:
           python - <<'EOF'
           import json
           data = json.load(open("scan.json", encoding="utf-8"))
-          removable = sum(len(f["removed"]) for f in data["files"])
+          # examples/messy-export/ est l'export de démonstration, volontairement truffé de traces :
+          # même exclusion que tests/test_design_docs.py (test_no_ai_traces).
+          FIXTURE = "examples/messy-export/"
+          removable = sum(len(f["removed"]) for f in data["files"]
+                          if not f["path"].replace("\\", "/").startswith(FIXTURE))
           assert not data["refused"], data["refused"]
           assert removable == 0, f"{removable} retrait(s) automatique(s) trouvé(s) dans le dépôt"
           print(f"OK — {data['scanned']} fichiers, aucun retrait automatique possible")

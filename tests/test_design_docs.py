@@ -150,11 +150,25 @@ class DesignDocsTest(unittest.TestCase):
                             "--json"], capture_output=True, text=True, encoding="utf-8")
         data = json.loads(r.stdout)
         # examples/messy-export est l'export de démonstration, volontairement truffé de traces : hors périmètre.
-        # Ce dossier fait déjà échouer le self-check CI amont ; il est traité à part, en fin de plan.
+        # Le job self-check de .github/workflows/ci.yml applique la même exclusion.
         removed = {f["path"]: f["removed"] for f in data["files"]
-                   if f["removed"] and not f["path"].replace("\\", "/").startswith("examples/")}
+                   if f["removed"] and not f["path"].replace("\\", "/").startswith("examples/messy-export/")}
         self.assertEqual(removed, {}, "retraits automatiques possibles")
         self.assertEqual(data["refused"], [])
+
+    def test_ci_self_check_passes_on_repo(self):                 # I7 : même exclusion que test_no_ai_traces
+        import tempfile
+        ci = read(SKILL / ".github" / "workflows" / "ci.yml")
+        block = re.search(r"python - <<'EOF'\n(.*?)\n\s*EOF", ci, re.S).group(1)
+        script = "\n".join(line[10:] if line.startswith(" " * 10) else line for line in block.splitlines())
+        self.assertIn("examples/messy-export", script)
+        scan = subprocess.run([sys.executable, "-I", str(SKILL / "scripts" / "ai_traces.py"), "scan", str(SKILL),
+                               "--json"], capture_output=True, text=True, encoding="utf-8")
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "scan.json").write_text(scan.stdout, encoding="utf-8")
+            r = subprocess.run([sys.executable, "-I", "-X", "utf8", "-c", script], cwd=tmp, capture_output=True, text=True,
+                               encoding="utf-8")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
 
 if __name__ == "__main__":
