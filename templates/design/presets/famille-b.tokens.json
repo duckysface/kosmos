@@ -239,12 +239,11 @@
     },
     "focus": {
       "ring": {
-        "$type": "outline",
-        "$value": "2px solid {primitive.gray.0}",
-        "$extensions": {
-          "kosmos": {
-            "css": "outline"
-          }
+        "$type": "border",
+        "$value": {
+          "color": "{primitive.gray.0}",
+          "width": "2px",
+          "style": "solid"
         }
       },
       "offset": {
@@ -394,7 +393,13 @@
   "shadow": {
     "float": {
       "$type": "shadow",
-      "$value": "0 8px 24px rgba(0,0,0,.5)"
+      "$value": {
+        "color": "rgba(0,0,0,.5)",
+        "offsetX": "0px",
+        "offsetY": "8px",
+        "blur": "24px",
+        "spread": "0px"
+      }
     }
   },
   "motion": {

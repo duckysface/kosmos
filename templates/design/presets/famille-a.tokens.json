@@ -251,12 +251,22 @@
     "focus": {
       "ring": {
         "$type": "shadow",
-        "$value": "0 0 0 2px {role.surface.page}, 0 0 0 4px {primitive.gray.50}",
-        "$extensions": {
-          "kosmos": {
-            "css": "box-shadow"
+        "$value": [
+          {
+            "color": "{role.surface.page}",
+            "offsetX": "0px",
+            "offsetY": "0px",
+            "blur": "0px",
+            "spread": "2px"
+          },
+          {
+            "color": "{primitive.gray.50}",
+            "offsetX": "0px",
+            "offsetY": "0px",
+            "blur": "0px",
+            "spread": "4px"
           }
-        }
+        ]
       }
     }
   },
@@ -429,7 +439,13 @@
   "shadow": {
     "float": {
       "$type": "shadow",
-      "$value": "0 20px 60px rgba(0,0,0,.6)"
+      "$value": {
+        "color": "rgba(0,0,0,.6)",
+        "offsetX": "0px",
+        "offsetY": "20px",
+        "blur": "60px",
+        "spread": "0px"
+      }
     }
   },
   "motion": {
@@ -444,7 +460,7 @@
     },
     "dur-1": {
       "$type": "duration",
-      "$value": "45ms"
+      "$value": "120ms"
     },
     "dur-2": {
       "$type": "duration",

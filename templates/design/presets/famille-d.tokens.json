@@ -176,12 +176,22 @@
     "focus": {
       "ring": {
         "$type": "shadow",
-        "$value": "0 0 0 2px {role.surface.page}, 0 0 0 4px {role.accent.fill}",
-        "$extensions": {
-          "kosmos": {
-            "css": "box-shadow"
+        "$value": [
+          {
+            "color": "{role.surface.page}",
+            "offsetX": "0px",
+            "offsetY": "0px",
+            "blur": "0px",
+            "spread": "2px"
+          },
+          {
+            "color": "{role.accent.fill}",
+            "offsetX": "0px",
+            "offsetY": "0px",
+            "blur": "0px",
+            "spread": "4px"
           }
-        }
+        ]
       }
     }
   },
@@ -358,7 +368,22 @@
   "shadow": {
     "whisper": {
       "$type": "shadow",
-      "$value": "0 1px 2px rgba(15,17,21,.04), 0 12px 32px -14px rgba(15,17,21,.12)"
+      "$value": [
+        {
+          "color": "rgba(15,17,21,.04)",
+          "offsetX": "0px",
+          "offsetY": "1px",
+          "blur": "2px",
+          "spread": "0px"
+        },
+        {
+          "color": "rgba(15,17,21,.12)",
+          "offsetX": "0px",
+          "offsetY": "12px",
+          "blur": "32px",
+          "spread": "-14px"
+        }
+      ]
     }
   },
   "motion": {

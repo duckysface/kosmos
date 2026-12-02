@@ -214,12 +214,22 @@
     "focus": {
       "ring": {
         "$type": "shadow",
-        "$value": "0 0 0 2px {primitive.gray.0}, 0 0 0 4px {role.accent.fill}",
-        "$extensions": {
-          "kosmos": {
-            "css": "box-shadow"
+        "$value": [
+          {
+            "color": "{primitive.gray.0}",
+            "offsetX": "0px",
+            "offsetY": "0px",
+            "blur": "0px",
+            "spread": "2px"
+          },
+          {
+            "color": "{role.accent.fill}",
+            "offsetX": "0px",
+            "offsetY": "0px",
+            "blur": "0px",
+            "spread": "4px"
           }
-        }
+        ]
       }
     }
   },
@@ -372,23 +382,81 @@
   "shadow": {
     "xs": {
       "$type": "shadow",
-      "$value": "0 1px 1px rgba(20,22,31,.03)"
+      "$value": {
+        "color": "rgba(20,22,31,.03)",
+        "offsetX": "0px",
+        "offsetY": "1px",
+        "blur": "1px",
+        "spread": "0px"
+      }
     },
     "sm": {
       "$type": "shadow",
-      "$value": "0 2px 4px -1px rgba(20,22,31,.06), 0 1px 1px rgba(20,22,31,.03)"
+      "$value": [
+        {
+          "color": "rgba(20,22,31,.06)",
+          "offsetX": "0px",
+          "offsetY": "2px",
+          "blur": "4px",
+          "spread": "-1px"
+        },
+        {
+          "color": "rgba(20,22,31,.03)",
+          "offsetX": "0px",
+          "offsetY": "1px",
+          "blur": "1px",
+          "spread": "0px"
+        }
+      ]
     },
     "md": {
       "$type": "shadow",
-      "$value": "0 8px 16px -8px rgba(20,22,31,.10), 0 2px 4px rgba(20,22,31,.04)"
+      "$value": [
+        {
+          "color": "rgba(20,22,31,.10)",
+          "offsetX": "0px",
+          "offsetY": "8px",
+          "blur": "16px",
+          "spread": "-8px"
+        },
+        {
+          "color": "rgba(20,22,31,.04)",
+          "offsetX": "0px",
+          "offsetY": "2px",
+          "blur": "4px",
+          "spread": "0px"
+        }
+      ]
     },
     "lg": {
       "$type": "shadow",
-      "$value": "0 24px 48px -16px rgba(20,22,31,.12), 0 4px 10px rgba(20,22,31,.04)"
+      "$value": [
+        {
+          "color": "rgba(20,22,31,.12)",
+          "offsetX": "0px",
+          "offsetY": "24px",
+          "blur": "48px",
+          "spread": "-16px"
+        },
+        {
+          "color": "rgba(20,22,31,.04)",
+          "offsetX": "0px",
+          "offsetY": "4px",
+          "blur": "10px",
+          "spread": "0px"
+        }
+      ]
     },
     "button-inset": {
       "$type": "shadow",
-      "$value": "inset 0 1px 0 rgba(255,255,255,.14)"
+      "$value": {
+        "color": "rgba(255,255,255,.14)",
+        "offsetX": "0px",
+        "offsetY": "1px",
+        "blur": "0px",
+        "spread": "0px",
+        "inset": true
+      }
     }
   },
   "motion": {

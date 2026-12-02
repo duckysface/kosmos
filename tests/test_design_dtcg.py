@@ -64,7 +64,10 @@ class TestDesignDtcg(unittest.TestCase):
         self.assertEqual(b["primitive"]["gray"]["450"]["$value"], "#8d8d8d")
         self.assertEqual(b["primitive"]["gray"]["500"]["$value"], "#808080")
         self.assertEqual(b["primitive"]["gray"]["550"]["$value"], "#6b6b6b")
-        self.assertEqual(b["role"]["focus"]["ring"]["$value"], "2px solid {primitive.gray.0}")
+        self.assertEqual(b["role"]["focus"]["ring"]["$type"], "border")
+        self.assertEqual(b["role"]["focus"]["ring"]["$value"],
+                         {"color": "{primitive.gray.0}", "width": "2px", "style": "solid"})
+        self.assertIn("--focus-ring: 2px solid var(--gray-0);", build_css(b))
         self.assertEqual(c["primitive"]["gray"]["500"]["$value"], "#6B6B74")
         self.assertEqual(c["primitive"]["gray"]["400"]["$value"], "#8A8A93")
         self.assertEqual(d["primitive"]["gray"]["600"]["$value"], "#585E66")
@@ -150,6 +153,77 @@ class TestDesignDtcg(unittest.TestCase):
         d = build_swift(preset("d"), name="Papier")
         self.assertIn("enum Papier", d)
         self.assertNotIn("clamp", d)                                    # valeurs fluides non converties
+
+    # --- I4 : DTCG conforme (2 couches, composites structurés) ---------------------------------------------------
+
+    def test_empty_set_refused(self):
+        errs = validate({})
+        self.assertTrue(errs)
+        self.assertTrue(any("vide" in e for e in errs))
+
+    def test_two_layers_required(self):
+        only_role = {"role": {"text": {"x": {"$type": "color", "$value": "#000000"}}}}
+        self.assertTrue(any("primitive" in e for e in validate(only_role)))
+        only_prim = {"primitive": {"gray": {"0": {"$type": "color", "$value": "#000000"}}}}
+        self.assertTrue(any("role" in e for e in validate(only_prim)))
+        both = {"primitive": {"gray": {"0": {"$type": "color", "$value": "#000000"}}},
+                "role": {"text": {"x": {"$type": "color", "$value": "{primitive.gray.0}"}}}}
+        self.assertEqual(validate(both), [])
+
+    def test_outline_type_refused(self):
+        a = preset("a")
+        a["role"]["focus"]["ring"] = {"$type": "outline", "$value": "2px solid #ffffff"}
+        self.assertTrue(any("inconnu" in e and "outline" in e for e in validate(a)))
+
+    def test_shadow_string_refused(self):
+        a = preset("a")
+        a["shadow"]["float"]["$value"] = "0 20px 60px rgba(0,0,0,.6)"
+        self.assertTrue(any("shadow.float" in e and "offsetX" in e for e in validate(a)))
+        a = preset("a")
+        del a["shadow"]["float"]["$value"]["blur"]
+        self.assertTrue(any("shadow.float" in e and "blur" in e for e in validate(a)))
+
+    def test_border_structure_checked(self):
+        b = preset("b")
+        b["role"]["focus"]["ring"]["$value"] = {"color": "{primitive.gray.0}", "width": "2px"}
+        self.assertTrue(any("role.focus.ring" in e and "style" in e for e in validate(b)))
+
+    def test_all_shadows_structured(self):
+        from design_dtcg import leaves
+        for f in "abcd":
+            t = preset(f)
+            for path, node in leaves(t):
+                if node["$type"] in ("shadow", "border"):
+                    self.assertNotIsInstance(node["$value"], str, (f, path))
+                self.assertNotIn("$extensions", node, (f, path))
+
+    def test_composites_render_like_before(self):
+        a, c = preset("a"), preset("c")
+        css_a, css_c = build_css(a), build_css(c)
+        self.assertIn("--focus-ring: 0 0 0 2px var(--color-surface-page), 0 0 0 4px var(--gray-50);", css_a)
+        self.assertIn("--shadow-float: 0 20px 60px rgba(0,0,0,.6);", css_a)
+        self.assertIn("--shadow-sm: 0 2px 4px -1px rgba(20,22,31,.06), 0 1px 1px rgba(20,22,31,.03);", css_c)
+        self.assertIn("--shadow-button-inset: inset 0 1px 0 rgba(255,255,255,.14);", css_c)
+        sw, kt = build_swift(a), build_kotlin(a)
+        self.assertIn("struct KosmosShadow", sw)
+        self.assertIn("static let shadowFloat = [KosmosShadow(", sw)
+        self.assertIn("data class KosmosShadow", kt)
+        self.assertIn("val shadowFloat = listOf(KosmosShadow(", kt)
+        swb = build_swift(preset("b"))
+        self.assertIn("static let focusRing = KosmosBorder(", swb)
+
+    # --- D2 : texte du bouton principal sur l'accent -------------------------------------------------------------
+
+    def test_accent_fg_on_fill_in_matrix(self):
+        for f in "abcd":
+            rows = [r for r in contrast_matrix(preset(f)) if r["text"] == "accent.fg"]
+            self.assertEqual(len(rows), 1, f)
+            self.assertEqual(rows[0]["surface"], "accent.fill")
+            self.assertGreaterEqual(rows[0]["ratio"], 4.5, f)
+        c = preset("c")
+        c["primitive"]["blue"]["600"]["$value"] = "#7aa2f7"
+        row = [r for r in contrast_matrix(c) if r["text"] == "accent.fg"][0]
+        self.assertFalse(row["ok"])
 
 
 if __name__ == "__main__":

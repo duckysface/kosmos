@@ -121,7 +121,8 @@ class TestDesignPackage(unittest.TestCase):
         self.assertEqual(off["rules"], {"no-restricted-imports": "off", "react/forbid-elements": "off"})
 
     def test_report_warns_when_contrast_unavailable(self):
-        toks = {"color": {"a": {"$type": "color", "$value": "#ffffff"}}}
+        toks = {"primitive": {"white": {"$type": "color", "$value": "#ffffff"}},
+                "role": {"text": {"a": {"$type": "color", "$value": "{primitive.white}"}}}}
         tf = self.tmp / "nokosmos.json"
         write(tf, json.dumps(toks))
         r = run(["package", self.ds, "--tokens", tf])
