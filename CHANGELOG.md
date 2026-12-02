@@ -13,7 +13,7 @@ All notable changes to this project are documented here. The format follows
   5b (design system package) and 6c (design QA) are lettered sub-steps of the existing steps, so the 0–9
   skeleton is unchanged. Documented in `references/design-parcours.md`, with `design-directions.md`,
   `design-craft.md`, `design-qa.md`, `design-package.md` and `design-agents.md`.
-- **`design` command** (`npx design-to-dev design <sub>`): `audit` (accessibility, anti-slop, motion and
+- **`design` command** (`kosmos design <sub>`): `audit` (accessibility, anti-slop, motion and
   guard-rail rules, contrast matrix), `tokens` (measured extraction of implicit tokens), `build` (CSS,
   Tailwind, Swift and Kotlin from DTCG tokens), `seed` (token seed from presets A–D) and `package` (index,
   manifest, adherence lint, doc and code kept in sync), `qa` (measurable part of the 100-point grid).
@@ -31,10 +31,14 @@ All notable changes to this project are documented here. The format follows
 
 - **BREAKING — the skill is renamed Kosmos (formerly design-to-dev).** The npm package becomes
   `kosmos-skill` (`kosmos` is taken on npm), so `npm install -g design-to-dev` and `npx design-to-dev` no
-  longer follow new releases: install `kosmos-skill` instead. The command is `kosmos`; `design-to-dev` stays as
+  longer follow new releases: run `npm uninstall -g design-to-dev` first (both packages provide the
+  `design-to-dev` command, so npm refuses the install otherwise), then install `kosmos-skill`. The command is
+  `kosmos`; `design-to-dev` stays as
   an alias (same binary). The skill folder becomes `~/.claude/skills/kosmos` and `~/.agents/skills/kosmos`,
   and the slash command `/kosmos` (Codex: `$kosmos`). `install` warns about an old `design-to-dev` folder
-  without deleting it; `uninstall` removes either one. The GitHub repository keeps its name for now.
+  without deleting it; `uninstall --legacy` removes only that old folder, while `uninstall` removes both.
+  `--version` now prints `kosmos 3.0.0`, and `doctor` suggests `kosmos install` when only the old folder is
+  present. The GitHub repository keeps its name for now.
   Kept for compatibility:
   - the `<!-- design-to-dev:memoire:start/end -->` markers in `AGENTS.md`, `CLAUDE.md` and the other adapters
     (and the `fondations` and `securite` markers), so existing projects update without duplicates;

@@ -43,7 +43,8 @@ Juste la mémoire, en 10 secondes, sur n'importe quel projet (rien d'autre n'est
 Usage :
   kosmos                      installation interactive (choix de l'agent)
   kosmos install [options]    installe ou met à jour la skill
-  kosmos uninstall [options]  retire la skill
+  kosmos uninstall [options]  retire la skill (kosmos et l'ancien dossier design-to-dev)
+  kosmos uninstall --legacy   retire seulement l'ancien dossier design-to-dev (garde kosmos)
   kosmos run <dossier>        installe si besoin puis lance le workflow dans Claude Code ou Codex
   kosmos init [dossier]       mémoire multi-agents seule (projet neuf ou déjà commencé)
   kosmos doctor               vérifie Python, les installations et les skills compagnes
@@ -109,6 +110,7 @@ function parseArgs(argv) {
     else if (a === "--check") opts.check = true;
     else if (a === "--update") opts.update = true;
     else if (a === "--print") opts.print = true;
+    else if (a === "--legacy") opts.legacy = true;
     else if (a === "-h" || a === "--help") opts.help = true;
     else if (a === "-v" || a === "--version") opts.version = true;
     else if (a.startsWith("-")) fail(`Option inconnue : ${a}\n\n${HELP}`);
@@ -133,7 +135,7 @@ async function chooseAgents(opts) {
   if (!process.stdin.isTTY || opts.yes) {
     fail("Préciser l'agent : --claude, --codex ou --all (pas de terminal interactif pour le demander).");
   }
-  console.log(`\ndesign-to-dev ${VERSION} — pour quel agent installer la skill ?\n`);
+  console.log(`\nkosmos ${VERSION} — pour quel agent installer la skill ?\n`);
   console.log("  1) Claude Code");
   console.log("  2) Codex");
   console.log("  3) Les deux\n");
@@ -200,7 +202,8 @@ async function installOne(agent, opts) {
   const old = oldDir(agent, opts);
   if (old) {
     console.log(`  ⚠ ${AGENTS[agent].label} : ancien dossier ${old} trouvé (laissé intact). `
-      + "Deux copies de la skill peuvent coexister : le retirer avec « kosmos uninstall » si l'ancien nom n'est plus utile.");
+      + "Deux copies de la skill peuvent coexister : retirer l'ancienne seule avec « kosmos uninstall --legacy » "
+      + "(« kosmos uninstall » retirerait aussi la nouvelle).");
   }
 }
 
@@ -223,12 +226,14 @@ async function install(opts) {
   console.log("\nRedémarrer l'agent pour qu'il découvre la skill.");
 }
 
+// --legacy : seulement l'ancien dossier design-to-dev, la nouvelle installation kosmos reste en place.
 async function uninstall(opts) {
   const agents = opts.agents.length ? opts.agents : ["claude", "codex"];
+  const names = opts.legacy ? [OLD_SKILL_NAME] : [SKILL_NAME, OLD_SKILL_NAME];
   for (const agent of agents) {
     const base = skillsBase(agent, opts);
     let found = false;
-    for (const name of [SKILL_NAME, OLD_SKILL_NAME]) {
+    for (const name of names) {
       const dst = path.join(base, name);
       if (!fs.existsSync(dst)) continue;
       found = true;
@@ -239,7 +244,9 @@ async function uninstall(opts) {
         console.log(`  ✓ ${AGENTS[agent].label} : ${dst} supprimé`);
       }
     }
-    if (!found) console.log(`  ${AGENTS[agent].label} : non installée`);
+    if (!found) {
+      console.log(`  ${AGENTS[agent].label} : ${opts.legacy ? "aucun ancien dossier design-to-dev" : "non installée"}`);
+    }
   }
 }
 
@@ -353,7 +360,11 @@ function doctor() {
     const ver = fs.existsSync(path.join(dst, ".version")) ? fs.readFileSync(path.join(dst, ".version"), "utf8").trim() : null;
     console.log(`  ${cfg.label.padEnd(12)}: ${isOurSkill(dst) ? `installée (${ver || "version inconnue"}) — ${dst}` : "non installée"}`);
     const legacy = path.join(cfg.user(), OLD_SKILL_NAME);
-    if (isOurSkill(legacy)) console.log(`  ${"".padEnd(12)}  ancien dossier design-to-dev présent : ${legacy}`);
+    if (isOurSkill(legacy)) {
+      console.log(`  ${"".padEnd(12)}  ancien dossier design-to-dev présent : ${legacy}`);
+      if (!isOurSkill(dst)) console.log(`  ${"".padEnd(12)}  → installer la nouvelle version : « kosmos install --${agent} »`);
+      console.log(`  ${"".padEnd(12)}  → retirer l'ancien dossier seul : « kosmos uninstall --legacy --${agent} »`);
+    }
   }
   if (py) {
     console.log("\nSkills compagnes :");

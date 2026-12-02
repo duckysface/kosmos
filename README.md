@@ -57,9 +57,14 @@ Already a started project (`package.json`, `src/`…)? The skill detects it, kee
 ### 1. Install
 
 ```sh
+npm uninstall -g design-to-dev   # only if version 2.x is installed: it owns the design-to-dev command
 npm install -g kosmos-skill
 kosmos
 ```
+
+> Coming from 2.x: run `npm uninstall -g design-to-dev` first, otherwise npm refuses to install `kosmos-skill`
+> (both packages provide the `design-to-dev` command). Then `kosmos uninstall --legacy` removes only the old
+> `design-to-dev` skill folder; `kosmos uninstall` would remove the new one too.
 
 > npm publication pending — until then: `npm install -g <path to the clone>`.
 

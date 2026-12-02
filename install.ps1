@@ -41,7 +41,7 @@ try {
         $Skill = Join-Path $Dst "SKILL.md"
         $Old = Join-Path (Join-Path $Base "skills") $OldName
         if (Test-Path (Join-Path $Old "SKILL.md")) {
-            Write-Warning "Ancien dossier $Old trouvé (laissé intact) : le retirer avec « kosmos uninstall » si l'ancien nom n'est plus utile."
+            Write-Warning "Ancien dossier $Old trouvé (laissé intact) : le retirer seul avec « kosmos uninstall --legacy » si l'ancien nom n'est plus utile (« kosmos uninstall » retirerait aussi la nouvelle)."
         }
         if ((Test-Path $Dst) -and -not ((Test-Path $Skill) -and (Select-String -Path $Skill -Pattern "^name:\s*$Name\s*$" -Quiet))) {
             Write-Warning "$Dst existe et ne contient pas $Name : ignoré."

@@ -58,7 +58,7 @@ class RenameTest(unittest.TestCase):
         self.assertTrue((self.cfg / "skills" / "kosmos" / "SKILL.md").is_file())
         self.assertTrue(old.is_dir(), "l'ancien dossier ne doit pas être supprimé")
         self.assertIn("design-to-dev", r.stdout)
-        self.assertIn("uninstall", r.stdout)
+        self.assertIn("kosmos uninstall --legacy", r.stdout)
 
     def test_is_our_skill_both_names(self):
         old = self.cfg / "skills" / "design-to-dev"
@@ -78,6 +78,45 @@ class RenameTest(unittest.TestCase):
         (old / "SKILL.md").write_text("---\nname: autre\n---\n", encoding="utf-8")
         self.node("uninstall", "--claude")
         self.assertTrue(old.exists())
+
+    def _old(self):
+        old = self.cfg / "skills" / "design-to-dev"
+        old.mkdir(parents=True)
+        (old / "SKILL.md").write_text("---\nname: design-to-dev\n---\n", encoding="utf-8")
+        return old
+
+    def test_uninstall_legacy_keeps_new_install(self):            # I5
+        old = self._old()
+        self.assertEqual(self.node("install", "--claude", "--yes").returncode, 0)
+        new = self.cfg / "skills" / "kosmos"
+        r = self.node("uninstall", "--legacy", "--claude")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertFalse(old.exists(), r.stdout)
+        self.assertTrue((new / "SKILL.md").is_file(), "--legacy ne doit retirer que l'ancien dossier")
+        r = self.node("uninstall", "--legacy", "--claude")
+        self.assertIn("aucun ancien dossier", r.stdout)
+
+    def test_install_scripts_cite_legacy(self):                    # I5
+        for name in ("install.sh", "install.ps1"):
+            text = (SKILL / name).read_text(encoding="utf-8")
+            self.assertIn("kosmos uninstall --legacy", text, name)
+
+    def test_doctor_suggests_install_when_only_old(self):           # D6
+        self._old()
+        r = self.node("doctor")
+        self.assertIn("kosmos install --claude", r.stdout)
+        self.assertIn("kosmos uninstall --legacy", r.stdout)
+
+    def test_no_old_name_in_interactive_prompt(self):               # D6
+        self.assertNotIn("design-to-dev ${VERSION}", CLI.read_text(encoding="utf-8"))
+
+    def test_migration_documented(self):                            # I6
+        for name in ("README.md", "README.fr.md", "CHANGELOG.md"):
+            self.assertIn("npm uninstall -g design-to-dev", (SKILL / name).read_text(encoding="utf-8"), name)
+        changelog = (SKILL / "CHANGELOG.md").read_text(encoding="utf-8")
+        self.assertNotIn("npx design-to-dev design", changelog)
+        self.assertIn("kosmos design <sub>", changelog)
+        self.assertIn("kosmos 3.0.0", changelog)
 
     def test_run_launches_kosmos(self):
         r = self.node("run", str(self.tmp), "--claude", "--print")

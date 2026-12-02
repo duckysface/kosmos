@@ -8,7 +8,7 @@ The CLI is bilingual-agnostic: all commands work identically on Windows (`python
 
 | Command | What it does |
 |---|---|
-| `install` / `uninstall` | Installs or removes the skill (`--claude`, `--codex`, `--all`, `--project [dir]`, `-y`) |
+| `install` / `uninstall` | Installs or removes the skill (`--claude`, `--codex`, `--all`, `--project [dir]`, `-y`); `uninstall --legacy` removes only the old `design-to-dev` folder |
 | `--version` / `-v` | Prints the installed CLI version |
 | `run <folder>` | Runs the agent on a folder (`--codex`, `--print`) |
 | `init <folder>` | Installs only the memory on an existing project |

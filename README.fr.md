@@ -57,9 +57,14 @@ Ton dossier est **déjà un projet commencé** (`package.json`, `src/`…) ? La 
 ### 1. Installer
 
 ```sh
+npm uninstall -g design-to-dev   # seulement si la version 2.x est installée : elle possède la commande design-to-dev
 npm install -g kosmos-skill
 kosmos
 ```
+
+> Tu viens de la 2.x : lance d'abord `npm uninstall -g design-to-dev`, sinon npm refuse d'installer
+> `kosmos-skill` (les deux paquets fournissent la commande `design-to-dev`). Ensuite, `kosmos uninstall --legacy`
+> retire seulement l'ancien dossier de la skill `design-to-dev` ; `kosmos uninstall` retirerait aussi le nouveau.
 
 > Publication npm en attente — en attendant : `npm install -g <chemin du clone>`.
 

@@ -72,7 +72,8 @@ class MemoryTest(unittest.TestCase):
     def test_agents_md_has_design_rule(self):
         agents_md = (self.p / "AGENTS.md").read_text(encoding="utf-8")
         self.assertIn("DESIGN.md", agents_md)
-        self.assertIn("kosmos design audit", agents_md)
+        self.assertIn("kosmos design audit <dossier>", agents_md)
+        self.assertIn("npx -p kosmos-skill kosmos design audit <dossier>", agents_md)
 
     def test_idempotent_and_keeps_foreign_hooks(self):
         settings = self.p / ".claude" / "settings.json"

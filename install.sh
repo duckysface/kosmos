@@ -46,7 +46,7 @@ for agent in $agents; do
   fi
   old="$(dirname "$dst")/$OLD_NAME"
   if [ -f "$old/SKILL.md" ] && grep -qx "name: $OLD_NAME" "$old/SKILL.md" 2>/dev/null; then
-    echo "⚠ Ancien dossier $old trouvé (laissé intact) : le retirer avec « kosmos uninstall » si l'ancien nom n'est plus utile." >&2
+    echo "⚠ Ancien dossier $old trouvé (laissé intact) : le retirer seul avec « kosmos uninstall --legacy » si l'ancien nom n'est plus utile (« kosmos uninstall » retirerait aussi la nouvelle)." >&2
   fi
   mkdir -p "$(dirname "$dst")"
   rm -rf "$dst.tmp" && mkdir "$dst.tmp"
