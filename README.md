@@ -187,7 +187,7 @@ kosmos design package ./seed/design-system --write           # index, manifest, 
 kosmos design qa ./my-project            # → docs/design/qa.md
 ```
 
-QA grades out of 100: **70 for aesthetics and system** (palette, type, spacing, shape, adherence, components, motion, signature) and **30 for accessibility** (contrast, focus, reduced motion, keyboard, responsive). **85 or more with accessibility of at least 24/30** is deliverable; 75–84 needs polish; 60–74 is fragile; below 60 goes back to Repair. Grid and thresholds: [`references/design-qa.md`](references/design-qa.md). Every option: [command reference](docs/commands.md#design-sub-commands).
+QA grades out of 100: **70 for aesthetics and system** (palette, type, spacing, shape, adherence, components, motion, signature) and **30 for accessibility** (contrast, focus, reduced motion, keyboard, responsive). Anything the tool could not measure is marked "non vérifié" (not verified) and earns no points. **85 or more with accessibility of at least 24/30** is deliverable; 75–84 needs polish; 60–74 is fragile; below 60 goes back to Repair. Grid and thresholds: [`references/design-qa.md`](references/design-qa.md). Every option: [command reference](docs/commands.md#design-sub-commands).
 
 ## Smart duplicates — analyze, never blind-delete
 

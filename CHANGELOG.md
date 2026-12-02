@@ -53,6 +53,13 @@ All notable changes to this project are documented here. The format follows
 ### Fixed
 
 - `--status IGNORÉ` is now `IGNORÉE`: quick mode no longer crashed at steps 7–8.
+- Design tooling never awards points or ✅ for what it did not measure: `audit` adds a "Non vérifié" section,
+  `qa` drops unmeasured sub-items from the measured total.
+- The seed's focus ring is visible in every family (`box-shadow` for a shadow ring, `outline` for a stroke), and
+  the seed declares 16 px fields and 40 / 44 px targets.
+- DTCG tokens: two layers required, shadows and the focus ring are structured composites, and `accent.fg` on
+  `accent.fill` is part of the contrast matrix.
+- `audit --out` elsewhere no longer rewrites the audited folder's memory.
 
 ## [2.7.0] - 2026-11-05
 

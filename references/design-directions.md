@@ -97,14 +97,14 @@ habitude de la catégorie. Hors Retenue, l'écart à l'ADN-01/02 est écrit dans
 | Mobile | 5 | 4 | 5 |
 | Desktop | 4 | 3 | 6 |
 
-Les préréglages dashboard, mobile et desktop sont une proposition propre à Kosmos (`docs/04-synthese.md`), pas des valeurs de la skill d'origine ; vitrine 8 / 6 / 4 reprend sa valeur de base.
+Les préréglages dashboard, mobile et desktop sont une proposition de l'analyse `design-taste-frontend.md` §6, « à valider », pas des valeurs de la skill d'origine ; vitrine 8 / 6 / 4 reprend sa valeur de base.
 
 Lecture des mots d'ambiance (valeurs absolues variété / mouvement / densité, d'après `design-taste-frontend.md` §3.1) :
-« minimaliste, calme, sobre » → 5–6 / 3–4 / 2–3 ; « premium » → 7–8 / 5–7 / 3–4 ;
-« public, réglementé » → variété 3–4, mouvement 2–3. Refonte « préserver » : mêmes valeurs que l'existant,
+« minimaliste, calme, Linear » → 5–6 / 3–4 / 2–3 ; « premium » → 7–8 / 5–7 / 3–4 ;
+« confiance, public, réglementé » → variété 3–4, mouvement 2–3, densité 4–5. Refonte « préserver » : mêmes valeurs que l'existant,
 mouvement +1 au plus. Garde-fous : dès variété ≥ 4, tout layout asymétrique repasse en une colonne sous 768 px ;
-mouvement > 3 impose le bloc `prefers-reduced-motion` ; un mouvement annoncé doit être visible (sinon redescendre
-à 3). Les cadrans sont notés dans `screen-brief.md`.
+mouvement > 3 impose le bloc `prefers-reduced-motion` ; si mouvement > 4, la page doit vraiment bouger, sinon
+redescendre à 3. Les cadrans sont notés dans `screen-brief.md`.
 
 ## 6. Arbitrages fixés (synthèse §4)
 

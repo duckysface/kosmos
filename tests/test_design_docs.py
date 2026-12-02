@@ -171,5 +171,45 @@ class DesignDocsTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
 
+    def test_qa_lists_known_limitations(self):                   # limites connues, une ligne chacune
+        text = read(SKILL / "references" / "design-qa.md")
+        self.assertIn("## Limites connues (non vérifié par l'outil)", text)
+        section = text.split("## Limites connues (non vérifié par l'outil)")[1].split("\n## ")[0]
+        for word in ("alpha", "gamut", ".vue", "repli", "<label>", "emoji", ".drawer", "@font-face",
+                     "type={'email'}", "peer-focus-visible", "oklab", "read_dts", "DOC-NAME", "$type", "@scope",
+                     "fragments"):
+            self.assertIn(word, section, word)
+
+    def test_parcours_names_checked_guardrails(self):               # I10
+        text = read(SKILL / "references" / "design-parcours.md")
+        self.assertNotIn("G-01 à G-16", text)
+        self.assertIn("G01–G05 et G07–G09", text)
+        self.assertIn("non vérifiés par l'outil", text)
+        self.assertNotIn("ADN-commun.md", read(SKILL / "templates" / "design" / "qa.md"))
+        self.assertIn("references/design-qa.md", read(SKILL / "templates" / "design" / "qa.md"))
+
+    def test_citations_match_sources(self):                         # D4
+        directions = read(SKILL / "references" / "design-directions.md")
+        self.assertIn("design-taste-frontend.md` §6", directions)
+        self.assertNotIn("propre à Kosmos (`docs/04-synthese.md`)", directions)
+        self.assertIn("« minimaliste, calme, Linear »", directions)
+        self.assertNotIn("sobre »", directions)
+        self.assertIn("variété 3–4, mouvement 2–3, densité 4–5", directions)
+        self.assertIn("mouvement > 4", directions)
+        craft = read(SKILL / "references" / "design-craft.md")
+        self.assertNotIn("1,2× toléré", craft)
+        self.assertIn("1024 px", craft)
+        self.assertNotIn("réservé au ludique", craft)
+        self.assertIn("après un lancer", craft)
+
+    def test_readme_fr_plain_french(self):                          # D5
+        text = read(SKILL / "README.fr.md")
+        section = text.split("## Design : créer, améliorer, réparer")[1].split("\n## ")[0]
+        self.assertNotIn("lint d'adhérence", section)
+        self.assertIn("contrôle d'adhérence", section)
+        for word in ("brief", "layout", "responsive"):
+            self.assertNotIn(word, section, word)
+
+
 if __name__ == "__main__":
     unittest.main()

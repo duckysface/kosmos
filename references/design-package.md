@@ -25,7 +25,7 @@ design-system/
 │  ├─ effects.css            rayons, ombres, --focus-ring, filets, voile
 │  ├─ motion.css             courbe, durées, keyframes + bloc prefers-reduced-motion
 │  ├─ breakpoints.css        --bp-*
-│  └─ base.css               reset, tabular-nums, :focus-visible global
+│  └─ base.css               tabular-nums, champs 16 px, cibles 40 / 44 px, :focus-visible selon l'anneau
 ├─ components/
 │  ├─ index.js               OBLIGATOIRE, généré : ré-exporte tous les composants
 │  ├─ components.css         états (:hover, :focus-visible, :active, [aria-*]) que le style en ligne n'exprime pas

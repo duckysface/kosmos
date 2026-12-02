@@ -9,7 +9,7 @@ Les valeurs viennent de l'ADN (`design-directions.md`) et des analyses citées e
 | Sujet | Règle |
 |---|---|
 | Familles | 1 sans pour l'UI + 1 mono (données, identifiants) ; 1 display au plus, comme variable de famille. Chaque famille a un repli système nommé. |
-| Échelle | 8 à 10 tailles tokenisées (`--fs-*`), aucune valeur hors échelle ni demi-pixel. Chaque pas de titre ≥ 1,25× le suivant (sinon hiérarchie plate, seuil de `impeccable.md` §3.4) ; dans une app dense, 1,2× toléré (`design-taste-frontend.md` §3.2). |
+| Échelle | 8 à 10 tailles tokenisées (`--fs-*`), aucune valeur hors échelle ni demi-pixel. Chaque pas de titre ≥ 1,25× le suivant (sinon hiérarchie plate, seuil de `impeccable.md` §3.4) ; ≥ 1,3× dès 1024 px de large, 1,2× en dessous : un palier de largeur d'écran (`design-taste-frontend.md` §3.2). |
 | Contraste d'échelle | Selon le genre : console 1,8–2×, app 3×, vitrine jusqu'à 7× (titre / corps). |
 | Corps | Site 16–17 px, interligne 1,5–1,65. App 13–14 px, interligne ≥ 1,3. Plancher **12 px** (11 px en capitales espacées ≥ +0,06em). |
 | Titres | Interligne inverse de la taille : 0,94–1,08 pour une display, ≈ 1,05 pour un grand titre. Plus d'espace au-dessus d'un titre qu'en dessous. `text-wrap: balance`. |
@@ -51,7 +51,7 @@ Une animation a un but parmi cinq : garder la cohérence spatiale, montrer un é
 | Propriétés | N'animer que `transform` et `opacity` (jamais `width`, `height`, `top`, `left`, `margin`, `padding`). Jamais `transition: all`. `will-change` seulement après avoir vu un défaut. |
 | Cascade | 30–80 ms entre éléments, une seule entrée par conteneur, jamais sur une UI fréquente, jamais bloquante. |
 | Interruption | Une transition doit pouvoir repartir de la valeur **affichée** ; pour ce qui se déclenche en rafale, transitions CSS plutôt que `@keyframes`. |
-| Gestes | Ressort sans dépassement par défaut (amortissement 1, réponse 0,3–0,4 s) ; léger élan (≈ 0,8) seulement après un lancer ; rebond ≤ 0,2 réservé au ludique. Valeurs à vérifier sur la source officielle (non recoupées par `apple-design.md`). |
+| Gestes | Ressort sans dépassement par défaut (amortissement 1, réponse 0,3–0,4 s) ; léger élan (≈ 0,8) et `bounce: 0.2` seulement après un lancer (flick), jamais par défaut (`apple-design.md` §3.1). Valeurs à vérifier sur la documentation officielle d'Apple. |
 | Durée longue | Tout ce qui bouge plus de 5 s à côté d'un contenu a un bouton pause. Pas de boucle lente vers 0,2 Hz. |
 | Chargement | Indicateur après 150–300 ms, visible au moins 300–500 ms (`web-design-guidelines.md` §3) ; squelette à la forme du contenu final. |
 | Mouvement réduit | `@media (prefers-reduced-motion: reduce)` agit sur les **tokens** de durée : les déplacements disparaissent, opacité et couleur restent (fondu court ≈ 200 ms ou durées à 1 ms selon le preset). Le contenu n'est jamais caché au repos. |
@@ -144,7 +144,7 @@ Les chemins `docs/…` ci-dessous désignent le dossier de recherche du projet (
   `apple-design.md` (ressorts, matériaux, 3 préférences d'accessibilité, typo par taille),
   `design-mobile-apps.md` (navigation par 4 signaux, safe areas, pièges React Native, valeurs de plateforme non
   revérifiées), `web-design-guidelines.md` (champs 16 px, zoom, cibles 24 px, chargement, `color-scheme`),
-  `impeccable.md` (plancher typo, pas de titre ≥ 1,25×, premier écran), `design-taste-frontend.md` (pas 1,2× en app dense, mesure).
+  `impeccable.md` (plancher typo, pas de titre ≥ 1,25×, premier écran), `design-taste-frontend.md` (pas 1,3× dès 1024 px, 1,2× en dessous, mesure).
 - Dépôts amont : github.com/emilkowalski/skills, github.com/designed-by-ai/skills,
   github.com/vercel-labs/web-interface-guidelines, github.com/pbakaus/impeccable, github.com/leonxlnx/taste-skill.
   Idées reformulées, aucun fichier copié.

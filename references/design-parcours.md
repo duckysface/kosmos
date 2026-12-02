@@ -57,7 +57,7 @@ une seule action primaire. Passe « amplifier » : renforcer ce que le système 
 
 | Étape | Ce qu'on fait | Commande / fichier | Point de validation |
 |---|---|---|---|
-| 1c | Audit → rapport au format ✅/⚠️/❌ : garde-fous G-01 à G-16, règles d'accessibilité statiques, couverture des tokens. | `kosmos design audit <source> --out <scratchpad>/audit.md` (puis `docs/design/audit.md` dans la cible) | — |
+| 1c | Audit → rapport au format ✅/⚠️/❌/non vérifié : garde-fous calculés G01–G05 et G07–G09 (contraste, bordure de champ, focus, couleurs via tokens, variables définies, mouvement réduit, échelles, texte ≥ 12 px), règles d'accessibilité et anti-bouillie statiques, couverture des tokens. G06 et G10 à G16 sont non vérifiés par l'outil : sous-agents `a11y` et `gout`. | `kosmos design audit <source> --out <scratchpad>/audit.md` (puis `docs/design/audit.md` dans la cible) | — |
 | 2 Sous-agents | `a11y` (ce qui demande un jugement) ; `tokens` (fusion des valeurs proches, tokens manquants). | `design-agents.md` | — |
 | 3 Plan + validation | Chaque ❌/⚠️ → une correction chiffrée : gris minimal calculé, bordure de champ, double anneau de focus, bloc reduced-motion, token à créer. **Correction ≠ refonte** : l'apparence reste. | plan | **accord explicite** |
 | 4 Application | Dans la cible, chaque fichier touché tracé. | `preprod_log.py changement --action MODIFIÉ` ; `changements.md` | — |

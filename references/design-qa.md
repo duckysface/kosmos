@@ -8,13 +8,16 @@ backend (seule la sécurité bloque le backend).
 
 `kosmos design qa <cible>` calcule la part mesurable (rapport `docs/design/qa.md`, gabarit
 `templates/design/qa.md`) ; le sous-agent `critique` note le reste, avec une justification d'une ligne par point.
+Rien n'est noté sans mesure : un sous-critère dont l'échantillon est vide (aucune couleur, aucun champ, pas de
+jetons…) est marqué « non vérifié », ne rapporte aucun point et sort du total mesuré ; un critère sans aucune mesure
+passe « à noter ». De même, l'audit ne met ✅ que sur une règle dont au moins un fichier visé a été lu.
 
 ### 1.1 Esthétique et système (/70)
 
 | # | Critère | Pts | Barème |
 |---|---|---|---|
 | E1 | Palette et dosage | 12 | rampe neutre cohérente (3) · 1 accent ≤ 5 % (3) · signaux à rôle unique (3) · surfaces par paliers réguliers (3) |
-| E2 | Hiérarchie typographique | 12 | ≤ 2 familles + mono (2) · ≤ 3 graisses UI (2) · ≤ 10 tailles, 0 hors échelle (3) · contraste d'échelle adapté au genre (2) · tracking proportionnel, capitales rares, chiffres tabulaires (3) |
+| E2 | Hiérarchie typographique | 12 | ≤ 2 familles + mono (2 ; « <à choisir> » ne compte pas) · ≤ 3 graisses UI (2 ; graisses display déclarées à part, seuil partagé avec G08) · ≤ 10 tailles, 0 hors échelle (3) · contraste d'échelle adapté au genre (2) · tracking proportionnel, capitales rares, chiffres tabulaires (3) |
 | E3 | Espacement et densité | 10 | échelle respectée (4) · densité cohérente avec le public (3) · largeurs et mesures bornées (3) |
 | E4 | Forme et profondeur | 8 | ≤ 7 rayons, emboîtés (4) · filets 1 px, ombres réservées au flottant (4) |
 | E5 | Adhérence au système | 10 | 0 hex hors tokens (4 ; −1 par tranche de 10 % de couleurs hors tokens) · px en dur ≤ 5 % (2) · doc = code (2) · paquet complet, `index.js`, manifeste juste (2) |
@@ -101,8 +104,8 @@ non sourcés (« 99,9 % »).
 |---|---|
 | contraste de chaque rôle texte sur chaque surface, pondéré par les usages (G-01) | ordre de focus logique, focus jamais masqué par un en-tête collant |
 | bordures de champ et focus ≥ 3:1 (G-02, G-03) | ARIA des composants composites (menus, onglets, listes, combobox) |
-| blanc ou noir sur aplat : le meilleur des deux (G-10) | cibles 44 pt / 48 dp sur mobile, 24 px minimum sur le web |
-| `:focus-visible` présent (G-03) ; `outline: none` sans remplacement (`A11Y-OUTLINE`) | safe areas réellement traitées |
+| texte du bouton principal `accent.fg` sur `accent.fill` ≥ 4,5:1 (matrice) | cibles 44 pt / 48 dp sur mobile, 24 px minimum sur le web |
+| `:focus-visible` présent et valide (G-03 : `outline: var(--x)` sur une ombre est invalide) ; `outline: none` sans remplacement (`A11Y-OUTLINE`) | safe areas réellement traitées |
 | bloc `prefers-reduced-motion` (G-07) | lecteurs d'écran : noms accessibles, annonces (`aria-live`) |
 | plancher 12 px (G-09) | erreurs de formulaire près du champ, focus sur la première |
 | zoom bloqué (`A11Y-ZOOM`, ❌) ; collage bloqué (`A11Y-PASTE`, ❌) | sens porté par autre chose que la couleur |
@@ -144,6 +147,14 @@ Règles : **≤ 8 corrections ordonnées** (la plus importante d'abord), chacune
 correction ; **2 tours au plus** en autonomie, puis la main revient à l'utilisateur ; l'agent principal n'adoucit
 pas le verdict. **Un scan propre est un plancher, pas une preuve** : un audit sans constat ne remplace jamais la
 revue à l'œil.
+
+## Limites connues (non vérifié par l'outil)
+
+- `design_color` : l'alpha d'une surface est ignoré ; une couleur hors gamut sRGB est ramenée dans le gamut (clamp).
+- `design_tokens` : les fichiers `.vue`, `.svelte` et `.astro` sont lus comme du texte brut (l'audit le signale « non vérifié ») ; `var()` avec repli et zéro sans unité peuvent être comptés deux fois.
+- `design_check` : `<label>` sur plusieurs lignes ; emoji de la plage dingbats ; transitions des `.drawer` ; polices `@font-face` ; `type={'email'}` ; Tailwind `group-` / `peer-focus-visible` ; valeurs `oklab()` non lues.
+- `package` : `read_dts` prend la première interface ; DOC-NAME ne lit que les `.jsx` et `.d.ts` ; un `$type` posé à la racine n'est pas hérité ; les noms `@scope` sont pris tels quels.
+- `detect` : un dossier fait seulement de fragments est vu comme sans design.
 
 ## Sources
 
