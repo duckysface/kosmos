@@ -453,13 +453,21 @@ def _focus_outline_findings(files, defined):
 def check_computed(scan, tokens=None, root=None):
     """Garde-fous issus du scan. `root` (facultatif) active les contrôles qui relisent le texte :
     paires color/background, focus, variables sans repli, 11 px en capitales, mouvement réduit.
-    Sans `root`, G01 (paires), G03, G05, G07 et l'exemption des 11 px en capitales sont ignorés."""
+    Avec `root`, les paires en dur sont mesurées même avec des tokens. Sans `root`, G01 (paires), G03, G05, G07 et l'exemption des 11 px en capitales sont ignorés."""
     out = []
     from_tokens = _token_findings(tokens) if tokens else None
     if from_tokens is not None:
         out += from_tokens
-    elif root is not None:
-        out += _pair_findings(root, scan.get("vars_defined", {}))
+    if root is not None:
+        # Les paires color/background écrites en dur sont mesurées même quand le projet a des tokens : la matrice
+        # ne voit que les rôles, pas le code. Une même paire n'est signalée qu'une fois (première occurrence).
+        seen = set()
+        for f in _pair_findings(root, scan.get("vars_defined", {})):
+            key = re.search(r"texte (#[0-9a-f]{6}) et le fond (#[0-9a-f]{6})", f.message)
+            key = key.groups() if key else f.message
+            if key not in seen:
+                seen.add(key)
+                out.append(f)
 
     if root is not None:
         files = list(_files(root))

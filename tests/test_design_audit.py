@@ -425,6 +425,16 @@ class TestDesignAudit(unittest.TestCase):
             self.assertNotIn("error:", r.stderr)
             self.assertIn("erreur", r.stderr)
 
+    def test_hardcoded_pair_measured_with_tokens(self):         # résiduel : tokens + contraste en dur
+        proj = self.tmp / "tokens-et-dur"
+        shutil.copytree(self.seed_a, proj)
+        write(proj / "app.css", ".x{color:#999;background:#aaa}\n.y{color:#999;background:#aaa}\n")
+        data = json.loads(run(["audit", proj, "--out", self.tmp / "tokens-et-dur.md", "--json"]).stdout)
+        g01 = [f for f in data["findings"] if f["rule"] == "G01-CONTRAST"]
+        self.assertEqual(len(g01), 1, g01)                  # paire identique dédoublonnée
+        self.assertIn("app.css", g01[0]["where"])
+        self.assertLess(score(proj)["criteres"]["A1"]["points"], 10)
+
     # --- I8 : auditer la source n'écrit pas dans la source --------------------------------------------------------
 
     def test_audit_out_elsewhere_leaves_source_memory(self):
