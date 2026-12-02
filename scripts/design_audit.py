@@ -23,12 +23,13 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-from design_check import BLOCK, RULES, WARN, check_all  # noqa: E402
+from design_check import (BLOCK, MARKUP_EXT, MAX_UI_WEIGHTS, RULES, WARN, WEB_EXT, _files as _check_files,  # noqa: E402
+                          _interactive, check_all, measured_pairs)
 from design_color import luminance, parse_color, to_oklab  # noqa: E402
 from design_dtcg import (_css_name, build_css, build_kotlin, build_swift, build_tailwind,  # noqa: E402
                          contrast_matrix, leaves, load, resolve_value, validate)
-from design_tokens import (_is_token_file, _read, _style_files, cluster_colors, scan_styles,  # noqa: E402
-                           to_dtcg)
+from design_tokens import (STYLE_EXT, _is_token_file, _read, _style_files, cluster_colors,  # noqa: E402
+                           scan_styles, to_dtcg)
 from design_package import (build_index, build_lint, build_manifest, check_doc, contrast_error,  # noqa: E402
                             render_report)  # noqa: E402
 from foundations import guard_source, looks_like_design_export  # noqa: E402
@@ -77,10 +78,47 @@ def _guarded(root, out, default, force_write):
 
 # --- audit ----------------------------------------------------------------------------------------------------
 
-def _sain(findings):
+_RAW_COMPONENTS = {".vue", ".svelte", ".astro"}
+_EXT_GROUPS = ((STYLE_EXT, "de style"), (WEB_EXT, "de page ou de composant"), (MARKUP_EXT, "HTML"))
+
+
+def _ext_label(exts):
+    for group, label in _EXT_GROUPS:
+        if set(exts) == set(group):
+            return label
+    return "(" + ", ".join(sorted(exts)) + ")"
+
+
+def _verdicts(findings, files, tokens, scan, pairs):
+    """(sains, non vérifiés). Une règle n'est ✅ que si au moins un fichier qu'elle vise a été lu (ou, pour les
+    garde-fous calculés, si son échantillon n'est pas vide) ; sinon elle part dans « Non vérifié »."""
     hit = {f.rule for f in findings}
-    items = [(r.id, "aucune occurrence") for r in RULES] + list(COMPUTED_LABELS.items())
-    return [f"`{rid}` — {text}" for rid, text in items if rid not in hit]
+    exts = {e for _r, e, _t in files}
+    colors_read = bool(scan.get("colors")) or scan.get("hardcoded", {}).get("colors", 0) > 0
+    nothing = "aucun fichier de style ni de balisage lu"
+    computed_why = {
+        "G01-CONTRAST": None if tokens or pairs else "ni jetons ni paire texte/fond mesurable",
+        "G02-FIELD": None if tokens else "pas de jetons : bordures de champ non mesurées",
+        "G03-FOCUS": None if any(_interactive(t, e) for _r, e, t in files) else "aucun élément interactif lu",
+        "G04-HARDCODED": None if colors_read else "aucune couleur lue",
+    }
+    sain, unverified = [], []
+    items = [(r.id, "aucune occurrence", None if exts & r.exts else "aucun fichier %s lu" % _ext_label(r.exts))
+             for r in RULES]
+    items += [(rid, text, computed_why[rid] if rid in computed_why else (None if files else nothing))
+              for rid, text in COMPUTED_LABELS.items()]
+    for rid, text, why in items:
+        if rid in hit:
+            continue
+        if why:
+            unverified.append(f"`{rid}` — {text} : non vérifié ({why})")
+        else:
+            sain.append(f"`{rid}` — {text}")
+    raw = sorted(r for r, e, _t in files if e in _RAW_COMPONENTS)
+    if raw:
+        unverified.append("Fichiers .vue, .svelte ou .astro (%d) : lus comme du texte brut, blocs <style> à portée "
+                          "locale et classes liées non analysés en détail : non vérifié" % len(raw))
+    return sain, unverified
 
 
 def matrix_markdown(tokens):
@@ -90,29 +128,41 @@ def matrix_markdown(tokens):
     return "\n".join(lines)
 
 
-def render_audit(root, findings, scan, tokens, date):
+def render_audit(root, findings, scan, tokens, date, files=(), pairs=0):
     blocks = [f for f in findings if f.level == BLOCK]
     warns = [f for f in findings if f.level == WARN]
-    sain = _sain(findings)
+    sain, unverified = _verdicts(findings, list(files), tokens, scan, pairs)
 
     def line(f):
         return f"- [ ] `{f.rule}` {f.message}" + (f" ({f.where})" if f.where else "")
 
     lines = [f"# Audit design — {date}", "",
              f"Contrôlé sur `{root.name}/`. ✅ sain · ⚠️ à corriger · ❌ bloquant pour la livraison design "
-             "(jamais pour le backend : seule la sécurité bloque le backend).", "",
-             f"**Bilan : {len(sain)} ✅, {len(warns)} ⚠️, {len(blocks)} ❌**", ""]
+             "(jamais pour le backend : seule la sécurité bloque le backend) · non vérifié : l'outil n'a rien pu "
+             "mesurer, ce n'est pas un ✅.", "",
+             f"**Bilan : {len(sain)} ✅, {len(warns)} ⚠️, {len(blocks)} ❌, {len(unverified)} non vérifié**", ""]
     lines += ["## ❌ Bloquant pour la livraison", ""] + ([line(f) for f in blocks] or ["- rien"]) + [""]
     lines += ["## ⚠️ À corriger", ""] + ([line(f) for f in warns] or ["- rien"]) + [""]
-    lines += ["## ✅ Sain", ""] + ([f"- {s}" for s in sain] or ["- rien à signaler"]) + [""]
+    lines += ["## ✅ Sain", ""] + ([f"- {s}" for s in sain] or ["- rien de vérifié"]) + [""]
+    lines += ["## Non vérifié", ""] + ([f"- {s}" for s in unverified] or ["- rien"]) + [""]
+    colors_read = bool(scan.get("colors")) or scan.get("hardcoded", {}).get("colors", 0) > 0
+    cover = (f"{round(scan['coverage']['colors'] * 100)} %" if colors_read
+             else "non mesurée (aucune couleur lue)")
     lines += ["## Tokens mesurés", "", f"- Fichiers de style lus : {scan.get('files', 0)}",
-              f"- Couverture des couleurs par des tokens : {round(scan['coverage']['colors'] * 100)} %"]
+              f"- Couverture des couleurs par des tokens : {cover}"]
     top = scan.get("colors", [])[:10]
     if top:
         lines += ["", "Couleurs les plus fréquentes :", "", "| Couleur | Usages | Fichiers |", "|---|---|---|"]
         lines += [f"| `{c['value']}` | {c['count']} | {c['files']} |" for c in top]
+    blocking = {n for f in findings if f.rule == "G05-UNDEFINED" for n in re.findall(r"--[\w-]+", f.message)}
     undefined = scan.get("undefined_vars", [])
-    lines += ["", "Variables non définies : " + (", ".join(f"`{v}`" for v in undefined) if undefined else "aucune"), ""]
+    bare = [v for v in undefined if v in blocking]
+    with_fallback = [v for v in undefined if v not in blocking]
+    lines += ["", "Variables non définies : " + (", ".join(f"`{v}`" for v in bare) if bare else "aucune")]
+    if with_fallback:
+        lines += ["Variables sans définition mais utilisées avec une valeur de repli (non bloquant) : "
+                  + ", ".join(f"`{v}` (définie avec repli)" for v in with_fallback)]
+    lines.append("")
     if tokens is not None:
         lines += ["## Matrice de contrastes", ""]
         try:
@@ -120,15 +170,16 @@ def render_audit(root, findings, scan, tokens, date):
         except (ValueError, KeyError) as e:
             lines += [f"Matrice indisponible : {e}"]
         lines.append("")
-    return "\n".join(lines), (len(sain), len(warns), len(blocks))
+    return "\n".join(lines), (len(sain), len(warns), len(blocks), len(unverified))
 
 
 def update_memory(root, date, counts):
     index = root / ".agents" / "memory" / "MEMORY.md"
     if not index.is_file():
         return False
-    n_ok, n_warn, n_block = counts
-    line = f"- Design audité le {date} : {n_ok} ✅, {n_warn} ⚠️, {n_block} ❌ — voir docs/design/audit.md"
+    n_ok, n_warn, n_block, n_nv = counts
+    line = (f"- Design audité le {date} : {n_ok} ✅, {n_warn} ⚠️, {n_block} ❌, {n_nv} non vérifié — "
+            "voir docs/design/audit.md")
     text = index.read_text(encoding="utf-8")
     if MEMORY_LINE_RE.search(text):
         text = MEMORY_LINE_RE.sub(lambda _m: line, text, count=1)
@@ -138,28 +189,45 @@ def update_memory(root, date, counts):
     return True
 
 
+def _inside(path, root):
+    try:
+        Path(path).resolve().relative_to(root)
+        return True
+    except ValueError:
+        return False
+
+
 def cmd_audit(args):
     root = _root(args.dossier)
-    dest = _guarded(root, args.out, "docs/design/audit.md", args.write)
+    dest, warn = guard_source(root, args.out, "docs/design/audit.md", args.write)
+    if warn:
+        print(f"⚠ {warn}", file=sys.stderr)
+    tokens_path = Path(args.tokens) if args.tokens else _find_tokens_path(root)
     tokens = None
-    if args.tokens:
+    if tokens_path is not None:
         try:
-            tokens = load(args.tokens)
+            tokens = load(tokens_path)
         except (OSError, ValueError) as e:
-            print(f"Jetons illisibles : {e}", file=sys.stderr)
-            return 2
-    findings = check_all(root, args.tokens)
+            if args.tokens:
+                print(f"Jetons illisibles : {e}", file=sys.stderr)
+                return 2
+            print(f"⚠ Jetons trouvés mais illisibles, ignorés ({tokens_path}) : {e}", file=sys.stderr)
+    findings = check_all(root, tokens=tokens)
     scan = scan_styles(root)
+    files = list(_check_files(root))
+    pairs = measured_pairs(root, scan.get("vars_defined", {}))
     date = today()
-    text, counts = render_audit(root, findings, scan, tokens, date)
+    text, counts = render_audit(root, findings, scan, tokens, date, files, pairs)
     _write(dest, text)
-    memory = update_memory(root, date, counts)
+    # La mémoire du dossier audité n'est touchée que si le rapport y est écrit (jamais quand --out sort de la
+    # source, ni quand guard_source a détourné l'écriture d'un export brut).
+    memory = update_memory(root, date, counts) if warn is None and _inside(dest, root) else False
     if args.json:
-        print(json.dumps({"counts": {OK: counts[0], WARN: counts[1], BLOCK: counts[2]},
+        print(json.dumps({"counts": {OK: counts[0], WARN: counts[1], BLOCK: counts[2], "non vérifié": counts[3]},
                           "findings": [f.__dict__ for f in findings], "scan": scan,
                           "out": str(dest)}, ensure_ascii=False, indent=2))
     else:
-        print(f"Audit design : {counts[0]} ✅, {counts[1]} ⚠️, {counts[2]} ❌ — {root}")
+        print(f"Audit design : {counts[0]} ✅, {counts[1]} ⚠️, {counts[2]} ❌, {counts[3]} non vérifié — {root}")
         for f in [x for x in findings if x.level == BLOCK][:10]:
             print(f"  {f.level} {f.rule} {f.message}" + (f" ({f.where})" if f.where else ""))
         print(f"→ {dest}" + (" (mémoire mise à jour)" if memory else ""))
@@ -417,6 +485,7 @@ CRITERES = [
     ("A5", "Responsive et tactile", 4),
 ]
 HEUR = " (heuristique)"
+FIELD_FLOOR_PX = 16
 _NUMQ = r"(-?(?:\d+\.?\d*|\.\d+))"
 _MONO = ("mono", "courier", "consolas", "menlo", "code")
 _FIELD_SEL = re.compile(r"(?<![\w.#-])(?:input|select|textarea)(?![\w-])|\.[\w-]*(?:input|field)[\w-]*", re.I)
@@ -468,10 +537,17 @@ def _items(scan, key):
 
 
 def _parts(*items):
-    """items = (libellé, points, max, heuristique) -> (total, justification)."""
-    total = sum(p for _l, p, _m, _h in items)
-    text = " · ".join("%s %g/%g%s" % (l, p, m, HEUR if h else "") for l, p, m, h in items)
-    return total, text
+    """items = (libellé, points, max, heuristique) ; points None = non vérifié, et le 4e champ donne la raison.
+    -> (total ou None si rien n'est mesuré, justification, max mesuré)."""
+    total, measured, text = 0, 0, []
+    for label, pts, mx, extra in items:
+        if pts is None:
+            text.append("%s : non vérifié (%s)" % (label, extra))
+            continue
+        total += pts
+        measured += mx
+        text.append("%s %g/%g%s" % (label, pts, mx, HEUR if extra else ""))
+    return (total if measured else None), " · ".join(text), measured
 
 
 def _saturated(colors):
@@ -493,11 +569,13 @@ def _e1(tokens, scan, usage):
                 steps.append((int(path[-1]), luminance(c[:3])))
         lums = [lum for _k, lum in sorted(steps)]
         mono = all(a >= b for a, b in zip(lums, lums[1:])) or all(a <= b for a, b in zip(lums, lums[1:]))
-        ramp, ramp_note = (3 if len(steps) >= 5 and mono else 0), "rampe neutre (%d paliers)" % len(steps)
-    else:
+        ramp = ("rampe neutre (%d paliers)" % len(steps), 3 if len(steps) >= 5 and mono else 0, 3, True)
+    elif colors:
         grays = {c["value"] for c in colors if (p := parse_color(c["value"])) and p[3] >= 1
                  and max(p[:3]) - min(p[:3]) <= 12}
-        ramp, ramp_note = (3 if len(grays) >= 5 else 0), "rampe neutre (%d gris distincts)" % len(grays)
+        ramp = ("rampe neutre (%d gris distincts)" % len(grays), 3 if len(grays) >= 5 else 0, 3, True)
+    else:
+        ramp = ("rampe neutre", None, 3, "aucune couleur lue")
     hard = scan.get("hardcoded", {}).get("colors", 0)
     if _group(tokens, "role", "accent"):
         accent_names = {_css_name(p, "color") for p, _v in _group(tokens, "role", "accent")}
@@ -512,17 +590,17 @@ def _e1(tokens, scan, usage):
         tot = sum(c["count"] for c in colors)
         share = (max(c["count"] for c in sat) / tot) if sat and tot else 0.0
         note = "accent %d %% des couleurs" % round(100 * share)
-    accent = _share_points(share) if tot else 2
-    if not tot:
-        note = "accent : aucun usage mesuré (heuristique)"
+    accent = (note, _share_points(share), 3, True) if tot else ("accent", None, 3, "aucun usage de couleur mesuré")
     if _group(tokens, "role", "signal"):
         sig = [v for p, v in _group(tokens, "role", "signal") if "soft" not in p[-1] and not p[-1].startswith("on")]
         dupes = len(sig) - len({str(v).lower() for v in sig})
-        signals, sig_note = max(0, 3 - dupes), "signaux (%d rôles, %d doublon(s))" % (len(sig), dupes)
-    else:
+        signals = ("signaux (%d rôles, %d doublon(s))" % (len(sig), dupes), max(0, 3 - dupes), 3, True)
+    elif colors:
         n = len(cluster_colors(_saturated(colors)))
-        signals = 3 if n <= 6 else 2 if n <= 10 else 1 if n <= 14 else 0
-        sig_note = "signaux (%d teintes saturées)" % n
+        signals = ("signaux (%d teintes saturées)" % n, 3 if n <= 6 else 2 if n <= 10 else 1 if n <= 14 else 0, 3,
+                   True)
+    else:
+        signals = ("signaux", None, 3, "aucune couleur lue")
     if _group(tokens, "role", "surface"):
         ext = (tokens.get("$extensions") or {}).get("kosmos") or {}
         names = ext.get("surfaces") or [p[-1] for p, _v in _group(tokens, "role", "surface") if p[-1] != "scrim"]
@@ -532,14 +610,15 @@ def _e1(tokens, scan, usage):
     levels = sorted({round(to_oklab(c[:3])[0], 4) for v in vals if isinstance(v, str)
                      and (c := parse_color(v)) and c[3] >= 1})
     deltas = [b - a for a, b in zip(levels, levels[1:])]
-    if len(levels) >= 3:
+    if not vals:
+        surfaces = ("surfaces", None, 3, "aucune surface déclarée")
+    elif len(levels) >= 3:
         ratio = max(deltas) / min(deltas)
-        surfaces = 3 if ratio <= 3.5 else 2 if ratio <= 5 else 1
-        surf_note = "surfaces (%d paliers, écart max/min %.1f)" % (len(levels), ratio)
+        surfaces = ("surfaces (%d paliers, écart max/min %.1f)" % (len(levels), ratio),
+                    3 if ratio <= 3.5 else 2 if ratio <= 5 else 1, 3, True)
     else:
-        surfaces, surf_note = 0, "surfaces (%d palier(s), 3 requis)" % len(levels)
-    return _parts((ramp_note, ramp, 3, True), (note, accent, 3, True), (sig_note, signals, 3, True),
-                  (surf_note, surfaces, 3, True))
+        surfaces = ("surfaces (%d palier(s), 3 requis)" % len(levels), 0, 3, True)
+    return _parts(ramp, accent, signals, surfaces)
 
 
 def _families(tokens, scan):
@@ -548,51 +627,79 @@ def _families(tokens, scan):
         first = v if isinstance(v, str) else (v or [""])[0]
         names.add(first.split(",")[0].strip("\"' ").lower())
     names |= {str(f).lower() for f in _items(scan, "font_families")}
-    return {n for n in names if n and not any(k in n for k in _MONO)}
+    return {n for n in names if n and not n.startswith("<") and not any(k in n for k in _MONO)}
+
+
+def _ui_weights(tokens, scan):
+    """Graisses d'interface : celles du code si le code en déclare, sinon celles des tokens moins les graisses
+    réservées à la display (`$extensions.kosmos.graisses_display`)."""
+    named = {"bold": 700, "bolder": 700, "normal": 400, "lighter": 300}
+    used = {w if isinstance(w, int) else named.get(w, 400) for w in _items(scan, "font_weights")}
+    if used:
+        return used
+    ext = ((tokens or {}).get("$extensions") or {}).get("kosmos") or {}
+    display = set(ext.get("graisses_display") or [])
+    return {int(v) for _p, v in _group(tokens, "type", "weight") if str(v).isdigit()} - display
 
 
 def _e2(tokens, scan, sources):
     fams = _families(tokens, scan)
-    named = {"bold": 700, "bolder": 700, "normal": 400, "lighter": 300}
-    weights = {int(v) for _p, v in _group(tokens, "type", "weight") if str(v).isdigit()}
-    weights |= {w if isinstance(w, int) else named.get(w, 400) for w in _items(scan, "font_weights")}
+    weights = _ui_weights(tokens, scan)
     tok_sizes = set(_tok_px(tokens, "type", "size"))
-    sizes = sorted(tok_sizes | set(_items(scan, "font_sizes_px")))
+    used_sizes = _items(scan, "font_sizes_px")
+    sizes = sorted(tok_sizes | set(used_sizes))
     if tok_sizes:
-        off = [s for s in _items(scan, "font_sizes_px") if s not in tok_sizes]
-        off_note = "%d hors échelle" % len(off)
-    else:
+        # 16 px est le plancher des champs (pas de zoom forcé sur mobile) : jamais compté hors échelle.
+        off = [s for s in used_sizes if s not in tok_sizes and s != FIELD_FLOOR_PX]
+        off_item = ("%d hors échelle" % len(off), 0 if off else 1, 1, False) if used_sizes else \
+            ("tailles hors échelle", None, 1, "aucune taille de texte déclarée dans le code")
+    elif sizes:
         off = [s for s in sizes if s != int(s)]
-        off_note = "%d taille(s) fractionnaire(s)" % len(off)
+        off_item = ("%d taille(s) fractionnaire(s)" % len(off), 0 if off else 1, 1, False)
+    else:
+        off_item = ("tailles hors échelle", None, 1, "aucune taille de texte lue")
     pos = [s for s in sizes if s > 0]
-    ratio = (max(pos) / min(pos)) if pos else 0
     texts = [t for _r, t, tok in sources if not tok]
     spacing = [m.group(1) for t in texts for m in re.finditer(r"letter-spacing\s*:\s*" + _NUMQ + r"\s*(?:px|rem)\b", t)]
     ems = [m.group(1) for t in texts for m in re.finditer(r"letter-spacing\s*:\s*" + _NUMQ + r"\s*(?:em|%)", t)]
     ems += [v for _p, v in _group(tokens, "type", "tracking") if str(v).endswith(("em", "%"))]
-    tracking = 1 if ems and not spacing else 0
-    caps = 1 if sum(len(re.findall(r"text-transform\s*:\s*uppercase", t)) for t in texts) <= 5 else 0
-    tnum = 1 if any(re.search(r"tabular-nums|tnum", t) for _r, t, _k in sources) else 0
-    return _parts(("familles (%d)" % len(fams), 2 if len(fams) <= 2 else 0, 2, False),
-                  ("graisses (%d)" % len(weights), 2 if len(weights) <= 3 else 1 if len(weights) == 4 else 0, 2, False),
-                  ("tailles (%d)" % len(sizes), 2 if len(sizes) <= 10 else 1 if len(sizes) <= 12 else 0, 2, False),
-                  (off_note, 0 if off else 1, 1, False),
-                  ("contraste d'échelle ×%.1f" % ratio, 2 if 2 <= ratio <= 6 else 0, 2, True),
-                  ("tracking en em", tracking, 1, True), ("capitales rares", caps, 1, True), ("tnum", tnum, 1, False))
+    ratio = (max(pos) / min(pos)) if pos else 0
+    return _parts(
+        ("familles (%d)" % len(fams), 2 if len(fams) <= 2 else 0, 2, False) if fams else
+        ("familles", None, 2, "aucune police choisie ; « <à choisir> » ne compte pas"),
+        ("graisses UI (%d)" % len(weights), 2 if len(weights) <= MAX_UI_WEIGHTS else
+         1 if len(weights) == MAX_UI_WEIGHTS + 1 else 0, 2, False) if weights else
+        ("graisses UI", None, 2, "aucune graisse lue"),
+        ("tailles (%d)" % len(sizes), 2 if len(sizes) <= 10 else 1 if len(sizes) <= 12 else 0, 2, False) if sizes
+        else ("tailles", None, 2, "aucune taille de texte lue"),
+        off_item,
+        ("contraste d'échelle ×%.1f" % ratio, 2 if 2 <= ratio <= 6 else 0, 2, True) if len(pos) >= 2 else
+        ("contraste d'échelle", None, 2, "moins de deux tailles en px"),
+        ("tracking en em", 1 if not spacing else 0, 1, True) if ems or spacing else
+        ("tracking en em", None, 1, "aucun letter-spacing lu"),
+        ("capitales rares", 1 if sum(len(re.findall(r"text-transform\s*:\s*uppercase", t)) for t in texts) <= 5
+         else 0, 1, True) if texts else ("capitales rares", None, 1, "aucun style hors tokens lu"),
+        ("tnum", 1 if any(re.search(r"tabular-nums|tnum", t) for _r, t, _k in sources) else 0, 1, False)
+        if sources else ("tnum", None, 1, "aucun fichier de style lu"))
 
 
 def _e4(tokens, scan, sources):
     radii = sorted(set(_tok_px(tokens, "radius")) | set(_items(scan, "radii_px")))
     steps = [r for r in radii if 0 < r < 100]
-    nested = 1 if all(b / a >= 1.3 for a, b in zip(steps, steps[1:])) else 0
     texts = [t for _r, t, tok in sources if not tok]
     widths = [float(m.group(1)) for t in texts for m in re.finditer(
         r"(?<![\w-])border(?:-(?:top|right|bottom|left))?(?:-width)?\s*:\s*" + _NUMQ + r"px", t)]
-    shadows = {" ".join(str(v).split()) for _p, v in _group(tokens, "shadow")} | set(_items(scan, "shadows"))
-    return _parts(("rayons (%d)" % len(radii), 3 if len(radii) <= 7 else 0, 3, False),
-                  ("rayons emboîtés", nested, 1, True),
-                  ("filets ≤ 1 px", 2 if all(w <= 1 for w in widths) else 0, 2, True),
-                  ("ombres (%d)" % len(shadows), 2 if len(shadows) <= 2 else 1 if len(shadows) <= 4 else 0, 2, True))
+    shadows = {json.dumps(v, sort_keys=True) if not isinstance(v, str) else " ".join(v.split())
+               for _p, v in _group(tokens, "shadow")} | set(_items(scan, "shadows"))
+    return _parts(
+        ("rayons (%d)" % len(radii), 3 if len(radii) <= 7 else 0, 3, False) if radii else
+        ("rayons", None, 3, "aucun rayon lu"),
+        ("rayons emboîtés", 1 if all(b / a >= 1.3 for a, b in zip(steps, steps[1:])) else 0, 1, True)
+        if len(steps) >= 2 else ("rayons emboîtés", None, 1, "moins de deux rayons"),
+        ("filets ≤ 1 px", 2 if all(w <= 1 for w in widths) else 0, 2, True) if widths else
+        ("filets ≤ 1 px", None, 2, "aucune bordure en px lue"),
+        ("ombres (%d)" % len(shadows), 2 if len(shadows) <= 2 else 1 if len(shadows) <= 4 else 0, 2, True)
+        if shadows else ("ombres", None, 2, "aucune ombre lue"))
 
 
 def _design_system(root):
@@ -607,10 +714,18 @@ def _e5(root, tokens, scan, usage):
     refs = sum(usage.values())
     share = hard / (hard + refs) if hard + refs else 0.0
     ds = _design_system(root)
-    docp, doc_note, pkg, pkg_note = 0, "doc = code (pas de design system)", 0, "paquet absent"
-    if ds is not None and tokens:
+    colors_read = bool(scan.get("colors")) or scan.get("hardcoded", {}).get("colors", 0) > 0
+    items = [("couleurs via tokens %d %%" % round(cov * 100), max(0, 4 - int((1 - cov) * 10 + 1e-9)), 4, False)
+             if colors_read else ("couleurs via tokens", None, 4, "aucune couleur lue"),
+             ("px en dur %d %%" % round(share * 100), 2 if share <= 0.05 else 0, 2, False) if hard + refs else
+             ("px en dur", None, 2, "aucune valeur en px ni référence de token lue")]
+    if ds is None:
+        items += [("doc = code", None, 2, "pas de design system"), ("paquet", None, 2, "pas de design system")]
+    elif not tokens:
+        items += [("doc = code", None, 2, "pas de jetons lus"), ("paquet", None, 2, "pas de jetons lus")]
+    else:
         n = len(check_doc(ds, tokens))
-        docp, doc_note = (2 if n == 0 else 1 if n <= 2 else 0), "doc = code (%d écart(s))" % n
+        items.append(("doc = code (%d écart(s))" % n, 2 if n == 0 else 1 if n <= 2 else 0, 2, False))
         index, manifest = ds / "components" / "index.js", ds / "manifest.json"
         if index.is_file() and manifest.is_file():
             try:
@@ -620,12 +735,10 @@ def _e5(root, tokens, scan, usage):
                          and have.get("components") == want["components"] and have.get("tokens") == want["tokens"])
             except (OSError, ValueError):
                 fresh = False
-            pkg, pkg_note = (2, "paquet complet") if fresh else (1, "paquet périmé")
+            items.append(("paquet complet", 2, 2, False) if fresh else ("paquet périmé", 1, 2, False))
         else:
-            pkg_note = "paquet incomplet (index.js ou manifest.json manquant)"
-    return _parts(("couleurs via tokens %d %%" % round(cov * 100), max(0, 4 - int((1 - cov) * 10 + 1e-9)), 4, False),
-                  ("px en dur %d %%" % round(share * 100), 2 if share <= 0.05 else 0, 2, False),
-                  (doc_note, docp, 2, False), (pkg_note, pkg, 2, False))
+            items.append(("paquet incomplet (index.js ou manifest.json manquant)", 0, 2, False))
+    return _parts(*items)
 
 
 def _e7(tokens, scan, sources):
@@ -641,9 +754,13 @@ def _e7(tokens, scan, sources):
     for _r, t, _k in sources:
         for m in re.finditer(r"translate(?:[XYZ]|3d)?\(([^)]*)\)", t):
             amps += [abs(float(x)) for x in re.findall(_NUMQ + r"px", m.group(1))]
-    return _parts(("courbes (%d)" % len(eases), 1 if len(eases) <= 1 else 0, 1, False),
-                  ("durées (%d)" % len(durs), 2 if len(durs) <= 4 else 1 if len(durs) <= 6 else 0, 2, False),
-                  ("amplitudes ≤ 8 px", 2 if all(a <= 8 for a in amps) else 0, 2, True))
+    return _parts(
+        ("courbes (%d)" % len(eases), 1 if len(eases) <= 1 else 0, 1, False) if eases else
+        ("courbes", None, 1, "aucune courbe lue"),
+        ("durées (%d)" % len(durs), 2 if len(durs) <= 4 else 1 if len(durs) <= 6 else 0, 2, False) if durs else
+        ("durées", None, 2, "aucune durée lue"),
+        ("amplitudes ≤ 8 px", 2 if all(a <= 8 for a in amps) else 0, 2, True) if amps else
+        ("amplitudes ≤ 8 px", None, 2, "aucun déplacement translate() lu"))
 
 
 def _reduced_blocks(text):
@@ -655,33 +772,41 @@ def _reduced_blocks(text):
         yield text[m.end():i - 1]
 
 
-def _a3(tokens, sources):
+def _a3(tokens, scan, sources):
     durs = {_css_name(p, "dimension") for p, _v in _group(tokens, "motion") if p[-1].startswith("dur")}
+    moving = durs or scan.get("durations_ms") or any(
+        re.search(r"@keyframes|(?<![\w-])animation\s*:", t) for _r, t, _k in sources)
     found = neutral = False
+    covered = set()
     for _r, text, _k in sources:
         for body in _reduced_blocks(text):
             found = True
             for sel, decl in re.findall(r"([^{}]+)\{([^{}]*)\}", body):
                 if not any(s.strip() in (":root", "html") or s.strip().startswith("*") for s in sel.split(",")):
                     continue
-                if durs and all(re.search(re.escape(n) + r"\s*:", decl) for n in durs):
+                covered |= {n for n in durs if re.search(re.escape(n) + r"\s*:", decl)}
+                if not durs and re.search(r"--[\w-]*(?:dur|motion|transition)[\w-]*\s*:|(?:animation|transition)"
+                                          r"(?:-duration)?\s*:", decl):
                     neutral = True
-                elif re.search(r"--[\w-]*(?:dur|motion|transition)[\w-]*\s*:|(?:animation|transition)(?:-duration)?"
-                               r"\s*:", decl):
-                    neutral = True
+    if durs:
+        neutral = covered == durs        # chaque durée des tokens doit être neutralisée, pas seulement une partie
+    if not moving and not found:
+        return _parts(("mouvement réduit", None, 4, "aucun mouvement ni durée lus"))
     pts = 4 if neutral else 2 if found else 0
-    return pts, ("neutralisé globalement (:root ou *)" if neutral else "règle partielle" if found
-                 else "aucune règle prefers-reduced-motion")
+    return _parts(("neutralisé globalement (:root ou *)" if neutral else "règle partielle" if found
+                   else "aucune règle prefers-reduced-motion", pts, 4, False))
 
 
-def _a1(tokens, findings, scan, usage):
+def _a1(tokens, findings, scan, usage, pairs):
     failing = {}
     try:
         rows = contrast_matrix(tokens) if tokens else []
     except (ValueError, KeyError):
         rows = []
+    if not rows and not pairs:
+        return _parts(("contraste du texte", None, 10, "ni matrice de tokens ni paire texte/fond mesurable"))
     for r in rows:
-        if r["text"].startswith("text.") and not r["ok"]:
+        if (r["text"].startswith("text.") or r["text"] == "accent.fg") and not r["ok"]:
             failing[r["text"]] = usage.get(_css_name(("role",) + tuple(r["text"].split(".")), "color"), 0)
     counts = {c["value"]: c["count"] for c in scan.get("colors", [])}
     for f in findings:
@@ -690,7 +815,7 @@ def _a1(tokens, findings, scan, usage):
             failing[m.group(1)] = counts.get(m.group(1), 0)
     pts = max(0, 10 - sum(2 if n > 50 else 1 for n in failing.values()))
     detail = ", ".join("%s ×%d" % (k, v) for k, v in sorted(failing.items())[:5])
-    return pts, "%d rôle(s) en échec" % len(failing) + (" (%s)" % detail if detail else "")
+    return _parts(("%d rôle(s) en échec" % len(failing) + (" (%s)" % detail if detail else ""), pts, 10, False))
 
 
 def _a2(tokens, findings, sources):
@@ -703,16 +828,13 @@ def _a2(tokens, findings, sources):
     # Un :focus-visible dont l'outline pointe une ombre est invalide (G03) : il ne compte pas comme présent.
     present = (any(_FOCUS_VISIBLE.search(t) for _r, t, _k in sources)
                and not any(f.rule == "G03-FOCUS" for f in findings))
-    if field:
-        border, border_h = round(3 * sum(1 for r in field if r["ok"]) / len(field)), False
-    else:
-        border, border_h = (0 if any(f.rule == "G02-FIELD" for f in findings) else 3), True
-    if ring:
-        fring, ring_h = (2 if present and all(r["ok"] for r in ring) else 0), False
-    else:
-        fring, ring_h = (2 if present and not any(f.rule == "G03-FOCUS" for f in findings) else 0), True
-    return _parts(("bordure de champ", border, 3, border_h), (":focus-visible présent", 3 if present else 0, 3, False),
-                  ("anneau ≥ 3:1", fring, 2, ring_h))
+    return _parts(
+        ("bordure de champ", round(3 * sum(1 for r in field if r["ok"]) / len(field)), 3, False) if field else
+        ("bordure de champ", None, 3, "pas de jetons : contraste des bordures non mesuré"),
+        (":focus-visible présent", 3 if present else 0, 3, False) if sources else
+        (":focus-visible présent", None, 3, "aucun fichier de style ni de balisage lu"),
+        ("anneau ≥ 3:1", 2 if present and all(r["ok"] for r in ring) else 0, 2, False) if ring else
+        ("anneau ≥ 3:1", None, 2, "pas de jetons : contraste de l'anneau non mesuré"))
 
 
 def _mobile_split(text):
@@ -751,10 +873,10 @@ def _a5_targets(sources):
         targets += _declared(text, _TARGET_SEL, "min-height") + _declared(text, _TARGET_SEL, "height")
     fields = mobile_fields or fields
     if not fields and not targets:
-        return 1, "non mesuré (aucune taille de champ ni de cible déclarée) (heuristique)"
+        return ("cibles et champs", None, 2, "aucune taille de champ ni de cible déclarée")
     bad = [f for f in fields if f < 16] + [t for t in targets if t < 40]
-    return (0 if bad else 2), "%d taille(s) de champ, %d cible(s) mesurée(s), %d sous le seuil" % (
-        len(fields), len(targets), len(bad))
+    return ("cibles et champs : %d taille(s) de champ, %d cible(s) mesurée(s), %d sous le seuil"
+            % (len(fields), len(targets), len(bad)), 0 if bad else 2, 2, False)
 
 
 def _a5(tokens, scan, sources):
@@ -762,67 +884,92 @@ def _a5(tokens, scan, sources):
                                                                     if v <= 768]
     bps += [v for n, raw in scan.get("vars_defined", {}).items()
             if re.match(r"--(?:bp|breakpoint)", n) and (v := _px(raw)) is not None and v <= 768]
-    pts, why = _a5_targets(sources)
-    return _parts(("breakpoint ≤ 768 px", 2 if bps else 0, 2, False)) [0] + pts,         "breakpoint ≤ 768 px %g/2 · cibles et champs : %s %g/2" % (2 if bps else 0, why, pts)
+    return _parts(("breakpoint ≤ 768 px", 2, 2, False) if bps else
+                  ("breakpoint ≤ 768 px", None, 2, "aucun point de rupture mobile lu"),
+                  _a5_targets(sources))
+
+
+def _find_tokens_path(root):
+    for rel in ("design-system/tokens.json", "tokens.json"):
+        if (root / rel).is_file():
+            return root / rel
+    return None
 
 
 def _find_tokens(root, tokens):
     if tokens is not None:
         return tokens
-    for rel in ("design-system/tokens.json", "tokens.json"):
-        path = root / rel
-        if path.is_file():
-            try:
-                return load(path)
-            except (OSError, ValueError):
-                return None
-    return None
+    path = _find_tokens_path(root)
+    if path is None:
+        return None
+    try:
+        return load(path)
+    except (OSError, ValueError):
+        return None
 
 
 def score(root, tokens=None):
-    """Grille de QA /100 : critères mesurables calculés, E3/E6/E8/A4 laissés à noter (points None)."""
+    """Grille de QA /100. Un sous-critère sans échantillon mesuré ne rapporte rien (points None, « non vérifié ») ;
+    un critère dont rien n'est mesuré passe « à noter », comme E3/E6/E8/A4."""
     root = Path(root).resolve()
     tokens = _find_tokens(root, tokens)
     scan = scan_styles(root)
     sources = _sources(root)
-    findings = check_all(root)
+    findings = check_all(root, tokens=tokens)
+    pairs = measured_pairs(root, scan.get("vars_defined", {}))
     usage = Counter()
     for _r, text, tok in sources:
         if not tok:
             usage.update(m.group(1) for m in _VAR_USE.finditer(text))
     auto = {"E1": _e1(tokens, scan, usage), "E2": _e2(tokens, scan, sources), "E4": _e4(tokens, scan, sources),
             "E5": _e5(root, tokens, scan, usage), "E7": _e7(tokens, scan, sources),
-            "A1": _a1(tokens, findings, scan, usage), "A2": _a2(tokens, findings, sources),
-            "A3": _a3(tokens, sources), "A5": _a5(tokens, scan, sources)}
+            "A1": _a1(tokens, findings, scan, usage, pairs), "A2": _a2(tokens, findings, sources),
+            "A3": _a3(tokens, scan, sources), "A5": _a5(tokens, scan, sources)}
     out = {}
     for cid, _title, mx in CRITERES:
-        if cid in auto:
-            pts, why = auto[cid]
-            out[cid] = {"points": min(pts, mx), "max": mx, "auto": True, "justification": why}
+        if cid in auto and auto[cid][0] is not None:
+            pts, why, measured = auto[cid]
+            out[cid] = {"points": min(pts, measured), "max": mx, "max_mesure": measured, "auto": True,
+                        "justification": why}
+        elif cid in auto:
+            out[cid] = {"points": None, "max": mx, "max_mesure": 0, "auto": False, "justification": auto[cid][1]}
         else:
-            out[cid] = {"points": None, "max": mx, "auto": False, "justification": "à noter par la revue"}
+            out[cid] = {"points": None, "max": mx, "max_mesure": 0, "auto": False,
+                        "justification": "à noter par la revue"}
+    auto_crit = [c for c in out.values() if c["auto"]]
     return {"criteres": out,
             "esthetique_auto": sum(c["points"] for k, c in out.items() if c["auto"] and k[0] == "E"),
             "a11y_auto": sum(c["points"] for k, c in out.items() if c["auto"] and k[0] == "A"),
+            "non_verifie": sum(c["max"] - c["max_mesure"] for c in auto_crit),
             "a_noter": [k for k, c in out.items() if not c["auto"]]}
 
 
 def render_qa(root, result, date):
     crit = result["criteres"]
     titles = {cid: title for cid, title, _m in CRITERES}
-    rows = ["| %s | %s | %d | %s | %s |" % (cid, titles[cid], c["max"], ("%g" % c["points"]) if c["auto"]
-                                            else "à noter", c["justification"]) for cid, c in crit.items()]
-    measured = sum(c["max"] for c in crit.values() if c["auto"])
+
+    def note(c):
+        if not c["auto"]:
+            return "à noter"
+        return "%g" % c["points"] + (" (sur %d mesurés)" % c["max_mesure"] if c["max_mesure"] < c["max"] else "")
+
+    rows = ["| %s | %s | %d | %s | %s |" % (cid, titles[cid], c["max"], note(c), c["justification"])
+            for cid, c in crit.items()]
+    measured = sum(c["max_mesure"] for c in crit.values() if c["auto"])
     rest = sum(crit[k]["max"] for k in result["a_noter"])
-    e_max = sum(c["max"] for k, c in crit.items() if c["auto"] and k[0] == "E")
+    e_max = sum(c["max_mesure"] for k, c in crit.items() if c["auto"] and k[0] == "E")
     values = {"NOM": root.name, "DATE": date, "TABLEAU": "\n".join(rows),
               "PARTIEL": "%d / %d mesurés" % (result["esthetique_auto"] + result["a11y_auto"], measured),
+              "NON_VERIFIE": "%d point(s) non vérifiés par l'outil (sous-critères sans échantillon mesuré)"
+                             % result["non_verifie"],
               "RESTE": "%d points à noter (%s)" % (rest, ", ".join("%s %d" % (k, crit[k]["max"])
-                                                                   for k in result["a_noter"])),
+                                                                   for k in result["a_noter"]) or "aucun"),
               "ESTHETIQUE": "%d / %d" % (result["esthetique_auto"], e_max),
               "A11Y": "%d / %d" % (result["a11y_auto"], measured - e_max),
-              "A_NOTER": "\n".join("- %s %s (%d pts) : à noter par la revue" % (k, titles[k], crit[k]["max"])
-                                   for k in result["a_noter"])}
+              "A_NOTER": "\n".join("- %s %s (%d pts) : %s" % (
+                  k, titles[k], crit[k]["max"], "à noter par la revue" if crit[k]["justification"] ==
+                  "à noter par la revue" else "non vérifié par l'outil, à noter par la revue — "
+                  + crit[k]["justification"]) for k in result["a_noter"]) or "- rien"}
     return fill("qa.md", values)
 
 
@@ -841,17 +988,52 @@ def cmd_qa(args):
         return 0
     dest = _guarded(root, args.out, "docs/design/qa.md", args.write)
     _write(dest, render_qa(root, result, today()))
-    measured = sum(c["max"] for c in result["criteres"].values() if c["auto"])
+    measured = sum(c["max_mesure"] for c in result["criteres"].values() if c["auto"])
     print(f"QA design : {result['esthetique_auto'] + result['a11y_auto']} / {measured} mesurés "
-          f"(accessibilité {result['a11y_auto']}) ; à noter : {', '.join(result['a_noter'])}")
+          f"(accessibilité {result['a11y_auto']}) ; {result['non_verifie']} point(s) non vérifiés ; "
+          f"à noter : {', '.join(result['a_noter']) or 'aucun'}")
     print(f"→ {dest}")
     return 0
 
 
 # --- CLI ------------------------------------------------------------------------------------------------------
 
+_FR_ERRORS = (
+    (r"the following arguments are required: (.*)", r"arguments obligatoires manquants : \1"),
+    (r"argument (\S+): invalid choice: (.*?) \(choose from (.*)\)",
+     r"argument \1 : choix invalide \2 (choix possibles : \3)"),
+    (r"unrecognized arguments: (.*)", r"arguments non reconnus : \1"),
+    (r"argument (\S+): expected one argument", r"argument \1 : une valeur est attendue"),
+    (r"argument (\S+): (.*)", r"argument \1 : \2"),
+)
+
+
+class _Parser(argparse.ArgumentParser):
+    """argparse avec usage, aide et erreurs en français."""
+
+    def __init__(self, *args, **kwargs):
+        kwargs["add_help"] = False
+        super().__init__(*args, **kwargs)
+        self.add_argument("-h", "--help", action="help", help="affiche cette aide et quitte")
+
+    def format_usage(self):
+        return super().format_usage().replace("usage:", "usage :", 1)
+
+    def format_help(self):
+        text = super().format_help().replace("usage:", "usage :", 1)
+        return text.replace("positional arguments:", "arguments :").replace("options:", "options :")
+
+    def error(self, message):
+        for pattern, repl in _FR_ERRORS:
+            if re.match(pattern, message):
+                message = re.sub(pattern, repl, message)
+                break
+        self.print_usage(sys.stderr)
+        self.exit(2, "%s : erreur : %s\n" % (self.prog, message))
+
+
 def parser():
-    p = argparse.ArgumentParser(
+    p = _Parser(
         prog="design", description="Système de design : audit, extraction de tokens, génération de code, graine. "
         "Sous-commandes : audit, tokens, build, seed, package, qa.")
     sub = p.add_subparsers(dest="cmd", required=True, metavar="{audit,tokens,build,seed,package,qa}")

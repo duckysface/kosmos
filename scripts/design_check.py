@@ -27,6 +27,7 @@ from design_tokens import (STYLE_EXT, _FUNC, _HEX, _LEN, _VAR_ONLY, _read, _styl
 BLOCK = "❌"
 WARN = "⚠️"
 MAX_PER_RULE_FILE = 50
+MAX_UI_WEIGHTS = 3          # ADN E2 : trois graisses d'interface au plus (G08 et la QA E2 partagent ce seuil)
 WEB_EXT = {".html", ".htm", ".jsx", ".tsx", ".vue", ".svelte", ".astro", ".js", ".ts"}
 MARKUP_EXT = {".html", ".htm"}
 FONT_BLACKLIST = {"inter", "roboto", "open sans", "lato", "montserrat", "poppins", "space grotesk",
@@ -312,9 +313,10 @@ def _is_large(body):
     return px >= 24 or (px >= 18.66 and bold)
 
 
-def _pair_findings(root, defined):
-    """Sans tokens : paires color/background d'une même règle CSS, couleurs opaques et lisibles."""
-    out = []
+def _pair_findings(root, defined, counter=None):
+    """Sans tokens : paires color/background d'une même règle CSS, couleurs opaques et lisibles. `counter` (liste)
+    reçoit le nombre de paires réellement mesurées."""
+    out, measured = [], 0
     for rel, ext, text in _files(root):
         if ext not in _CSS_EXT:
             continue
@@ -328,13 +330,23 @@ def _pair_findings(root, defined):
             c1, c2 = _resolve_color(fg.group(1), defined), _resolve_color(bg.group(1), defined)
             if not c1 or not c2:
                 continue
+            measured += 1
             a, b = to_hex(c1[:3]), to_hex(c2[:3])
             ratio, need = contrast(a, b), (3.0 if _is_large(body) else 4.5)
             if ratio < need:
                 out.append(Finding("G01-CONTRAST", BLOCK, "a11y",
                                    "Contraste %.2f:1 < %s:1 entre le texte %s et le fond %s." % (ratio, need, a, b),
                                    "%s:%d" % (rel, _line_of(text, m.start(2) + fg.start())), _KOSMOS))
+    if counter is not None:
+        counter.append(measured)
     return out
+
+
+def measured_pairs(root, defined):
+    """Nombre de paires texte/fond mesurables sans tokens (0 : contraste du code non vérifié)."""
+    counter = []
+    _pair_findings(root, defined, counter)
+    return counter[0]
 
 
 def _token_findings(tokens):
@@ -480,8 +492,8 @@ def check_computed(scan, tokens=None, root=None):
         if len(scan.get(key, [])) > cap:
             reasons.append("%d %s (max %d)" % (len(scan[key]), label, cap))
     weights = [w for w in scan.get("font_weights", []) if isinstance(w["value"], int)]
-    if len(weights) > 4:
-        reasons.append("%d graisses (max 4)" % len(weights))
+    if len(weights) > MAX_UI_WEIGHTS:
+        reasons.append("%d graisses (max %d, ADN E2)" % (len(weights), MAX_UI_WEIGHTS))
     half = sorted({i["value"] for k in ("font_sizes_px", "spacing_px", "radii_px") for i in scan.get(k, [])
                    if abs(i["value"] * 2 - round(i["value"] * 2)) < 1e-9 and i["value"] != int(i["value"])})
     if half:
@@ -492,11 +504,10 @@ def check_computed(scan, tokens=None, root=None):
     return out
 
 
-def check_all(root, tokens_path=None):
-    """Règles regex + garde-fous calculés, triés ❌ puis ⚠️ (ordre stable)."""
+def check_all(root, tokens_path=None, tokens=None):
+    """Règles regex + garde-fous calculés, triés ❌ puis ⚠️ (ordre stable). `tokens` : jeu déjà chargé."""
     root = Path(root)
-    tokens = None
-    if tokens_path is not None:
+    if tokens is None and tokens_path is not None:
         from design_dtcg import load
         tokens = load(tokens_path)
     findings = check_files(root) + check_computed(scan_styles(root), tokens, root)

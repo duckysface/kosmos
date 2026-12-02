@@ -263,7 +263,9 @@ class TestDesignAudit(unittest.TestCase):
         s = score(self.qa_broken, None)
         self.assertLess(s["a11y_auto"], 10)
         self.assertEqual(s["criteres"]["A3"]["points"], 0)
-        self.assertEqual(s["criteres"]["A2"]["points"], 3)  # aucune bordure de champ mesurée en échec
+        self.assertEqual(s["criteres"]["A2"]["points"], 0)  # pas de :focus-visible ; bordure et anneau non vérifiés
+        self.assertIn("non vérifié", s["criteres"]["A2"]["justification"])
+        self.assertEqual(s["criteres"]["A2"]["max_mesure"], 3)
         self.assertEqual(s["criteres"]["A1"]["points"], 2)  # 8 rôles en échec, -1 chacun
         self.assertEqual(s["criteres"]["A5"]["points"], 0)  # pas de breakpoint, champ à 14 px
         self.assertIn("(heuristique)", s["criteres"]["E1"]["justification"])
@@ -277,13 +279,18 @@ class TestDesignAudit(unittest.TestCase):
         self.assertEqual(score(small, None)["criteres"]["A5"]["points"], 0)
         none = self.tmp / "qa-a5-none"
         write(none / "a.css", "p { margin: 0; }\n")
-        a5 = score(none, None)["criteres"]["A5"]
-        self.assertEqual(a5["points"], 1)
-        self.assertIn("non mesuré (aucune taille de champ ni de cible déclarée) (heuristique)", a5["justification"])
+        res = score(none, None)
+        a5 = res["criteres"]["A5"]
+        self.assertIsNone(a5["points"])                  # rien de mesuré : aucun point, critère à noter
+        self.assertFalse(a5["auto"])
+        self.assertIn("A5", res["a_noter"])
+        self.assertIn("non vérifié", a5["justification"])
 
     def test_qa_accent_without_usage_is_partial(self):
-        e1 = score(self.seed_a, None)["criteres"]["E1"]["justification"]
-        self.assertIn("aucun usage mesuré (heuristique)", e1)
+        e1 = score(self.seed_a, None)["criteres"]["E1"]
+        self.assertIn("accent : non vérifié", e1["justification"])
+        self.assertLess(e1["max_mesure"], e1["max"])
+        self.assertNotIn("(heuristique) (heuristique)", e1["justification"])
 
     def test_qa_reduced_motion_partial(self):
         proj = self.tmp / "qa-partial"
@@ -322,6 +329,119 @@ class TestDesignAudit(unittest.TestCase):
 
     def test_qa_bad_tokens_file(self):
         self.assertEqual(run(["qa", self.qa_broken, "--tokens", self.tmp / "absent.json"]).returncode, 2)
+
+
+    # --- C2 : rien n'est noté ni marqué ✅ sans mesure -----------------------------------------------------------
+
+    def test_audit_empty_folder_has_no_ok(self):
+        empty = self.tmp / "vide"
+        empty.mkdir()
+        out = self.tmp / "vide-audit.md"
+        data = json.loads(run(["audit", empty, "--out", out, "--json"]).stdout)
+        self.assertEqual(data["counts"]["✅"], 0)
+        self.assertGreater(data["counts"]["non vérifié"], 0)
+        text = out.read_text(encoding="utf-8")
+        self.assertIn("## Non vérifié", text)
+        self.assertIn("non vérifié (aucun fichier", text)
+        self.assertRegex(text, r"\*\*Bilan : 0 ✅, 0 ⚠️, 0 ❌, \d+ non vérifié")
+        self.assertIn("non mesurée", text)                 # couverture des couleurs
+
+    def test_qa_empty_folder_gives_no_auto_points(self):
+        empty = self.tmp / "vide-qa"
+        empty.mkdir()
+        s = score(empty, None)
+        self.assertEqual(s["esthetique_auto"], 0)
+        self.assertEqual(s["a11y_auto"], 0)
+        for cid, c in s["criteres"].items():
+            self.assertFalse(c["auto"], cid)
+            self.assertIsNone(c["points"], cid)
+        self.assertEqual(len(s["a_noter"]), 13)
+
+    def test_qa_partial_totals_exclude_unverified(self):
+        s = score(self.seed_a, None)
+        for cid, c in s["criteres"].items():
+            if c["auto"]:
+                self.assertLessEqual(c["points"], c["max_mesure"], cid)
+                self.assertLessEqual(c["max_mesure"], c["max"], cid)
+        self.assertGreater(s["non_verifie"], 0)
+        out = self.tmp / "qa-nv"
+        shutil.copytree(self.seed_a, out)
+        run(["qa", out])
+        self.assertIn("non vérifiés", (out / "docs/design/qa.md").read_text(encoding="utf-8"))
+
+    def test_qa_placeholder_font_is_not_a_family(self):
+        e2 = score(self.seed_a, None)["criteres"]["E2"]["justification"]
+        self.assertIn("familles : non vérifié", e2)
+
+    def test_qa_seed_weights_ui_only(self):
+        e2 = score(self.seed_a, None)["criteres"]["E2"]["justification"]
+        self.assertIn("graisses UI (3) 2/2", e2)
+        self.assertIn("0 hors échelle 1/1", e2)            # 16 px des champs : plancher, pas une taille hors échelle
+
+    def test_qa_a3_needs_every_duration(self):
+        proj = self.tmp / "qa-a3"
+        shutil.copytree(self.seed_a, proj)
+        motion = proj / "design-system/tokens/motion.css"
+        text = motion.read_text(encoding="utf-8").replace("--dur-4:1ms;", "")
+        write(motion, text + "\n@media (prefers-reduced-motion: reduce) { :root { transition: none; } }\n")
+        self.assertEqual(score(proj, None)["criteres"]["A3"]["points"], 2)
+
+    def test_qa_passes_tokens_to_check_all(self):
+        import design_audit
+        from unittest import mock
+        with mock.patch.object(design_audit, "check_all", wraps=design_audit.check_all) as spy:
+            score(self.seed_a, None)
+        self.assertIsNotNone(spy.call_args.kwargs.get("tokens"))
+
+    def test_audit_discovers_tokens(self):
+        out = self.tmp / "auto-tokens.md"
+        run(["audit", self.seed_a, "--out", out])
+        self.assertIn("Matrice de contrastes", out.read_text(encoding="utf-8"))
+
+    def test_audit_lists_fallback_vars_apart(self):
+        proj = self.tmp / "repli"
+        write(proj / "a.css", ".a { outline-offset: var(--focus-offset, 2px); color: var(--ghost); }\n")
+        out = self.tmp / "repli.md"
+        run(["audit", proj, "--out", out])
+        text = out.read_text(encoding="utf-8")
+        line = [l for l in text.splitlines() if l.startswith("Variables non définies")][0]
+        self.assertIn("--ghost", line)
+        self.assertNotIn("--focus-offset", line)
+        self.assertIn("`--focus-offset` (définie avec repli)", text)
+
+    def test_audit_flags_vue_files_unverified(self):
+        proj = self.tmp / "vue"
+        write(proj / "App.vue", "<template><p>x</p></template>\n<style>p { color: #222; }</style>\n")
+        out = self.tmp / "vue.md"
+        run(["audit", proj, "--out", out])
+        self.assertRegex(out.read_text(encoding="utf-8"), r"\.vue.*non vérifié")
+
+    def test_french_usage_errors(self):
+        for args in ([], ["audit"], ["seed", "--famille", "z", "--name", "x", "--out", "y"]):
+            r = run(args)
+            self.assertEqual(r.returncode, 2)
+            self.assertNotIn("the following arguments are required", r.stderr)
+            self.assertNotIn("invalid choice", r.stderr)
+            self.assertNotIn("error:", r.stderr)
+            self.assertIn("erreur", r.stderr)
+
+    # --- I8 : auditer la source n'écrit pas dans la source --------------------------------------------------------
+
+    def test_audit_out_elsewhere_leaves_source_memory(self):
+        proj = self.tmp / "mem-src"
+        write(proj / "a.css", "a{color:#112233}\n")
+        mem = proj / ".agents" / "memory" / "MEMORY.md"
+        write(mem, "# Mémoire\n")
+        run(["audit", proj, "--out", self.tmp / "ailleurs-mem" / "audit.md"])
+        self.assertEqual(mem.read_text(encoding="utf-8"), "# Mémoire\n")
+
+    def test_memory_line_counts_unverified(self):
+        proj = self.tmp / "mem-nv"
+        write(proj / "a.css", "a{color:#112233}\n")
+        mem = proj / ".agents" / "memory" / "MEMORY.md"
+        write(mem, "# Mémoire\n")
+        run(["audit", proj])
+        self.assertRegex(mem.read_text(encoding="utf-8"), r"\d+ non vérifié")
 
 
 if __name__ == "__main__":

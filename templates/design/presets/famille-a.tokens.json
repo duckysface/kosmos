@@ -18,7 +18,12 @@
           ],
           "raison": "ADN famille A : muted #969696 sur #333 = 4,49, sous 4,5 ; texte muted interdit sur la surface active"
         }
-      }
+      },
+      "graisses_display": [
+        800,
+        900
+      ],
+      "graisses_display_raison": "ADN famille A : display italique 800–900 réservée aux titres, KPI et états actifs ; l'interface reste en 500 / 600 / 700"
     }
   },
   "primitive": {

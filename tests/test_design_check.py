@@ -176,5 +176,14 @@ class TestDesignCheck(unittest.TestCase):
         self.assertEqual(len(half), 1)
 
 
+    def test_weights_threshold_matches_spec(self):              # mineur : ADN E2, ≤ 3 graisses UI
+        three = {"font_weights": [{"value": w, "count": 1} for w in (400, 500, 600)]}
+        four = {"font_weights": [{"value": w, "count": 1} for w in (400, 500, 600, 700)]}
+        self.assertFalse([f for f in check_computed(three) if f.rule == "G08-SCALE"])
+        g08 = [f for f in check_computed(four) if f.rule == "G08-SCALE"]
+        self.assertTrue(g08)
+        self.assertIn("max 3", g08[0].message)
+
+
 if __name__ == "__main__":
     unittest.main()
