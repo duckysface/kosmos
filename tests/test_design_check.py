@@ -240,6 +240,28 @@ class TestDesignCheck(unittest.TestCase):
         d = self.project("disabled", "button:disabled { color: #ccc; background: #eee; }\n")
         self.assertEqual(self.g01(d), [])
         self.assertEqual(self.report(d)["measured"], 0)
+        link = self.project("disabled-link", ".disabled-link { color: #ccc; background: #eee; }\n")
+        self.assertEqual(len(self.g01(link)), 1)                   # .disabled-link n'est pas un état désactivé
+
+    def test_same_element_backgrounds_are_not_stacked(self):
+        hover = self.project("hover", ".btn { background: #000; color: #fff; }\n"
+                             ".btn:hover { background: rgba(255,255,255,.1); color: #fff; }\n")
+        found = self.g01(hover)
+        self.assertEqual(len(found), 1, found)                      # le fond du survol remplace celui de .btn
+        self.assertEqual(found[0].where, "a.css:2")
+        twice = self.project("overlay", ".x { background: rgba(0,0,0,.5); }\n"
+                             ".x { color: #777; background: rgba(0,0,0,.5); }\n")
+        found = self.g01(twice)
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("le fond #808080", found[0].message)        # une seule couche, pas deux
+
+    def test_unreadable_text_colour_is_unresolved(self):
+        d = self.project("scss-var", ".f { color: $text; }\n.g { color: var(--absente); }\n"
+                         ".h { color: inherit; }\n.i { color: currentColor; }\n.j { color: transparent; }\n")
+        r = self.report(d)
+        self.assertEqual((r["unresolved"], r["measured"]), (2, 0))
+        one = self.project("scss-var-1", ".f { color: $text; }\n")
+        self.assertEqual(self.report(one)["unresolved"], 1)
 
 
 if __name__ == "__main__":

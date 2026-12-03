@@ -17,13 +17,18 @@ All notable changes to this project are documented here. The format follows
   background is a real measurement. Comma selectors are checked one by one; only `<style>` blocks are read in
   markup files.
 - **Semi-transparent colours are measured.** A semi-transparent background is composited on the next level; a
-  semi-transparent text colour is composited on the resolved background.
+  semi-transparent text colour is composited on the resolved background. Backgrounds of the same element (the
+  rule itself, the same selector, the selector without pseudo-classes) are one level: the winning value replaces
+  the others instead of being stacked.
+- **Unreadable text colours are « non vérifié ».** A text colour that cannot be read (`$scss` variable, undefined
+  `var()` without fallback) counts as unresolved; `inherit`, `currentColor`, `transparent`, `initial` and `unset`
+  are still ignored.
 - **Text with no background found is « non vérifié ».** With `color-scheme: dark` and no declared background, or
   a gradient or image background, the colour is counted as unresolved: `G01-CONTRAST` is no longer ✅ and A1
   only scores the measured share (`10 × M / (M + unresolved)`, rounded down, where M counts the measured code
   pairs plus the text roles checked in the token matrix).
 - **Disabled controls are exempt** (WCAG 1.4.3): selectors with `:disabled`, `[disabled]`, `[aria-disabled`,
-  `.is-disabled` or `.disabled` are neither measured nor reported.
+  `.is-disabled` or `.disabled` (whole class name) are neither measured nor reported.
 - New `pair_report()` in `design_check.py` returns measured, unresolved and presumed counts with the findings;
   `measured_pairs()` is kept.
 

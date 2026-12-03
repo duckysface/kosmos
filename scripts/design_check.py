@@ -327,7 +327,8 @@ def _is_large(body):
 
 _MARKUP_STYLE = {".html", ".htm", ".vue", ".svelte", ".astro"}
 _STYLE_TAG = re.compile(r"<style\b[^>]*>(.*?)</style\s*>", re.I | re.S)
-_DISABLED = re.compile(r":disabled|\[disabled|\[aria-disabled|\.is-disabled|\.disabled", re.I)
+_DISABLED = re.compile(r":disabled|\[disabled|\[aria-disabled|\.is-disabled(?![\w-])|\.disabled(?![\w-])", re.I)
+_NOT_TEXT_COLOR = {"inherit", "currentcolor", "transparent", "initial", "unset", "revert", "revert-layer"}
 _PSEUDO = re.compile(r"::?[\w-]+(?:\([^()]*\))?")
 _DARK = re.compile(r"(?<![\w-])color-scheme\s*:\s*[^;}]*\bdark\b"
                    r"|name\s*=\s*[\"']color-scheme[\"'][^>]*\bdark\b", re.I)
@@ -463,13 +464,20 @@ def pair_report(root, defined):
         for sel in sels:
             if _DISABLED.search(sel):
                 continue
-            text_c = _resolve_rgba(fg.group(1), defined)
-            if not text_c or text_c[3] <= 0:
+            raw = _resolve_value(fg.group(1), defined)
+            if raw.lower() in _NOT_TEXT_COLOR:
+                continue
+            text_c = parse_color(raw) if raw else None
+            if text_c is None:                 # couleur illisible ($scss, variable absente) : pas mesurée
+                unresolved += 1
+                continue
+            if text_c[3] <= 0:
                 continue
             bare = _norm_selector(_PSEUDO.sub("", sel)) or sel
-            near = [own[-1] if own else None, last_bg(sel, i)]
-            near += [last_bg(bare, i)] if bare != sel else []
-            near += [last_bg(a) for a in _ancestors(bare)]
+            # Un seul niveau pour l'élément lui-même : la règle qui gagne remplace les autres fonds (pas d'empilement).
+            element = next((v for v in (own[-1] if own else None, last_bg(sel, i),
+                                        last_bg(bare, i) if bare != sel else None) if v is not None), None)
+            near = [element] + [last_bg(a) for a in _ancestors(bare)]
             levels = [v for v in near + [last_bg(s, i) for s in _PAGE_SELECTORS] if v is not None]
             bg, assumed = _background(levels, defined, dark)
             if bg is None:
