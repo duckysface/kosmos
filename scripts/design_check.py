@@ -44,7 +44,10 @@ _NUMB = r"(-?(?:\d+\.?\d*|\.\d+))"
 _TAG = r"(?:=>|[^>]){0,2000}"
 _OK_FUNC = re.compile(r"(?<![\w-])ok(?:lch|lab)\(\s*[^()]*\)", re.I)
 _FOCUS_VISIBLE = re.compile(r"(?<![\w-])focus-visible(?![\w-])")
-_EMOJI = re.compile("[\U0001F300-\U0001FAFF☀-➿⭐⭕️]")
+# Emoji : pictogrammes (U+1F000–1FAFF), symboles divers et dingbats (U+2600–27BF), flèches et symboles
+# (U+2B00–2BFF), suivis ou non du sélecteur de variante U+FE0F (compté avec l'emoji, jamais à part).
+_EMOJI = re.compile("[\\U0001F000-\\U0001FAFF\\u2600-\\u27BF\\u2B00-\\u2BFF]\\uFE0F?")
+_EMOJI_HOST = re.compile(r"<(/?)(button|h[1-3]|a|li)(?![\w-])[^<>]*>", re.I)
 _MOTION_OK = re.compile(r"modal|drawer|toast", re.I)
 LOADER = re.compile(r"spinner|loader|progress|skeleton", re.I)   # boucles continues : durée longue et linear admis
 _MOTION_DECL = r"(?:transition|animation)(?:-duration)?\s*:[^;{}]*"
@@ -225,7 +228,25 @@ def _t_glow(m, text, ext=None):
 
 
 def _t_emoji(m, text, ext=None):
-    return _EMOJI.search(m.group(2)) is not None
+    """L'emoji est-il dans le texte d'un bouton, d'un titre h1–h3, d'un lien ou d'un élément de liste ? On remonte
+    au plus 500 caractères : une balise ouvrante de ces éléments doit y rester ouverte."""
+    before = text[max(0, m.start() - 500):m.start()]
+    if before.rfind("<") > before.rfind(">"):          # dans une balise (attribut), pas dans le texte
+        return False
+    open_tags = []
+    for t in _EMOJI_HOST.finditer(before):
+        name = t.group(2).lower()
+        if not t.group(1):
+            open_tags.append(name)
+        elif name in open_tags:
+            del open_tags[len(open_tags) - 1 - open_tags[::-1].index(name)]
+    return bool(open_tags)
+
+
+def _t_gradient_text(m, text, ext=None):
+    body = m.group(0)
+    return (re.search(r"(?<![\w-])(?:-webkit-)?background-clip\s*:\s*text(?![\w-])", body, re.I) is not None
+            and re.search(r"(?<![\w-])(?:repeating-)?(?:linear|radial|conic)-gradient\(", body, re.I) is not None)
 
 
 def _t_bounce(m, text, ext=None):
@@ -270,9 +291,12 @@ RULES = [
          _t_violet),
     Rule("SLOP-GLOW", WARN, "slop", _rx(r"box-shadow\s*:\s*([^;}{]*)"), STYLE_EXT,
          "Halo coloré diffus (flou ≥ 24 px, couleur saturée) : préférer une ombre sobre.", _SLOP, _t_glow),
-    Rule("SLOP-EMOJI-ICON", WARN, "slop", _rx(r"<(button|h[1-3])\b[^>]*>(.{0,500}?)</\1\s*>", re.I | re.S),
-         WEB_EXT, "Emoji utilisé comme icône dans un bouton ou un titre : utiliser un jeu d'icônes.", _SLOP,
+    Rule("SLOP-EMOJI-ICON", WARN, "slop", _EMOJI, WEB_EXT,
+         "Emoji utilisé comme icône (bouton, titre, lien ou élément de liste) : utiliser un jeu d'icônes.", _SLOP,
          _t_emoji),
+    Rule("SLOP-GRADIENT-TEXT", WARN, "slop", _rx(r"\{[^{}]*\}"), STYLE_EXT,
+         "Texte en dégradé (background-clip: text) : signature d'interface générique, préférer une couleur pleine.",
+         _SLOP, _t_gradient_text),
     Rule("SLOP-BOUNCE", WARN, "slop",
          _rx(r"cubic-bezier\(\s*[^,()]+,\s*" + _NUMB + r"\s*,\s*[^,()]+,\s*" + _NUMB + r"\s*\)"), STYLE_EXT,
          "Courbe à rebond (y > 1) : effet gadget, préférer une décélération nette.", _SLOP, _t_bounce),
@@ -306,11 +330,33 @@ def _rule_text(raw, ext):
     return _ANY_COMMENT.sub(lambda m: _blank(m.group(0)), raw)
 
 
+BRAND_DOCS = ("DESIGN.md", "docs/design/brand.md")
+
+
+def _documented_text(root):
+    """Texte de DESIGN.md et docs/design/brand.md du projet (en minuscules) : une police réflexe qui y est nommée est
+    un choix documenté, pas un réflexe."""
+    parts = []
+    for rel in BRAND_DOCS:
+        path = Path(root) / rel
+        if path.is_file():
+            parts.append(_read(path) or "")
+    return "\n".join(parts).lower()
+
+
+def _font_documented(m, documented):
+    if not documented:
+        return False
+    name = _split_top(m.group(1))[0].strip().strip("\"'").strip().lower()
+    return re.search(r"(?<![\w-])" + re.escape(name) + r"(?![\w-])", documented) is not None
+
+
 def check_files(root):
     """Applique les règles regex à chaque fichier de style/markup de `root`. Les commentaires `/* */` et `<!-- -->`
     sont remplacés par des espaces (sauts de ligne gardés ; en JS/TS, voir `_JS_COMMENT`) ; les commentaires `//`
     restent (risque avec les URL)."""
     out = []
+    documented = _documented_text(root)
     for rel, ext, raw in _files(root):
         text = _rule_text(raw, ext)
         for rule in RULES:
@@ -319,6 +365,8 @@ def check_files(root):
             n = 0
             for m in rule.pattern.finditer(text):
                 if rule.test is not None and not rule.test(m, text, ext):
+                    continue
+                if rule.id == "SLOP-FONT" and _font_documented(m, documented):
                     continue
                 out.append(Finding(rule.id, rule.level, rule.category, rule.message,
                                    "%s:%d" % (rel, _line_of(text, m.start())), rule.source))
@@ -725,6 +773,33 @@ def motion_var_report(root, defined):
     return {"findings": out, "unresolved": unresolved}
 
 
+_EYEBROW = re.compile(r"eyebrow|kicker|overline|tagline|badge-top", re.I)
+_EYEBROW_EXT = {".html", ".htm", ".jsx", ".tsx", ".vue", ".svelte", ".astro"}
+MAX_EYEBROWS = 3
+
+
+def _eyebrow_findings(files):
+    """Sur-titres en série : plus de 3 éléments d'un même fichier de balisage dont la classe nomme un sur-titre
+    (eyebrow, kicker, overline, tagline, badge-top). Un constat par fichier. Les sur-titres stylés seulement en CSS
+    (capitales espacées placées avant un titre) ne sont pas comptés : non vérifié."""
+    out = []
+    for rel, ext, raw in files:
+        if ext not in _EYEBROW_EXT:
+            continue
+        text = _rule_text(raw, ext)
+        hits = []
+        for tag in re.finditer(r"<[A-Za-z][\w.-]*\b" + _TAG + ">", text):
+            cls = " ".join(v for v in (_attr(tag.group(0), "class"), _attr(tag.group(0), "className")) if v)
+            if _EYEBROW.search(cls):
+                hits.append(tag.start())
+        if len(hits) > MAX_EYEBROWS:
+            out.append(Finding("SLOP-EYEBROWS", WARN, "slop",
+                               "%d sur-titres (eyebrow, kicker…) dans un même fichier : au plus %d, sinon le procédé "
+                               "devient un tic." % (len(hits), MAX_EYEBROWS),
+                               "%s:%d" % (rel, _line_of(text, hits[0])), _SLOP))
+    return out
+
+
 def check_computed(scan, tokens=None, root=None):
     """Garde-fous issus du scan. `root` (facultatif) active les contrôles qui relisent le texte :
     paires color/background, focus, variables sans repli, 11 px en capitales, mouvement réduit.
@@ -759,6 +834,7 @@ def check_computed(scan, tokens=None, root=None):
             out.append(Finding("G07-REDUCED", WARN, "motion",
                                "Transitions ou animations sans bloc prefers-reduced-motion.", "", _KOSMOS))
         out += _small_findings(root, scan.get("vars_defined", {}))
+        out += _eyebrow_findings(files)
     else:
         for item in scan.get("font_sizes_px", []):
             if 0 < item["value"] < 12:

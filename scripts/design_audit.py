@@ -396,9 +396,9 @@ def split_css(css):
         name = m.group(1)
         if in_first_block or name.startswith("color-"):
             key = "colors"
-        elif name.startswith("type-"):
+        elif name.startswith(("type-", "font-")):          # font-line-height-* : interlignes
             key = "typography"
-        elif name.startswith("space-"):
+        elif name.startswith(("space-", "size-")):        # size-measure, size-control-* : layout et contrôles
             key = "spacing"
         elif name.startswith(("ease-", "dur-")):
             key = "motion"

@@ -134,7 +134,8 @@ class ProjectTest(unittest.TestCase):
         r = run([DETECT, "scan", empty, "--out", self.inv])
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         design = json.loads(self.inv.read_text(encoding="utf-8"))["design"]
-        self.assertEqual(design, {"state": "aucun", "parcours_suggere": "creer"})
+        self.assertEqual((design["state"], design["parcours_suggere"]), ("aucun", "creer"))
+        self.assertTrue(design["parcours_raison"])
         self.assertIn("Design : aucun — parcours suggéré : creer", r.stdout)
 
     def test_ds_export_detected(self):
@@ -144,7 +145,7 @@ class ProjectTest(unittest.TestCase):
         r = run([DETECT, "scan", ds, "--out", self.inv])
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         design = json.loads(self.inv.read_text(encoding="utf-8"))["design"]
-        self.assertEqual(design, {"state": "design-system", "parcours_suggere": "organiser"})
+        self.assertEqual((design["state"], design["parcours_suggere"]), ("design-system", "organiser"))
 
     def test_manifest_components_and_pwa(self):
         for name, content, state in (("m1", '{"components": {}}', "design-system"),
@@ -163,10 +164,61 @@ class ProjectTest(unittest.TestCase):
         run([DETECT, "scan", d, "--out", self.inv])
         self.assertEqual(json.loads(self.inv.read_text(encoding="utf-8"))["design"]["state"], "design-system")
 
-    def test_screens_state_organise(self):
+    def test_screens_state_repair_without_focus(self):
         run([DETECT, "scan", self.src, "--out", self.inv])
         design = json.loads(self.inv.read_text(encoding="utf-8"))["design"]
-        self.assertEqual(design, {"state": "ecrans", "parcours_suggere": "organiser"})
+        # champs sans :focus-visible -> G03-FOCUS ❌ (accessibilité) -> réparer
+        self.assertEqual((design["state"], design["parcours_suggere"]), ("ecrans", "reparer"))
+        self.assertIn("1 ❌ d'accessibilité", design["parcours_raison"])
+
+    def _design_of(self, name, files):
+        d = self.tmp / name
+        for rel, text in files.items():
+            (d / rel).parent.mkdir(parents=True, exist_ok=True)
+            (d / rel).write_text(text, encoding="utf-8")
+        r = run([DETECT, "scan", d, "--out", self.inv])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return json.loads(self.inv.read_text(encoding="utf-8"))["design"], r.stdout
+
+    def test_parcours_suggere_reparer(self):
+        page = ('<html lang="fr"><head><title>Accueil</title><meta name="viewport" '
+                'content="width=device-width, user-scalable=no"></head><body><h1>Accueil</h1>'
+                '<p>Bienvenue sur le site.</p></body></html>\n')
+        design, out = self._design_of("rep", {"index.html": page, "contact.html": page.replace("Accueil", "Contact")})
+        self.assertEqual(design["parcours_suggere"], "reparer")
+        self.assertIn("2 ❌ d'accessibilité", design["parcours_raison"])
+        self.assertIn(design["parcours_raison"], out)
+
+    def test_parcours_suggere_ameliorer(self):
+        page = ('<html lang="fr"><head><title>Accueil</title><link rel="stylesheet" href="a.css"></head><body>'
+                '<h1>Accueil</h1><p>Bienvenue sur le site.</p></body></html>\n')
+        css = ("h1 { font-family: Inter, sans-serif; }\np { font-family: Poppins, sans-serif; }\n"
+               ".t { background: linear-gradient(90deg, #111, #222); -webkit-background-clip: text; }\n")
+        design, _ = self._design_of("ame", {"index.html": page, "a.css": css})
+        self.assertEqual(design["parcours_suggere"], "ameliorer")
+        self.assertIn("3 constats", design["parcours_raison"])
+
+    def test_parcours_suggere_organiser(self):
+        page = ('<html lang="fr"><head><title>Accueil</title></head><body><h1>Accueil</h1>'
+                '<p>Bienvenue sur le site.</p></body></html>\n')
+        design, _ = self._design_of("org", {"index.html": page})
+        self.assertEqual((design["state"], design["parcours_suggere"]), ("ecrans", "organiser"))
+        self.assertIn("aucun ❌ d'accessibilité", design["parcours_raison"])
+
+    def test_parcours_audit_impossible(self):
+        sys.path.insert(0, str(SKILL / "scripts"))
+        import design_check
+        import detect_project
+        saved = design_check.check_all
+
+        def boom(_root):
+            raise OSError("lecture refusée")
+        design_check.check_all = boom
+        try:
+            self.assertEqual(detect_project.suggest_parcours(self.src, "ecrans"),
+                             ("organiser", "audit impossible (lecture refusée)"))
+        finally:
+            design_check.check_all = saved
 
     def test_missing_design_md_listed(self):
         run([DETECT, "scan", self.src, "--out", self.inv])

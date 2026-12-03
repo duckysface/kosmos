@@ -390,6 +390,31 @@ def design_state(root, screens):
     return "ecrans" if any(s["kind"] in ("page", "demo") for s in screens) else "aucun"
 
 
+SLOP_FOR_IMPROVE = 3   # constats « slop » à partir desquels on suggère Améliorer
+
+
+def suggest_parcours(root, state):
+    """Parcours suggéré et sa raison chiffrée. Design présent : audit (`design_check.check_all`) ; au moins un ❌
+    d'accessibilité → `reparer` ; sinon au moins 3 constats slop → `ameliorer` ; sinon `organiser`."""
+    if state == "aucun":
+        return "creer", "aucun design trouvé (ni écran ni design system)"
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))   # import tardif : rien à payer sans design
+        from design_check import BLOCK, check_all
+        findings = check_all(Path(root))
+    except Exception as exc:  # noqa: BLE001 — un audit qui casse ne doit jamais bloquer le scan
+        detail = str(exc).splitlines()[0][:120] if str(exc).strip() else type(exc).__name__
+        return "organiser", "audit impossible (%s)" % detail
+    a11y = sum(f.level == BLOCK and f.category == "a11y" for f in findings)
+    slop = sum(f.category == "slop" for f in findings)
+    if a11y:
+        return "reparer", "%d ❌ d'accessibilité" % a11y
+    if slop >= SLOP_FOR_IMPROVE:
+        return "ameliorer", "aucun ❌ d'accessibilité, %d constats de style générique (slop)" % slop
+    return "organiser", "aucun ❌ d'accessibilité, %d constat(s) de style générique (slop, moins de %d)" % (
+        slop, SLOP_FOR_IMPROVE)
+
+
 def has_code(folder):
     return any(p.suffix.lower() in CODE_EXT for _, p in zip(range(2000), walk(folder)))
 
@@ -656,7 +681,8 @@ def analyse(root):
         "backend_contract": contract,
     }
     dstate = design_state(root, screens)
-    result["design"] = {"state": dstate, "parcours_suggere": "creer" if dstate == "aucun" else "organiser"}
+    parcours, raison = suggest_parcours(root, dstate)
+    result["design"] = {"state": dstate, "parcours_suggere": parcours, "parcours_raison": raison}
     result["next_step"] = next_step(state, result["intent"], frameworks, screens, contract, backend,
                                     {**FIRST_STEP, **profile["first_step"]})
     return result
@@ -695,7 +721,8 @@ def print_summary(r, out):
     if have:
         print("Déjà en place : " + ", ".join(have))
         print("Manque (mode compléter) : " + (", ".join(DELIVERABLES[k][0] for k in st["missing"]) or "rien"))
-    print(f"Design : {r['design']['state']} — parcours suggéré : {r['design']['parcours_suggere']}")
+    print(f"Design : {r['design']['state']} — parcours suggéré : {r['design']['parcours_suggere']} "
+          f"({r['design']['parcours_raison']})")
     kinds = Counter(s["kind"] for s in r["screens"])
     status = Counter(s["status"] for s in r["screens"] if s["kind"] != "component")
     print(f"Écrans existants : {kinds.get('page', 0)} pages, {kinds.get('demo', 0)} démos, "

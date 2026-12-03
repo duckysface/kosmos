@@ -50,7 +50,7 @@ pour l'accessibilité, là où les références échouaient.
 | Cartes / filets | cartes sans ombre | filets, pas de cartes | cartes + ombres teintées très faibles | filets, ombres « chuchotées » rares |
 | Densité | dense (corps 13, gaps 6–14) | très dense (corps 13, lignes 48) | moyenne-haute (corps 14) | aérée (corps 16–17, sections clamp 72–152) |
 | Échelle titre / corps | 3× (héros 4×) | 1,8–2× | 3× | ≈ 7× |
-| Mouvement | `(.32,.72,0,1)` ; 160 / 260 / 420 ; appui .92–.98 | `(.2,.7,.2,1)` ; 120 / 180 ; couleur seulement | `(.2,.7,.2,1)` ; 150 / 180–280 ; appui .98 | `(.22,1,.36,1)` ; 160 / 320 / 640 / 900 |
+| Mouvement | `(.32,.72,0,1)` ; 160 / 260 / 420 ; appui .92–.98 | `(.2,.7,.2,1)` ; 120 / 180 ; couleur seulement | `(.2,.7,.2,1)` ; 150 / 180–280 ; appui .98 | `(.22,1,.36,1)` ; 160 / 240 / 320 / 420 |
 | Signature | display italique sur les états actifs | traits fins répétés (ticks, jauges) | titre de coque + 4 points 2×2 | sur-titres `/ Libellé`, index `01`, splits asymétriques |
 
 Les valeurs exactes (contrastes déjà vérifiés, surfaces interdites à un rôle) sont dans les presets : ne jamais les

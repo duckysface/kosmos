@@ -141,6 +141,7 @@ class TestDesignDtcg(unittest.TestCase):
 
     def test_swift_kotlin_details(self):
         a = preset("a")
+        a["type"]["size"]["12-5"] = {"$type": "dimension", "$value": "12.5px"}     # clé fractionnaire (DTCG)
         sw, kt = build_swift(a), build_kotlin(a, package="app.theme")
         self.assertIn("static let textMuted = Color(red: 0.5882, green: 0.5882, blue: 0.5882, opacity: 1.00)", sw)
         self.assertIn("static let radiusCard: CGFloat = 24", sw)
@@ -224,6 +225,43 @@ class TestDesignDtcg(unittest.TestCase):
         c["primitive"]["blue"]["600"]["$value"] = "#7aa2f7"
         row = [r for r in contrast_matrix(c) if r["text"] == "accent.fg"][0]
         self.assertFalse(row["ok"])
+
+
+    # --- Tâche 4 : presets A et D conformes à l'ADN ---------------------------------------------------------------
+
+    def _px(self, node):
+        return float(str(node["$value"]).replace("px", ""))
+
+    def test_preset_a_adn(self):
+        a = preset("a")
+        self.assertEqual(validate(a), [])
+        sizes = [self._px(v) for k, v in a["type"]["size"].items() if not k.startswith("$")]
+        self.assertLessEqual(len(sizes), 10)
+        self.assertTrue(all(s == int(s) for s in sizes), sizes)
+        self.assertNotIn("12-5", a["type"]["size"])
+        weights = sorted(v["$value"] for k, v in a["type"]["weight"].items() if not k.startswith("$"))
+        self.assertLessEqual(len(weights), 3)
+        self.assertTrue(set(weights) <= {400, 500, 600}, weights)
+        space = {self._px(v) for k, v in a["space"].items() if not k.startswith("$")}
+        self.assertTrue({4, 24} <= space, space)
+        self.assertEqual(a["size"]["measure"]["$type"], "dimension")
+        self.assertTrue(600 <= self._px(a["size"]["measure"]) <= 760)      # ≈ 68ch
+        lh = a["font"]["line-height"]
+        for role in ("body", "heading"):
+            self.assertEqual(lh[role]["$type"], "number")
+            self.assertTrue(1 <= lh[role]["$value"] <= 2)
+        controls = {self._px(v) for k, v in a["size"]["control"].items() if not k.startswith("$")}
+        self.assertTrue({40, 44} <= controls, controls)
+
+    def test_preset_d_adn(self):
+        d = preset("d")
+        self.assertEqual(validate(d), [])
+        durs = [d["motion"]["dur-%d" % i]["$value"] for i in range(1, 5)]
+        self.assertEqual(durs, ["160ms", "240ms", "320ms", "420ms"])
+        fixed = [self._px(v) for k, v in d["type"]["size"].items()
+                 if not k.startswith("$") and str(v["$value"]).endswith("px")]
+        self.assertEqual(min(fixed), 12)
+        self.assertEqual(d["breakpoint"]["mobile"]["$value"], "768px")
 
 
 if __name__ == "__main__":

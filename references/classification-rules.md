@@ -35,7 +35,7 @@ Chaque fichier reçoit une action : `keep` (même chemin), `move` (nouveau chemi
 | `components/<cat>/<X>.jsx` + `<X>.d.ts` | `move` → `src/components/<cat>/<X>/` |
 | `components/<cat>/<X>.prompt.md` | `move` → `src/components/<cat>/<X>/<X>.md` (doc d'usage) |
 | `components/<cat>/<cat>.card.html`, `guidelines/*.html` | `move` → `docs/design-system/specimens/` |
-| `ui_kits/<écran>/` | `move` → `prototypes/<écran>/` (écrans de maquette, pas du code de prod) |
+| `ui_kits/<écran>/` | `move` → `prototypes/<écran>/` (écrans de maquette d'un export brut, pas du code de prod ; les écrans que Kosmos génère vont, eux, dans `design-system/ui_kits/<plateforme>/`) |
 | `ui_kits/**/data.js` | `move` → `src/mocks/` si partagé, sinon reste avec son prototype |
 | `_ds_bundle.js` | généré (bundle de tous les composants). Si des prototypes l'utilisent → `move` → `vendor/ds-bundle.js` ; sinon `delete` |
 | `_ds_manifest.json` | métadonnées d'export → `delete` (sauf si un fichier conservé le lit) |

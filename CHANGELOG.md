@@ -58,8 +58,31 @@ All notable changes to this project are documented here. The format follows
 - `design build` without `--split` warns when `--out` lies in a folder the audit skips (`build`, `dist`,
   `node_modules`…).
 - The split token files no longer start with a « Généré par Kosmos » comment (now the `kosmos:tokens` header).
+- **Preset A follows its DNA.** At most 10 text sizes, all whole pixels (12.5 px removed); interface weights
+  400 / 500 / 600 in `type.weight`, with the 800–900 display weights moved to `type.weight-display`; spacing 4 and
+  24 px added; new `size.measure` (680 px, about 68ch), `font.line-height.body` / `.heading` (1.5 / 1.15) and
+  `size.control.40` / `.44`. Split files put `font-*` in `typography.css` and `size-*` in `spacing.css`.
+- **Preset D follows its DNA.** Durations 160 / 240 / 320 / 420 ms, smallest text 12 px, mobile breakpoint 768 px.
+- **`SLOP-EMOJI-ICON` sees every emoji.** Ranges U+1F000–1FAFF, U+2600–27BF and U+2B00–2BFF, with or without
+  U+FE0F, inside `button`, `h1`–`h3`, `a` and `li`; one finding per emoji.
+- **`SLOP-FONT` respects a documented choice**: a reflex font named in `DESIGN.md` or `docs/design/brand.md` is
+  no longer reported.
+- **Docs agree with each other**: generated screens live only in `design-system/ui_kits/<platform>/` (a raw
+  export's `ui_kits/` still moves to `prototypes/`); the `marque` sub-agent runs after the direction is approved;
+  the Improve path says how to get tokens; a total that cannot be computed is « non noté »; without a browser,
+  no screenshots and A4 / E6 « non vérifié »; `@media` gets the breakpoint value written out with the token named
+  in a comment.
 
 ### Added
+
+- **`scan` suggests the design path from an audit.** When a design exists, `check_all` runs: at least one
+  accessibility ❌ → `reparer`, else at least 3 slop findings → `ameliorer`, else `organiser`. The new
+  `design.parcours_raison` gives the counts (« 2 ❌ d'accessibilité ») or « audit impossible ».
+- **`SLOP-GRADIENT-TEXT`** ⚠️: a CSS block with both `background-clip: text` and a `linear`, `radial` or
+  `conic-gradient(`.
+- **`SLOP-EYEBROWS`** ⚠️: more than 3 elements of one markup file whose class names an eyebrow (`eyebrow`,
+  `kicker`, `overline`, `tagline`, `badge-top`); one finding per file. Eyebrows styled only in CSS are not
+  measured.
 
 - `px_of(value, defined, font_context=False)`, `duration_ms(value, defined)` and `expand_vars(value, defined)` in
   `design_tokens.py`: resolve `var()` chains (with fallbacks, loop-safe) then convert to px (rem = 16 px) or ms.

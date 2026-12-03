@@ -93,6 +93,30 @@ class DesignDocsTest(unittest.TestCase):
         for preset in ("famille-a", "famille-b", "famille-c", "famille-d"):
             self.assertIn(preset, text)
 
+    def test_docs_ui_kits_single_place(self):
+        """Écrans générés : une seule place, `design-system/ui_kits/<plateforme>/`. Seules exceptions : la règle de
+        rangement d'un export brut (`ui_kits/` → `prototypes/`) et l'arborescence dessinée sous `design-system/`."""
+        files = sorted((SKILL / "references").glob("*.md")) + [SKILL / "SKILL.md"] + \
+            sorted((SKILL / "templates").rglob("*.md"))
+        bad = []
+        for path in files:
+            for n, line in enumerate(read(path).splitlines(), 1):
+                if "ui_kits/" not in line or "prototype" in line or line.lstrip().startswith(("├", "└", "│")):
+                    continue
+                if re.search(r"(?<!design-system/)ui_kits/", line):
+                    bad.append("%s:%d" % (path.relative_to(SKILL).as_posix(), n))
+        self.assertEqual(bad, [])
+
+    def test_docs_contradictions_resolved(self):
+        parcours, agents, qa = (read(SKILL / "references" / f"design-{n}.md") for n in ("parcours", "agents", "qa"))
+        self.assertIn("après la validation de la direction", agents)
+        self.assertIn("après la validation de la direction", parcours)
+        self.assertIn("--out", parcours.split("## 3.")[1].split("## 4.")[0])
+        self.assertIn("seed", parcours.split("## 3.")[1].split("## 4.")[0])
+        self.assertIn("non noté", qa)
+        self.assertRegex(qa, r"[Aa]ucun navigateur")
+        self.assertRegex(read(SKILL / "references" / "design-package.md"), r"`@media` ne lit pas les variables")
+
     def test_component_prompt_is_short(self):
         lines = [ln for ln in read(TEMPLATES[2]).splitlines() if ln.strip() and not ln.startswith("<!--")]
         self.assertLessEqual(len(lines), 10)

@@ -371,6 +371,58 @@ class TestDesignCheck(unittest.TestCase):
                          ":focus-visible { outline: var(--ring-w) solid transparent; }\n")
         self.assertEqual(self.found(d, "G03-FOCUS"), [])
 
+    # --- Tâche 4 : anti-slop élargi ------------------------------------------------------------------------------
+
+    def _tmp(self):
+        d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        return d
+
+    def test_emoji_all_detected(self):
+        d = self._tmp()
+        write(d / "i.html", '<html lang="fr"><body><button>\U0001F680 Go</button><h2>✨ Titre</h2>'
+                            '<h3>⚡️ Vite</h3><a>\U0001F4C8</a><li>\U0001F512</li></body></html>\n')
+        found = [f for f in check_files(d) if f.rule == "SLOP-EMOJI-ICON"]
+        self.assertEqual(len(found), 5, found)
+
+    def test_emoji_outside_tags_ignored(self):
+        d = self._tmp()
+        write(d / "i.html", '<html lang="fr"><body><p>\U0001F680 texte</p><abbr>✨</abbr></body></html>\n')
+        self.assertNotIn("SLOP-EMOJI-ICON", self.ids(d, check_files))
+
+    def test_gradient_text(self):
+        d = self._tmp()
+        write(d / "a.css", ".t{background:linear-gradient(90deg,#f0f,#0ff);-webkit-background-clip:text;"
+                           "color:transparent}\n.u{background:linear-gradient(#000,#111)}\n")
+        found = [f for f in check_all(d) if f.rule == "SLOP-GRADIENT-TEXT"]
+        self.assertEqual(len(found), 1)
+        self.assertEqual(found[0].where, "a.css:1")
+        self.assertEqual(found[0].category, "slop")
+
+    def test_eyebrows_excess(self):
+        def page(n):
+            d = self._tmp()
+            write(d / "p.html", '<html lang="fr"><body>' + "".join(
+                '<p class="eyebrow">Sur-titre</p><h2>Titre %d</h2>' % i for i in range(n)) + "</body></html>\n")
+            return [f for f in check_all(d) if f.rule == "SLOP-EYEBROWS"]
+        self.assertEqual(len(page(4)), 1)
+        self.assertEqual(page(2), [])
+
+    def test_reflex_font_documented(self):
+        d = self._tmp()
+        write(d / "a.css", 'body{font-family:"Space Grotesk", sans-serif}\n')
+        self.assertEqual(len([f for f in check_all(d) if f.rule == "SLOP-FONT"]), 1)
+        write(d / "DESIGN.md", "# Design\n\nTitres en Space Grotesk 600 (choix de marque).\n")
+        self.assertEqual([f for f in check_all(d) if f.rule == "SLOP-FONT"], [])
+
+    def test_reflex_font_documented_in_brand(self):
+        d = self._tmp()
+        write(d / "a.css", "body{font-family:Inter, sans-serif}\n")
+        write(d / "docs" / "design" / "brand.md", "Une interface claire.\n")     # « interface » n'est pas Inter
+        self.assertEqual(len([f for f in check_all(d) if f.rule == "SLOP-FONT"]), 1)
+        write(d / "docs" / "design" / "brand.md", "Police : Inter (imposée par la charte).\n")
+        self.assertEqual([f for f in check_all(d) if f.rule == "SLOP-FONT"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

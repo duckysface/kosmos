@@ -7,7 +7,7 @@ message**. Remplacer `<…>`. Chaque agent répond **uniquement** par le JSON d�
 | Agent | Parcours | Étape | Écrit |
 |---|---|---|---|
 | `art-director` | Créer | 2 | rien (JSON) |
-| `marque` | Créer | 2 | rien (JSON ; l'agent principal écrit `brand.md`) |
+| `marque` | Créer | 3, après la validation de la direction | rien (JSON ; l'agent principal écrit `brand.md`) |
 | `critique` | Améliorer, revue finale 6c | 2, 6c | rien (JSON) |
 | `gout` | Améliorer | 2 | rien (JSON) |
 | `motion` | Créer, Améliorer | 2 | rien (JSON) |
@@ -58,7 +58,9 @@ Réponds UNIQUEMENT avec le JSON décrit, sans bloc de texte autour.
 }
 ```
 
-## `marque` — charte (Créer, étape 2)
+## `marque` — charte (Créer, étape 3)
+
+Lancé seulement **après la validation de la direction** par l'utilisateur : sans direction choisie, il n'a rien à décliner.
 
 - **Rôle** : préparer le contenu de `brand.md` (gabarit `templates/design/brand.md`) pour la direction choisie :
   rôles couleur avec ratio **calculé**, typographie avec repli, règles d'application, ton.

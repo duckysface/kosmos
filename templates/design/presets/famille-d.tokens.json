@@ -251,9 +251,9 @@
         "$type": "dimension",
         "$value": "16px"
       },
-      "11": {
+      "12": {
         "$type": "dimension",
-        "$value": "11px"
+        "$value": "12px"
       }
     },
     "weight": {
@@ -402,21 +402,21 @@
     },
     "dur-2": {
       "$type": "duration",
-      "$value": "320ms"
+      "$value": "240ms"
     },
     "dur-3": {
       "$type": "duration",
-      "$value": "640ms"
+      "$value": "320ms"
     },
     "dur-4": {
       "$type": "duration",
-      "$value": "900ms"
+      "$value": "420ms"
     }
   },
   "breakpoint": {
     "mobile": {
       "$type": "dimension",
-      "$value": "720px"
+      "$value": "768px"
     },
     "wide": {
       "$type": "dimension",

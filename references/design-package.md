@@ -43,6 +43,10 @@ design-system/
 └─ thumbnail.html            vignette 1280×854, capture vérifiée (pas de rectangle vide)
 ```
 
+Les écrans générés n'ont qu'une place : `design-system/ui_kits/<plateforme>/`. Un `ui_kits/` trouvé dans un export brut est autre chose (des maquettes) : la règle de rangement le déplace dans `prototypes/` (`classification-rules.md`).
+
+`@media` ne lit pas les variables CSS : écrire la valeur du point de rupture en dur, avec un commentaire qui nomme le token (`@media (max-width: 768px) { /* --bp-mobile */ … }`).
+
 ## 2. `readme.md` : 8 sections fixes, dans cet ordre
 
 | # | Section | Contenu |
@@ -82,7 +86,7 @@ Clés : `namespace` (dérivé du nom actuel), `components[]`, `startingPoints[]`
 | Règle | Niveau |
 |---|---|
 | hex brut, `rgba(` / `hsl(` / `oklch(` hors `tokens/` | erreur |
-| `\d+px` et nombres de style JS (`height: 52`) hors `tokens/` | erreur (≤ 5 % toléré dans `ui_kits/`) |
+| `\d+px` et nombres de style JS (`height: 52`) hors `tokens/` | erreur (≤ 5 % toléré dans `design-system/ui_kits/`) |
 | durées et courbes en dur | erreur |
 | police hors système | erreur |
 | props et valeurs d'union hors liste blanche du `.d.ts` | erreur |
@@ -91,7 +95,7 @@ Clés : `namespace` (dérivé du nom actuel), `components[]`, `startingPoints[]`
 
 oxlint ne lit pas de regex sur le source : la config porte `react/forbid-elements` et `no-restricted-imports` ;
 les contrôles par motif sont des données (`settings.kosmos.adherence`) appliquées par `kosmos design audit`. Le lint
-tourne sur `ui_kits/` **avant livraison** : 0 hex hors `tokens/`. Échappatoire tracée :
+tourne sur `design-system/ui_kits/` **avant livraison** : 0 hex hors `tokens/`. Échappatoire tracée :
 `// @ds-adherence-ignore -- raison`, comptée dans le rapport.
 
 ## 6. Doc ↔ code

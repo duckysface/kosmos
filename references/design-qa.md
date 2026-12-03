@@ -10,7 +10,7 @@ backend (seule la sécurité bloque le backend).
 `templates/design/qa.md`) ; le sous-agent `critique` note le reste, avec une justification d'une ligne par point.
 Rien n'est noté sans mesure : un sous-critère dont l'échantillon est vide (aucune couleur, aucun champ, pas de
 jetons…) est marqué « non vérifié », ne rapporte aucun point et sort du total mesuré ; un critère sans aucune mesure
-passe « à noter ». De même, l'audit ne met ✅ que sur une règle dont au moins un fichier visé a été lu.
+passe « à noter ». Si trop de points restent « non vérifié » pour calculer un total /100, le statut est « non noté » : la décision de livrer revient à l'utilisateur, avec la liste des points non vérifiés. De même, l'audit ne met ✅ que sur une règle dont au moins un fichier visé a été lu.
 
 ### 1.1 Esthétique et système (/70)
 
@@ -57,10 +57,12 @@ sous-agent `art-director` l'évite en amont ; l'audit le mesure ; le sous-agent 
 
 | Règle | Ce qui est détecté | Correction |
 |---|---|---|
-| `SLOP-FONT` | police réflexe en famille principale : Inter, Roboto, Open Sans, Lato, Montserrat, Poppins, Space Grotesk, Plus Jakarta Sans, Outfit, Instrument Sans / Serif, Fraunces, IBM Plex Sans | une famille qui porte la marque ; sortie motivée (charte, accessibilité) |
+| `SLOP-FONT` | police réflexe en famille principale : Inter, Roboto, Open Sans, Lato, Montserrat, Poppins, Space Grotesk, Plus Jakarta Sans, Outfit, Instrument Sans / Serif, Fraunces, IBM Plex Sans ; pas signalée si `DESIGN.md` ou `docs/design/brand.md` la nomme (choix documenté) | une famille qui porte la marque ; sortie motivée (charte, accessibilité) |
 | `SLOP-VIOLET-GRADIENT` | dégradé violet / indigo (teinte 270–330°, chroma > 0,08) | aplat de la couleur d'action ; ignoré si la marque l'impose |
 | `SLOP-GLOW` | halo coloré diffus (flou ≥ 24 px, couleur saturée) | ombre sobre ou filet |
-| `SLOP-EMOJI-ICON` | emoji en guise d'icône dans un bouton ou un titre | jeu d'icônes local |
+| `SLOP-EMOJI-ICON` | emoji en guise d'icône dans un bouton, un titre h1–h3, un lien ou un élément de liste (un constat par emoji) | jeu d'icônes local |
+| `SLOP-GRADIENT-TEXT` | bloc CSS avec `background-clip: text` et un `linear`, `radial` ou `conic-gradient(` | aplat |
+| `SLOP-EYEBROWS` | plus de 3 éléments d'un même fichier dont la classe nomme un sur-titre (`eyebrow`, `kicker`, `overline`, `tagline`, `badge-top`) | en garder 1 pour 3 sections au plus |
 | `SLOP-BOUNCE` | courbe à rebond (y > 1) | décélération nette (`--ease-out`) |
 | `MOTION-ALL` | `transition: all` | lister les propriétés |
 | `MOTION-SCALE0` | apparition depuis `scale(0)` | partir de `scale(.95)` + opacité |
@@ -72,12 +74,12 @@ sous-agent `art-director` l'évite en amont ; l'audit le mesure ; le sous-agent 
 | Tic | Seuil ou signe | Correction |
 |---|---|---|
 | Rangée de 3 cartes identiques à icône | icône en tuile + titre + texte, répétée comme structure de page | varier les formes selon le contenu, ou une liste |
-| Sur-titres en excès | **> 1 sur-titre pour 3 sections** | en garder 1 sur 3 au plus, ou aucun |
+| Sur-titres en excès (sans classe parlante) | **> 1 sur-titre pour 3 sections** | en garder 1 sur 3 au plus, ou aucun |
 | Crème « premium » beige-laiton | fond crème ou papier très chaud + accent laiton, ocre, bordeaux + texte brun foncé, sans raison de marque | autre tempérament : froid argent, vert profond, monochrome + une touche |
 | Textes creux | formules vides (liste ci-dessous) | dire ce que fait le produit, avec un fait vérifiable |
 | Cartes imbriquées | une carte dans une carte | une seule boîte, filets à l'intérieur |
 | Hiérarchie plate | pas de titre / corps < 1,25× | reprendre l'échelle |
-| Texte en dégradé | titre rempli d'un dégradé | aplat |
+| Texte en dégradé (hors CSS lu par l'audit) | titre rempli d'un dégradé | aplat |
 | Faux écran produit | maquette d'app dessinée en `div` dans le héros | vraie capture ou visuel honnête |
 | Bande de chiffres | 3–4 statistiques sous le héros, non sourcées | supprimer ou sourcer |
 | Numéros de section décoratifs | `01 / 02 / 03` sans ordre réel | retirer |
@@ -117,7 +119,7 @@ les contrastes sur photo non plus : à juger.
 
 ## 4. Captures (outils de navigateur de l'agent)
 
-Pas de dépendance (pas de Playwright installé) : l'agent utilise ses propres outils de navigateur.
+Pas de dépendance (pas de Playwright installé) : l'agent utilise ses propres outils de navigateur. Aucun navigateur disponible : le dire à l'utilisateur, livrer sans captures et marquer A4 et E6 « non vérifié ».
 
 1. Servir la cible en local (serveur statique ou commande `dev` du projet) ; ne jamais ouvrir l'export brut.
 2. Pour chaque écran de `screens.md`, à **390, 768, 1280 et 1440** px de large : capture **pleine hauteur** (faire
@@ -152,7 +154,7 @@ revue à l'œil.
 
 - `design_color` : l'alpha d'une surface est ignoré ; une couleur hors gamut sRGB est ramenée dans le gamut (clamp).
 - `design_tokens` : les fichiers `.vue`, `.svelte` et `.astro` sont lus comme du texte brut (l'audit le signale « non vérifié ») ; `var()` avec repli et zéro sans unité peuvent être comptés deux fois.
-- `design_check` : `<label>` sur plusieurs lignes ; emoji de la plage dingbats ; transitions des `.drawer` ; polices `@font-face` ; `type={'email'}` ; Tailwind `group-` / `peer-focus-visible` ; valeurs `oklab()` non lues.
+- `design_check` : `<label>` sur plusieurs lignes ; emoji hors des plages U+1F000–1FAFF, U+2600–27BF et U+2B00–2BFF (flèches U+2190–21FF, par exemple) ; sur-titres stylés seulement en CSS (capitales espacées avant un titre, sans classe parlante) ; une police réflexe nommée dans `DESIGN.md` ou `brand.md`, même pour l'écarter, n'est plus signalée ; transitions des `.drawer` ; polices `@font-face` ; `type={'email'}` ; Tailwind `group-` / `peer-focus-visible` ; valeurs `oklab()` non lues.
 - `package` : `read_dts` prend la première interface ; DOC-NAME ne lit que les `.jsx` et `.d.ts` ; un `$type` posé à la racine n'est pas hérité ; les noms `@scope` sont pris tels quels.
 - `detect` : un dossier fait seulement de fragments est vu comme sans design.
 

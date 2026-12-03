@@ -117,6 +117,14 @@ class TestDesignAudit(unittest.TestCase):
             self.assertEqual(css.read_text(encoding="utf-8").count("{"),
                              css.read_text(encoding="utf-8").count("}"), css.name)
 
+    def test_seed_a_split_line_height_and_sizes(self):
+        tok = self._seed("a") / "design-system" / "tokens"
+        self.assertIn("--font-line-height-body:", (tok / "typography.css").read_text(encoding="utf-8"))
+        spacing = (tok / "spacing.css").read_text(encoding="utf-8")
+        for name in ("--size-measure:", "--size-control-40:", "--size-control-44:"):
+            self.assertIn(name, spacing)
+        self.assertNotIn("--size-", (tok / "effects.css").read_text(encoding="utf-8"))
+
     def _seed(self, f):
         out = self.tmp / f"seed2-{f}"
         if not out.exists():
@@ -182,7 +190,7 @@ class TestDesignAudit(unittest.TestCase):
                 self.assertNotIn(group, front, f)
             for ref in re.findall(r"\{([a-z][\w-]*(?:\.[\w-]+)+)\}", front):
                 self.assertIsNotNone(_leaf(tokens, ref), (f, ref))
-            self.assertIn('"11px"', front)
+            self.assertIn('"12px"' if f == "d" else '"11px"', front)      # D : plus petite taille 12 px (ADN)
 
     def test_seed_namespace(self):                              # I9
         from design_package import build_manifest
