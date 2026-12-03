@@ -13,13 +13,15 @@ All notable changes to this project are documented here. The format follows
   as ✅ and scored A1 = 10/10. The background now comes from the rule itself, another rule with the same selector
   (pseudo-classes removed), an ancestor written in the selector (`.footer .links a` → `.footer`), then the page
   (`body`, `html`, `:root`, `main`), and finally the browser's white default when no `color-scheme: dark` is
-  declared. Findings measured on the page background end with « (fond supposé : page) ». Comma selectors are
-  checked one by one; only `<style>` blocks are read in markup files.
+  declared. Only findings measured on that assumed white end with « (fond supposé : page) »; a declared page
+  background is a real measurement. Comma selectors are checked one by one; only `<style>` blocks are read in
+  markup files.
 - **Semi-transparent colours are measured.** A semi-transparent background is composited on the next level; a
   semi-transparent text colour is composited on the resolved background.
 - **Text with no background found is « non vérifié ».** With `color-scheme: dark` and no declared background, or
   a gradient or image background, the colour is counted as unresolved: `G01-CONTRAST` is no longer ✅ and A1
-  only scores the measured share (`10 × measured / (measured + unresolved)`, rounded down).
+  only scores the measured share (`10 × M / (M + unresolved)`, rounded down, where M counts the measured code
+  pairs plus the text roles checked in the token matrix).
 - **Disabled controls are exempt** (WCAG 1.4.3): selectors with `:disabled`, `[disabled]`, `[aria-disabled`,
   `.is-disabled` or `.disabled` are neither measured nor reported.
 - New `pair_report()` in `design_check.py` returns measured, unresolved and presumed counts with the findings;

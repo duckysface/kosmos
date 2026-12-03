@@ -409,27 +409,29 @@ def _css_rules(root):
 
 
 def _background(levels, defined, dark):
-    """Fond opaque résolu à partir des niveaux [(valeur, vient de la page)], du plus proche au plus lointain.
-    -> (rgb, vient de la page) ; (None, False) si le fond n'est pas mesurable."""
-    layers, base, page = [], None, True
-    for value, from_page in levels:
+    """Fond opaque résolu à partir des valeurs de fond, du plus proche au plus lointain.
+    -> (rgb, blanc supposé) ; (None, False) si le fond n'est pas mesurable. « Blanc supposé » : aucun niveau, page
+    comprise, ne pose de fond opaque et le blanc du navigateur sert de base."""
+    layers, base = [], None
+    for value in levels:
         kind, c = _bg_kind(value, defined)
         if kind == "unresolved":
             return None, False
         if kind == "none":
             continue
         if c[3] >= 1:
-            base, page = c, from_page
+            base = c
             break
         layers.append(c)
-    if base is None:
+    assumed = base is None
+    if assumed:
         if dark:
             return None, False
         base = _WHITE
     rgb = base[:3]
     for c in reversed(layers):
         rgb = composite(c, rgb)
-    return rgb, page
+    return rgb, assumed
 
 
 def pair_report(root, defined):
@@ -438,7 +440,8 @@ def pair_report(root, defined):
     Fond d'une règle qui pose `color` : son propre fond, sinon une autre règle au même sélecteur (puis sans
     pseudo-classe), sinon un ancêtre écrit dans le sélecteur, sinon la page (body, html, :root, main), sinon blanc
     si aucun `color-scheme: dark`. Fond ou texte semi-transparent : composé sur le niveau suivant.
-    -> {"measured", "unresolved" (texte sans fond trouvé), "presumed" (fond pris sur la page), "findings"}."""
+    -> {"measured", "unresolved" (texte sans fond trouvé), "presumed" (aucun fond déclaré, blanc supposé),
+    "findings"}."""
     rules, dark = _css_rules(root)
     by_sel = {}
     for i, (_rel, _text, _start, body, sels) in enumerate(rules):
@@ -467,19 +470,18 @@ def pair_report(root, defined):
             near = [own[-1] if own else None, last_bg(sel, i)]
             near += [last_bg(bare, i)] if bare != sel else []
             near += [last_bg(a) for a in _ancestors(bare)]
-            levels = [(v, False) for v in near if v is not None]
-            levels += [(v, True) for v in (last_bg(s, i) for s in _PAGE_SELECTORS) if v is not None]
-            bg, from_page = _background(levels, defined, dark)
+            levels = [v for v in near + [last_bg(s, i) for s in _PAGE_SELECTORS] if v is not None]
+            bg, assumed = _background(levels, defined, dark)
             if bg is None:
                 unresolved += 1
                 continue
             measured += 1
-            presumed += from_page
+            presumed += assumed
             fg_rgb = text_c[:3] if text_c[3] >= 1 else composite(text_c, bg)
             a, b = to_hex(fg_rgb), to_hex(bg)
             ratio, need = contrast(a, b), (3.0 if _is_large(body) else 4.5)
             if ratio < need:
-                note = " " + PRESUMED_NOTE if from_page else ""
+                note = " " + PRESUMED_NOTE if assumed else ""
                 out.append(Finding("G01-CONTRAST", BLOCK, "a11y",
                                    "Contraste %.2f:1 < %s:1 entre le texte %s et le fond %s.%s"
                                    % (ratio, need, a, b, note),

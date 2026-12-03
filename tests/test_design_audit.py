@@ -461,6 +461,15 @@ class TestDesignAudit(unittest.TestCase):
         self.assertIn("non vérifié", why)
         self.assertIn("1 couleur(s) de texte sans fond trouvé", why)
 
+    def test_a1_tokens_matrix_counts_as_measured(self):
+        proj = self.tmp / "a1-jetons-sans-fond"
+        shutil.copytree(self.seed_a, proj)
+        write(proj / "hero.css", ".hero { background: linear-gradient(#000, #111); color: #fff; }\n")
+        a1 = score(proj)["criteres"]["A1"]
+        self.assertIsNotNone(a1["points"])                  # la matrice des jetons est une mesure
+        self.assertLess(a1["max_mesure"], 10)
+        self.assertIn("non vérifié", a1["justification"])
+
     def test_a1_counts_presumed(self):
         proj = self.tmp / "a1-suppose"
         write(proj / "a.css", ".x { color: #bbb; }\n")

@@ -808,8 +808,9 @@ def _a3(tokens, scan, sources):
 
 
 def _a1(tokens, findings, scan, usage, pairs):
-    """`pairs` : le `pair_report` du code. Les couleurs de texte restées sans fond ne rapportent rien : le max mesuré
-    tombe à 10 × mesurées / (mesurées + sans fond), arrondi à l'entier inférieur, et le reste est « non vérifié »."""
+    """`pairs` : le `pair_report` du code. M = paires du code mesurées + rôles de texte vérifiés dans la matrice des
+    jetons, U = couleurs de texte restées sans fond. Le max mesuré vaut 10 × M / (M + U), arrondi à l'entier
+    inférieur ; le reste est « non vérifié ». Total None seulement si M = 0."""
     failing = {}
     pairs = pairs or {}
     measured, unresolved, presumed = (pairs.get(k, 0) for k in ("measured", "unresolved", "presumed"))
@@ -818,7 +819,9 @@ def _a1(tokens, findings, scan, usage, pairs):
         rows = contrast_matrix(tokens) if tokens else []
     except (ValueError, KeyError):
         rows = []
-    if not rows and not measured:
+    roles = {r["text"] for r in rows if r["text"].startswith("text.") or r["text"] == "accent.fg"}
+    checked = measured + len(roles)
+    if not checked:
         why = "ni matrice de tokens ni paire texte/fond mesurable" + (" ; " + lost if unresolved else "")
         return _parts(("contraste du texte", None, 10, why))
     for r in rows:
@@ -829,12 +832,12 @@ def _a1(tokens, findings, scan, usage, pairs):
         m = f.rule == "G01-CONTRAST" and f.where and re.search(r"texte (#[0-9a-f]{6})", f.message)
         if m:
             failing[m.group(1)] = counts.get(m.group(1), 0)
-    mx = 10 * measured // (measured + unresolved) if unresolved else 10
+    mx = 10 * checked // (checked + unresolved) if unresolved else 10
     pts = max(0, mx - sum(2 if n > 50 else 1 for n in failing.values()))
     detail = ", ".join("%s ×%d" % (k, v) for k, v in sorted(failing.items())[:5])
     label = "%d rôle(s) en échec" % len(failing) + (" (%s)" % detail if detail else "")
     if presumed:
-        label += ", %d paire(s) mesurée(s) sur un fond supposé (page)" % presumed
+        label += ", %d paire(s) mesurée(s) sur un fond supposé (page, blanc par défaut)" % presumed
     items = [(label, pts, mx, False)]
     if unresolved:
         items.append(("part non mesurée", None, 10 - mx, lost))

@@ -208,6 +208,8 @@ class TestDesignCheck(unittest.TestCase):
         self.assertEqual(found[0].level, "❌")
         self.assertEqual(found[0].where, "a.css:2")
         self.assertAlmostEqual(self.ratio(found[0]), 1.7, delta=0.06)
+        self.assertNotIn("fond supposé", found[0].message)    # fond de page déclaré : vraie mesure
+        self.assertEqual(self.report(d)["presumed"], 0)
 
     def test_contrast_from_ancestor_selector(self):
         d = self.project("ancestor", ".footer { background: #0A3161; }\n.footer .links a { color: #1a2a40; }\n")
