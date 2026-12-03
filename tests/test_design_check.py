@@ -14,7 +14,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 
-from design_check import check_all, check_computed, check_files, pair_report  # noqa: E402
+from design_check import check_all, check_computed, check_files, motion_var_report, pair_report  # noqa: E402
 from design_dtcg import build_css, load  # noqa: E402
 from design_tokens import scan_styles  # noqa: E402
 
@@ -334,6 +334,37 @@ class TestDesignCheck(unittest.TestCase):
         write(html / "a.html", "<style>\n.spinner { animation: spin 1s linear infinite; }\n</style>\n"
                                '<div class="spinner" style="animation: spin 1s linear infinite"></div>\n')
         self.assertEqual([f.where for f in check_files(html) if f.rule == "MOTION-LONG"], ["a.html:4"])
+
+    def motion(self, name, files):
+        d = self.misc.parent / ("motion-var-" + name)
+        for rel, text in files.items():
+            write(d / rel, text)
+        return motion_var_report(d, scan_styles(d)["vars_defined"])
+
+    def test_motion_var_in_js_and_inline_style(self):
+        r = self.motion("js", {"t.css": ":root { --slow: 900ms; }\n",
+                               "a.jsx": "const B = styled.button`\n  transition: opacity var(--slow) ease;\n`;\n"
+                                        'const C = () => <div style={{ transition: "opacity var(--missing)" }} />;\n'})
+        self.assertEqual([f.where for f in r["findings"]], ["a.jsx:2"])
+        self.assertEqual(r["unresolved"], 1)
+        h = self.motion("html", {"t.css": ":root { --slow: 900ms; }\n",
+                                 "a.html": '<p>texte</p>\n<div class="spinner" style="animation: spin var(--slow) '
+                                           'linear infinite"></div>\n'})
+        self.assertEqual([f.where for f in h["findings"]], ["a.html:2"])   # aucune exemption par sélecteur
+
+    def test_motion_var_one_finding_per_line(self):
+        r = self.motion("dedup", {"a.css": ":root { --slow: 900ms; }\n"
+                                           ".b { transition: opacity var(--slow); animation: f var(--slow); }\n"})
+        self.assertEqual([f.where for f in r["findings"]], ["a.css:2"])
+
+    def test_motion_var_duration_slot(self):
+        r = self.motion("slot-long", {"a.css": ":root { --slow: 900ms; }\n"
+                                               ".b { transition: opacity var(--slow) var(--missing); }\n"})
+        self.assertEqual(([f.where for f in r["findings"]], r["unresolved"]), (["a.css:2"], 0))
+        easing = self.motion("slot-ease", {"a.css": ".b { transition: opacity 200ms var(--ease-missing); }\n"})
+        self.assertEqual((easing["findings"], easing["unresolved"]), ([], 0))
+        lost = self.motion("slot-lost", {"a.css": ".b { transition: opacity var(--dur-missing) ease; }\n"})
+        self.assertEqual((lost["findings"], lost["unresolved"]), ([], 1))
 
     def test_outline_var_with_style_ok(self):
         d = self.project("outline-style", ":root { --ring-w: 2px; }\n"

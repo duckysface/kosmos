@@ -36,8 +36,10 @@ All notable changes to this project are documented here. The format follows
   border widths (E4), text sizes and letter-spacing (E2), `translate()` amplitudes (E7), field font sizes,
   control heights and `--bp-*` breakpoints (A5).
 - **Durations in tokens are checked.** `MOTION-LONG` now also flags `transition`/`animation` declarations whose
-  duration comes from a variable (`opacity var(--dur-fast) ease` with `--dur-fast: 800ms`). Hard-coded values stay
-  with the regex rule; one line never gets two findings. Modal, drawer and toast are exempt by selector as well as
+  duration comes from a variable (`opacity var(--dur-fast) ease` with `--dur-fast: 800ms`), in style files,
+  `<style>` blocks, JS/TS files (CSS-in-JS, inline styles) and markup `style="…"` attributes. Only the time slot
+  of each segment counts: an unreadable variable in the easing or after the duration is ignored. Hard-coded values
+  stay with the regex rule; one line never gets two findings. Modal, drawer and toast are exempt by selector as well as
   by declaration; selector-based exemptions only apply in style files and `<style>` blocks, never to JS function
   or object names. When a duration uses a `var()` that cannot be resolved and `MOTION-LONG` has no finding, the
   audit lists the rule as « non vérifié » (« N durée(s) en variable non résolue(s) ») instead of ✅. QA E7 counts

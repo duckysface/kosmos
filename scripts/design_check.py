@@ -23,7 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from design_color import composite, contrast, parse_color, to_hex, to_oklab  # noqa: E402
 from design_tokens import (STYLE_EXT, _FUNC, _HEX, _LEN, _read, _style_files, _to_px,  # noqa: E402
-                           expand_vars, resolve_var, scan_styles)
+                           duration_ms, expand_vars, resolve_var, scan_styles)
 
 BLOCK = "❌"
 WARN = "⚠️"
@@ -662,26 +662,66 @@ def _focus_outline_findings(files, defined):
     return out
 
 
-def motion_var_report(root, defined):
-    """Durées passées par des variables (`transition: opacity var(--dur) ease`) -> {"findings" : MOTION-LONG,
-    "unresolved" : déclarations dont une variable reste introuvable}. Les durées écrites en dur restent à la règle
-    regex : une déclaration déjà trop longue en dur n'est pas reprise ici."""
-    out, unresolved = [], 0
-    rx = re.compile(r"(?<![\w-])" + _MOTION_DECL, re.I)
+_TIME = re.compile(r"^" + _NUMB + r"(ms|s)$", re.I)
+_INLINE_STYLE = re.compile(r"(?<![\w-])style\s*=\s*(\"[^\"]*\"|'[^']*')", re.I)
+_QUOTES = "\"'`"
+
+
+def _slot_duration(segment, defined):
+    """Durée d'un segment de `transition`/`animation` : le premier jeton temporel, variables résolues.
+    -> ms ; "unresolved" si une variable illisible tient une place qui pourrait être la durée (avant tout jeton
+    temporel) ; None si le segment n'a pas de durée. Une variable illisible après la durée (courbe, délai) ne compte
+    pas."""
+    for word in _split_top(segment.strip().strip(_QUOTES), " "):
+        word = word.strip().strip(_QUOTES)
+        if _TIME.match(word):
+            return duration_ms(word, {})
+        if word.lower().startswith("var("):
+            value = expand_vars(word, defined)
+            if value is None:
+                return "unresolved"
+            times = [w for w in value.split() if _TIME.match(w)]
+            if times:
+                return duration_ms(times[0], {})
+    return None
+
+
+def _motion_zones(root):
+    """Zones où chercher les déclarations de mouvement : (rel, texte, début de la zone, zone, sélecteur, corps).
+    Règles CSS et blocs <style> avec leur sélecteur ; fichiers JS/TS (CSS-in-JS, styles en ligne) et attributs
+    `style="…"` du balisage sans sélecteur (aucune exemption par sélecteur)."""
     for rel, text, start, body, sels in _css_rules(root)[0]:
-        for d in rx.finditer(body):
+        yield rel, text, start, body, ", ".join(sels), body
+    for rel, ext, text in _files(root):
+        if ext in JS_EXT:
+            yield rel, text, 0, _rule_text(text, ext), "", ""
+        elif ext in _MARKUP_STYLE:
+            for m in _INLINE_STYLE.finditer(_rule_text(text, ext)):
+                yield rel, text, m.start(1), m.group(1), "", ""
+
+
+def motion_var_report(root, defined):
+    """Durées passées par des variables (`transition: opacity var(--dur) ease`) -> {"findings" : MOTION-LONG, un
+    seul par ligne ; "unresolved" : déclarations dont une variable illisible tient la place de la durée}. Les durées
+    écrites en dur restent à la règle regex : une déclaration déjà trop longue en dur n'est pas reprise ici."""
+    out, seen, unresolved = [], set(), 0
+    rx = re.compile(r"(?<![\w-])" + _MOTION_DECL, re.I)
+    for rel, text, start, zone, selector, body in _motion_zones(root):
+        for d in rx.finditer(zone):
             decl = d.group(0)
             raw = decl.split(":", 1)[1]
-            if "var(" not in raw or _too_long(raw) or _motion_exempt(decl, ", ".join(sels), body):
+            if "var(" not in raw or _too_long(raw) or _motion_exempt(decl, selector, body):
                 continue
-            value = expand_vars(raw, defined)
-            if value is None:
-                unresolved += 1
-            elif _too_long(value):
+            slots = [_slot_duration(seg, defined) for seg in _split_top(raw)]
+            if not any(s not in (None, "unresolved") and s > 500 for s in slots):
+                unresolved += "unresolved" in slots
+                continue
+            where = "%s:%d" % (rel, _line_of(text, start + d.start()))
+            if where not in seen:
+                seen.add(where)
                 out.append(Finding("MOTION-LONG", WARN, "motion",
                                    "Durée > 500 ms (via une variable) pour une interface : viser 100 à 300 ms "
-                                   "(hors modal, drawer, toast).", "%s:%d" % (rel, _line_of(text, start + d.start())),
-                                   _EMIL))
+                                   "(hors modal, drawer, toast).", where, _EMIL))
     return {"findings": out, "unresolved": unresolved}
 
 

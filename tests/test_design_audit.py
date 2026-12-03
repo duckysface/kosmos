@@ -332,6 +332,11 @@ class TestDesignAudit(unittest.TestCase):
         run(["audit", ok, "--out", self.tmp / "audit-motion-ok-out" / "audit.md"])
         self.assertIn("- `MOTION-LONG` — aucune occurrence\n",
                       (self.tmp / "audit-motion-ok-out" / "audit.md").read_text(encoding="utf-8"))
+        js = self.tmp / "audit-motion-js"
+        write(js / "a.jsx", "const B = styled.button`\n  transition: opacity var(--absente) ease;\n`;\n")
+        run(["audit", js, "--out", self.tmp / "audit-motion-js-out" / "audit.md"])
+        self.assertIn("`MOTION-LONG` — aucune occurrence : non vérifié (1 durée(s) en variable non résolue(s))",
+                      (self.tmp / "audit-motion-js-out" / "audit.md").read_text(encoding="utf-8"))
 
     def test_qa_accent_without_usage_is_partial(self):
         e1 = score(self.seed_a, None)["criteres"]["E1"]
