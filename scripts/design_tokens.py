@@ -66,6 +66,7 @@ _EASING = re.compile(r"(?<![\w-])(cubic-bezier\([^)]*\)|steps\([^)]*\)|ease-in-o
                      r"|step-start|step-end)(?![\w-])")
 _BREAKPOINT = re.compile(r"@media[^{]*?\(\s*(?:min|max)-width\s*:\s*(" + _NUM + r")(px|rem|em)\s*\)", re.I)
 _TOKEN_LINE = re.compile(r"^--[\w-]+\s*:")
+_NOT_FAMILY = {"inherit", "initial", "unset", "revert", "revert-layer"}   # mots-clés CSS, pas des polices
 _WEIGHT = re.compile(r"(?<![\w.-])(\d{3}|bold|bolder|lighter|normal)(?![\w-])", re.I)
 
 
@@ -147,6 +148,53 @@ def resolve_var(name, defined, depth=0):
     return resolved
 
 
+_IMPORTANT = re.compile(r"\s*!important\s*$", re.I)
+_PX_VALUE = re.compile(r"^(" + _NUM + r")(px|rem|em)?$", re.I)
+_MS_VALUE = re.compile(r"^(" + _NUM + r")(ms|s)$", re.I)
+MAX_EXPANSIONS = 50
+
+
+def expand_vars(value, defined):
+    """Valeur sans !important, chaque `var(--x[, repli])` remplacé par sa valeur (chaîne suivie, repli si la
+    variable manque) ; None si une variable reste introuvable ou si la résolution boucle."""
+    value = _IMPORTANT.sub("", str(value).strip().rstrip(";").strip())
+    for _ in range(MAX_EXPANSIONS):
+        m = _VAR_USE.search(value)
+        if not m:
+            return value.strip()
+        resolved = resolve_var(m.group(1), defined)
+        if resolved is None and m.group(2) is not None:
+            resolved = m.group(2).strip()
+        if resolved is None:
+            return None
+        value = value[:m.start()] + resolved + value[m.end():]
+    return None
+
+
+def px_of(value, defined, font_context=False):
+    """Longueur en px d'une valeur simple (`12px`, `1.5rem`, `var(--x)`) ; rem = 16 px. `em` : None en contexte de
+    taille de texte (relative au parent, non mesurable), 16 px sinon. Valeur non numérique ou introuvable : None."""
+    v = expand_vars(value, defined)
+    m = _PX_VALUE.match(v) if v is not None else None
+    if not m:
+        return None
+    unit = (m.group(2) or "").lower()
+    if not unit and float(m.group(1)) != 0:
+        return None
+    if unit == "em" and font_context:
+        return None
+    return _to_px(m.group(1), unit or None)
+
+
+def duration_ms(value, defined):
+    """Durée en ms d'une valeur simple (`180ms`, `.3s`, `var(--x)`) ; None sinon."""
+    v = expand_vars(value, defined)
+    m = _MS_VALUE.match(v) if v is not None else None
+    if not m:
+        return None
+    return _num(float(m.group(1)) * (1000 if m.group(2).lower() == "s" else 1))
+
+
 class _Acc:
     def __init__(self):
         self.colors = Counter()
@@ -219,7 +267,7 @@ def _scan_text(acc, rel, text, is_token, is_js=False):
             add("font_weights", int(w) if w.isdigit() else w.lower(), m.start(1))
     for m in _DECL["font_family"].finditer(text):
         first = m.group(1).split(",")[0].strip().strip("\"'").strip()
-        if first and not first.startswith("var("):
+        if first and not first.startswith("var(") and first.lower() not in _NOT_FAMILY:
             add("font_families", first, m.start(1))
     for m in _DECL["shadow"].finditer(text):
         value = " ".join(m.group(1).split())

@@ -287,6 +287,31 @@ class TestDesignAudit(unittest.TestCase):
         self.assertIn("A5", res["a_noter"])
         self.assertIn("non vérifié", a5["justification"])
 
+    def test_qa_border_via_var(self):
+        proj = self.tmp / "qa-border-var"
+        write(proj / "a.css", ":root { --line: 1px; }\n.c { border: var(--line) solid #ddd; }\n")
+        e4 = score(proj, None)["criteres"]["E4"]["justification"]
+        self.assertIn("filets ≤ 1 px 2/2", e4)
+        thick = self.tmp / "qa-border-var-thick"
+        write(thick / "a.css", ":root { --line: 2px; }\n.c { border: var(--line) solid #ddd; }\n")
+        self.assertIn("filets ≤ 1 px 0/2", score(thick, None)["criteres"]["E4"]["justification"])
+
+    def test_qa_targets_and_sizes_via_var(self):
+        proj = self.tmp / "qa-a5-var"
+        write(proj / "a.css", ":root { --h: 44px; --fs: 1rem; --fs-sm: .875rem; --bp: 640px; }\n"
+              ".btn { min-height: var(--h); }\ninput { font-size: var(--fs); }\np { font-size: var(--fs-sm); }\n"
+              "@media (max-width: 640px) { p { margin: 0; } }\n")
+        res = score(proj, None)["criteres"]
+        self.assertEqual(res["A5"]["points"], 4)
+        self.assertIn("1 taille(s) de champ, 1 cible(s)", res["A5"]["justification"])
+        self.assertIn("tailles (2)", res["E2"]["justification"])
+
+    def test_qa_linear_on_loader_is_not_a_curve(self):
+        proj = self.tmp / "qa-loader"
+        write(proj / "a.css", ".spinner { animation: spin 1s linear infinite; }\n"
+              ".a { transition: opacity 200ms ease; }\n")
+        self.assertIn("courbes (1) 1/1", score(proj, None)["criteres"]["E7"]["justification"])
+
     def test_qa_accent_without_usage_is_partial(self):
         e1 = score(self.seed_a, None)["criteres"]["E1"]
         self.assertIn("accent : non vérifié", e1["justification"])

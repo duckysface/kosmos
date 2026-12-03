@@ -263,6 +263,61 @@ class TestDesignCheck(unittest.TestCase):
         one = self.project("scss-var-1", ".f { color: $text; }\n")
         self.assertEqual(self.report(one)["unresolved"], 1)
 
+    # --- mesures à travers var(), durées en tokens, faux positifs -----------------------------------------------
+
+    def found(self, d, rule):
+        return [f for f in check_all(d) if f.rule == rule]
+
+    def test_motion_long_token(self):
+        d = self.project("motion-token", ":root { --dur-fast: 800ms; }\n"
+                         ".b { transition: opacity var(--dur-fast) ease; }\n")
+        found = self.found(d, "MOTION-LONG")
+        self.assertEqual([(f.level, f.where) for f in found], [("⚠️", "a.css:2")])
+        hard = self.project("motion-hard", ".b { transition: opacity 800ms ease; }\n")
+        self.assertEqual(len(self.found(hard, "MOTION-LONG")), 1)          # pas de double constat
+        short = self.project("motion-short", ":root { --d: 200ms; }\n.b { transition: opacity var(--d) ease; }\n")
+        self.assertEqual(self.found(short, "MOTION-LONG"), [])
+
+    def test_motion_long_token_modal_ok(self):
+        d = self.project("motion-modal", ":root { --dur-fast: 800ms; }\n"
+                         ".modal { transition: opacity var(--dur-fast) ease; }\n")
+        self.assertEqual(self.found(d, "MOTION-LONG"), [])
+
+    def test_small_text_via_var(self):
+        d = self.project("small-var", ":root { --fs-xs: 10px; }\n.t { font-size: var(--fs-xs); }\n")
+        found = self.found(d, "G09-SMALL")
+        self.assertEqual([f.where for f in found], ["a.css:2"])
+
+    def test_small_text_em_skipped(self):
+        d = self.project("small-em", ".t { font-size: .7em; }\n")
+        self.assertEqual(self.found(d, "G09-SMALL"), [])
+
+    def test_label_in_comment_ignored(self):
+        d = self.misc.parent / "label-comment"
+        write(d / "a.jsx", "export const A = () => null; /* @replaces <input> */\n")
+        write(d / "b.html", '<html lang="fr"><body>\n<!-- <input> -->\n<!-- <input type="email"> -->\n</body></html>\n')
+        ids = {f.rule for f in check_files(d)}
+        self.assertNotIn("A11Y-LABEL", ids)
+        self.assertNotIn("A11Y-AUTOCOMPLETE", ids)
+        live = self.misc.parent / "label-live"
+        write(live / "b.html", '<html lang="fr"><body>\n<!-- note -->\n<input>\n</body></html>\n')
+        self.assertEqual([f.where for f in check_files(live) if f.rule == "A11Y-LABEL"], ["b.html:3"])
+
+    def test_linear_allowed_on_loader(self):
+        d = self.project("loader", ".spinner { animation: spin 1s linear infinite; }\n"
+                         "@keyframes spin { to { transform: rotate(360deg); } }\n")
+        found = [f for f in check_all(d) if f.rule == "MOTION-LONG" or "linear" in f.message]
+        self.assertEqual(found, [])
+        once = self.project("loader-once", ".spinner { animation: spin 1s linear; }\n")
+        self.assertEqual(len(self.found(once, "MOTION-LONG")), 1)          # finie : pas exemptée
+        card = self.project("card-infinite", ".card { animation: pulse 1s ease infinite; }\n")
+        self.assertEqual(len(self.found(card, "MOTION-LONG")), 1)          # autre sélecteur : pas exempté
+
+    def test_outline_var_with_style_ok(self):
+        d = self.project("outline-style", ":root { --ring-w: 2px; }\n"
+                         ":focus-visible { outline: var(--ring-w) solid transparent; }\n")
+        self.assertEqual(self.found(d, "G03-FOCUS"), [])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -31,6 +31,26 @@ All notable changes to this project are documented here. The format follows
   `.is-disabled` or `.disabled` (whole class name) are neither measured nor reported.
 - New `pair_report()` in `design_check.py` returns measured, unresolved and presumed counts with the findings;
   `measured_pairs()` is kept.
+- **Values behind `var()` are measured.** Small text (`G09-SMALL`) resolves `font-size: var(--x)` chains and
+  ignores `em` sizes (relative to the parent, not measurable). QA readings in px go through the same resolution:
+  border widths (E4), text sizes and letter-spacing (E2), `translate()` amplitudes (E7), field font sizes,
+  control heights and `--bp-*` breakpoints (A5).
+- **Durations in tokens are checked.** `MOTION-LONG` now also flags `transition`/`animation` declarations whose
+  duration comes from a variable (`opacity var(--dur-fast) ease` with `--dur-fast: 800ms`). Hard-coded values stay
+  with the regex rule; one line never gets two findings. Modal, drawer and toast are exempt by selector as well as
+  by declaration.
+- **False positives removed.** Comments (`/* */`, `<!-- -->`) are blanked before the regex rules run (line
+  numbers kept; `//` comments are left alone), so a commented `<input>` no longer raises `A11Y-LABEL` or
+  `A11Y-AUTOCOMPLETE`. `font-family: inherit` (and `initial`, `unset`, `revert`, `var()`) is no longer counted as a
+  font family. `G03-FOCUS` only targets `outline: var(--x)` alone; `outline: var(--w) solid transparent` is valid.
+  Infinite animations on `spinner`, `loader`, `progress` or `skeleton` selectors are exempt from `MOTION-LONG`,
+  and `linear` on those selectors is not counted as a curve in QA E7.
+
+### Added
+
+- `px_of(value, defined, font_context=False)`, `duration_ms(value, defined)` and `expand_vars(value, defined)` in
+  `design_tokens.py`: resolve `var()` chains (with fallbacks, loop-safe) then convert to px (rem = 16 px) or ms.
+  `_resolve_value` in `design_check.py` now uses `expand_vars`.
 
 ## [3.0.0] - 2026-12-02
 

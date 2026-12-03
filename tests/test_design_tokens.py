@@ -11,7 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
-from design_tokens import cluster_colors, resolve_var, scan_styles, to_dtcg  # noqa: E402
+from design_tokens import cluster_colors, duration_ms, px_of, resolve_var, scan_styles, to_dtcg  # noqa: E402
 
 
 class TestDesignTokens(unittest.TestCase):
@@ -136,6 +136,34 @@ class TestDesignTokens(unittest.TestCase):
         self.assertTrue(d["color"])
         self.assertTrue(all(t["$type"] == "color" for t in d["color"].values()))
         self.assertTrue(all(t["$type"] == "dimension" for t in d["dimension"].values()))
+
+    def test_px_of_var_chain(self):
+        defined = {"--a": "var(--b)", "--b": "1.5rem"}
+        self.assertEqual(px_of("var(--a)", defined), 24)
+        self.assertEqual(px_of("var(--absente, 10px)", {}), 10)
+        self.assertEqual(px_of("12px !important", {}), 12)
+        self.assertIsNone(px_of("auto", {}))
+        self.assertIsNone(px_of("var(--absente)", {}))
+        self.assertIsNone(px_of("var(--a)", {"--a": "var(--b)", "--b": "var(--a)"}))     # boucle
+
+    def test_px_of_em_font_context(self):
+        self.assertIsNone(px_of("0.8em", {}, font_context=True))
+        self.assertEqual(px_of("0.5em", {}), 8)
+
+    def test_duration_ms_var(self):
+        self.assertEqual(duration_ms("var(--dur-fast)", {"--dur-fast": "800ms"}), 800)
+        self.assertEqual(duration_ms(".3s", {}), 300)
+        self.assertIsNone(duration_ms("ease", {}))
+
+    def test_font_inherit_not_family(self):
+        d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        (d / "a.css").write_text("button{font-family:inherit}\ninput{font-family:initial}\n"
+                                 "select{font-family:unset}\ntextarea{font-family:revert}\n"
+                                 "p{font-family: var(--font)}\nh1{font-family:'Geist', sans-serif}\n",
+                                 encoding="utf-8")
+        fams = [f["value"] for f in scan_styles(d)["font_families"]]
+        self.assertEqual(fams, ["Geist"])
 
 
 if __name__ == "__main__":

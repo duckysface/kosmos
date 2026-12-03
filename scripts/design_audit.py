@@ -23,13 +23,13 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-from design_check import (BLOCK, MARKUP_EXT, MAX_UI_WEIGHTS, RULES, WARN, WEB_EXT, _files as _check_files,  # noqa: E402
-                          _interactive, check_all, pair_report)
+from design_check import (BLOCK, LOADER, MARKUP_EXT, MAX_UI_WEIGHTS, RULES, WARN, WEB_EXT,  # noqa: E402
+                          _files as _check_files, _interactive, check_all, pair_report)
 from design_color import luminance, parse_color, to_oklab  # noqa: E402
 from design_dtcg import (_css_name, build_css, build_kotlin, build_swift, build_tailwind,  # noqa: E402
                          contrast_matrix, leaves, load, resolve_value, validate)
 from design_tokens import (STYLE_EXT, _is_token_file, _read, _style_files, cluster_colors,  # noqa: E402
-                           scan_styles, to_dtcg)
+                           expand_vars, px_of, scan_styles, to_dtcg)
 from design_package import (build_index, build_lint, build_manifest, check_doc, contrast_error,  # noqa: E402
                             render_report)  # noqa: E402
 from foundations import guard_source, looks_like_design_export  # noqa: E402
@@ -652,11 +652,19 @@ def _ui_weights(tokens, scan):
     return {int(v) for _p, v in _group(tokens, "type", "weight") if str(v).isdigit()} - display
 
 
+def _var_decls(sources, prop):
+    """Valeurs des déclarations `prop: …var(…)…` hors fichiers de tokens (les valeurs en dur sont dans le scan)."""
+    rx = re.compile(r"(?<![\w-])" + prop + r"\s*:\s*([^;}\n\"'<>]*var\([^;}\n\"'<>]*)")
+    return [m.group(1) for _r, t, tok in sources if not tok for m in rx.finditer(t)]
+
+
 def _e2(tokens, scan, sources):
+    defined = scan.get("vars_defined", {})
     fams = _families(tokens, scan)
     weights = _ui_weights(tokens, scan)
     tok_sizes = set(_tok_px(tokens, "type", "size"))
-    used_sizes = _items(scan, "font_sizes_px")
+    used_sizes = _items(scan, "font_sizes_px") + [
+        v for raw in _var_decls(sources, "font-size") if (v := px_of(raw, defined, font_context=True)) is not None]
     sizes = sorted(tok_sizes | set(used_sizes))
     if tok_sizes:
         # 16 px est le plancher des champs (pas de zoom forcé sur mobile) : jamais compté hors échelle.
@@ -673,6 +681,12 @@ def _e2(tokens, scan, sources):
     spacing = [m.group(1) for t in texts for m in re.finditer(r"letter-spacing\s*:\s*" + _NUMQ + r"\s*(?:px|rem)\b", t)]
     ems = [m.group(1) for t in texts for m in re.finditer(r"letter-spacing\s*:\s*" + _NUMQ + r"\s*(?:em|%)", t)]
     ems += [v for _p, v in _group(tokens, "type", "tracking") if str(v).endswith(("em", "%"))]
+    for raw in _var_decls(sources, "letter-spacing"):
+        v = (expand_vars(raw, defined) or "").strip().lower()
+        if re.fullmatch(_NUMQ + r"\s*(?:px|rem)", v):
+            spacing.append(v)
+        elif re.fullmatch(_NUMQ + r"\s*(?:em|%)", v):
+            ems.append(v)
     ratio = (max(pos) / min(pos)) if pos else 0
     return _parts(
         ("familles (%d)" % len(fams), 2 if len(fams) <= 2 else 0, 2, False) if fams else
@@ -697,8 +711,13 @@ def _e4(tokens, scan, sources):
     radii = sorted(set(_tok_px(tokens, "radius")) | set(_items(scan, "radii_px")))
     steps = [r for r in radii if 0 < r < 100]
     texts = [t for _r, t, tok in sources if not tok]
-    widths = [float(m.group(1)) for t in texts for m in re.finditer(
-        r"(?<![\w-])border(?:-(?:top|right|bottom|left))?(?:-width)?\s*:\s*" + _NUMQ + r"px", t)]
+    defined = scan.get("vars_defined", {})
+    widths = []
+    for t in texts:
+        for m in re.finditer(r"(?<![\w-])border(?:-(?:top|right|bottom|left))?(?:-width)?\s*:\s*([^;}\n\"'<>]+)",
+                             t):
+            value = expand_vars(m.group(1), defined) or m.group(1)   # variable introuvable : le reste compte
+            widths += [w for word in value.split() if (w := px_of(word, {})) is not None and w > 0]
     shadows = {json.dumps(v, sort_keys=True) if not isinstance(v, str) else " ".join(v.split())
                for _p, v in _group(tokens, "shadow")} | set(_items(scan, "shadows"))
     return _parts(
@@ -758,12 +777,20 @@ def _e7(tokens, scan, sources):
         if p[-1].startswith("dur") and m:
             durs.add(float(m.group(1)) * (1000 if m.group(2) == "s" else 1))
     durs |= {float(d) for d in _items(scan, "durations_ms")}
+    # `linear` sur un indicateur de chargement (spinner, loader, progress, skeleton) n'est pas une courbe d'interface.
+    loader_linear = sum(len(re.findall(r"(?<![\w-])linear(?![\w-])", decl)) for _r, t, _k in sources
+                        for sel, body in _RULE.findall(t) if LOADER.search(sel)
+                        for decl in re.findall(r"(?<![\w-])(?:transition|animation)[\w-]*\s*:[^;}]*", body))
+    used = {i["value"]: i["count"] for i in scan.get("easings", [])}
+    if "linear" in used and used["linear"] <= loader_linear:
+        del used["linear"]
     eases = {"cubic-bezier(%s)" % ",".join("%g" % x for x in v) for _p, v in _group(tokens, "motion", "ease")
-             if isinstance(v, list)} | set(_items(scan, "easings"))
+             if isinstance(v, list)} | set(used)
+    defined = scan.get("vars_defined", {})
     amps = []
     for _r, t, _k in sources:
-        for m in re.finditer(r"translate(?:[XYZ]|3d)?\(([^)]*)\)", t):
-            amps += [abs(float(x)) for x in re.findall(_NUMQ + r"px", m.group(1))]
+        for m in re.finditer(r"translate(?:[XYZ]|3d)?\(((?:[^()]|\([^()]*\))*)\)", t):
+            amps += [abs(v) for arg in m.group(1).split(",") if (v := px_of(arg, defined))]   # 0 : aucun déplacement
     return _parts(
         ("courbes (%d)" % len(eases), 1 if len(eases) <= 1 else 0, 1, False) if eases else
         ("courbes", None, 1, "aucune courbe lue"),
@@ -880,23 +907,24 @@ def _mobile_split(text):
     return "".join(rest), "".join(mobile)
 
 
-def _declared(text, selector, prop):
+def _declared(text, selector, prop, defined):
     out = []
     for sel, body in _RULE.findall(text):
         if selector.search(sel):
             out += [px for m in re.finditer(r"(?<![\w-])" + prop + r"\s*:\s*([^;}]+)", body)
-                    if (px := _px(m.group(1).strip())) is not None]
+                    if (px := px_of(m.group(1), defined, font_context=prop == "font-size")) is not None]
     return out
 
 
-def _a5_targets(sources):
+def _a5_targets(sources, defined):
     """Texte de champ >= 16 px (au point de rupture mobile s'il existe) et cibles >= 40 px, mesurés dans les styles."""
     fields, mobile_fields, targets = [], [], []
     for _r, text, _k in sources:
         rest, mobile = _mobile_split(text)
-        fields += _declared(rest, _FIELD_SEL, "font-size")
-        mobile_fields += _declared(mobile, _FIELD_SEL, "font-size")
-        targets += _declared(text, _TARGET_SEL, "min-height") + _declared(text, _TARGET_SEL, "height")
+        fields += _declared(rest, _FIELD_SEL, "font-size", defined)
+        mobile_fields += _declared(mobile, _FIELD_SEL, "font-size", defined)
+        targets += (_declared(text, _TARGET_SEL, "min-height", defined)
+                    + _declared(text, _TARGET_SEL, "height", defined))
     fields = mobile_fields or fields
     if not fields and not targets:
         return ("cibles et champs", None, 2, "aucune taille de champ ni de cible déclarée")
@@ -906,13 +934,14 @@ def _a5_targets(sources):
 
 
 def _a5(tokens, scan, sources):
+    defined = scan.get("vars_defined", {})
     bps = [v for v in _items(scan, "breakpoints_px") if v <= 768] + [v for v in _tok_px(tokens, "breakpoint")
                                                                     if v <= 768]
     bps += [v for n, raw in scan.get("vars_defined", {}).items()
-            if re.match(r"--(?:bp|breakpoint)", n) and (v := _px(raw)) is not None and v <= 768]
+            if re.match(r"--(?:bp|breakpoint)", n) and (v := px_of(raw, defined)) is not None and v <= 768]
     return _parts(("breakpoint ≤ 768 px", 2, 2, False) if bps else
                   ("breakpoint ≤ 768 px", None, 2, "aucun point de rupture mobile lu"),
-                  _a5_targets(sources))
+                  _a5_targets(sources, defined))
 
 
 def _find_tokens_path(root):

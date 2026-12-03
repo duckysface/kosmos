@@ -21,8 +21,8 @@ from typing import Callable, Optional
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from design_color import composite, contrast, parse_color, to_hex, to_oklab  # noqa: E402
-from design_tokens import (STYLE_EXT, _FUNC, _HEX, _LEN, _VAR_ONLY, _read, _style_files,  # noqa: E402
-                           _to_px, resolve_var, scan_styles)
+from design_tokens import (STYLE_EXT, _FUNC, _HEX, _LEN, _read, _style_files, _to_px,  # noqa: E402
+                           expand_vars, resolve_var, scan_styles)
 
 BLOCK = "❌"
 WARN = "⚠️"
@@ -43,6 +43,9 @@ _TAG = r"(?:=>|[^>]){0,2000}"
 _OK_FUNC = re.compile(r"(?<![\w-])ok(?:lch|lab)\(\s*[^()]*\)", re.I)
 _FOCUS_VISIBLE = re.compile(r"(?<![\w-])focus-visible(?![\w-])")
 _EMOJI = re.compile("[\U0001F300-\U0001FAFF☀-➿⭐⭕️]")
+_MOTION_OK = re.compile(r"modal|drawer|toast", re.I)
+LOADER = re.compile(r"spinner|loader|progress|skeleton", re.I)   # boucles continues : durée longue et linear admis
+_MOTION_DECL = r"(?:transition|animation)(?:-duration)?\s*:[^;{}]*"
 
 
 @dataclass
@@ -152,15 +155,37 @@ def _t_label(m, text):
     return "<label" not in _line_text(text, m.start()).lower()
 
 
-def _t_long(m, text):
-    decl = m.group(0)
-    if re.search(r"modal|drawer|toast", decl, re.I):
-        return False
-    for seg in _split_top(decl.split(":", 1)[1]):
+def _block_at(text, pos):
+    """(sélecteur, corps) du bloc `sel { … }` qui contient `pos` ; ("", "") hors bloc."""
+    a = text.rfind("{", 0, pos)
+    if a < 0 or text.rfind("}", 0, pos) > a:
+        return "", ""
+    start = max(text.rfind("{", 0, a), text.rfind("}", 0, a), text.rfind(";", 0, a)) + 1
+    b = text.find("}", pos)
+    return text[start:a], text[a + 1:b if b >= 0 else len(text)]
+
+
+def _motion_exempt(decl, selector, body):
+    """Durée longue admise : modal, drawer, toast ; ou boucle infinie d'un indicateur de chargement."""
+    if _MOTION_OK.search(decl) or _MOTION_OK.search(selector):
+        return True
+    return LOADER.search(selector) is not None and re.search(r"(?<![\w-])infinite(?![\w-])", body) is not None
+
+
+def _too_long(value):
+    """Une durée (la première de chaque segment ; la seconde est un délai) dépasse-t-elle 500 ms ?"""
+    for seg in _split_top(value):
         d = re.search(r"(?<![\w.-])" + _NUMB + r"(ms|s)(?![\w-])", seg)
         if d and float(d.group(1)) * (1000 if d.group(2) == "s" else 1) > 500:
             return True
     return False
+
+
+def _t_long(m, text):
+    decl = m.group(0)
+    if _motion_exempt(decl, *_block_at(text, m.start())):
+        return False
+    return _too_long(decl.split(":", 1)[1])
 
 
 def _t_layout(m, text):
@@ -230,7 +255,7 @@ RULES = [
          "transition: all anime des propriétés non voulues : lister les propriétés.", _EMIL),
     Rule("MOTION-SCALE0", WARN, "motion", _rx(r"scale\(\s*0(?:\.0+)?\s*\)"), STYLE_EXT,
          "scale(0) : un élément ne naît pas de rien, partir de 0.95 avec l'opacité.", _EMIL),
-    Rule("MOTION-LONG", WARN, "motion", _rx(r"(?:transition|animation)(?:-duration)?\s*:[^;{}]*"), STYLE_EXT,
+    Rule("MOTION-LONG", WARN, "motion", _rx(_MOTION_DECL), STYLE_EXT,
          "Durée > 500 ms pour une interface : viser 100 à 300 ms (hors modal, drawer, toast).", _EMIL, _t_long),
     Rule("MOTION-LAYOUT", WARN, "motion", _rx(r"transition(?:-property)?\s*:[^;{}]*"), STYLE_EXT,
          "Transition d'une propriété de mise en page : animer transform et opacity.", _EMIL, _t_layout),
@@ -260,10 +285,15 @@ def _files(root):
             yield path.relative_to(root).as_posix(), path.suffix.lower(), text
 
 
+_ANY_COMMENT = re.compile(r"/\*.*?\*/|<!--.*?-->", re.S)
+
+
 def check_files(root):
-    """Applique les règles regex à chaque fichier de style/markup de `root`."""
+    """Applique les règles regex à chaque fichier de style/markup de `root`. Les commentaires `/* */` et `<!-- -->`
+    sont remplacés par des espaces (sauts de ligne gardés) ; les commentaires `//` restent (risque avec les URL)."""
     out = []
-    for rel, ext, text in _files(root):
+    for rel, ext, raw in _files(root):
+        text = _ANY_COMMENT.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)), raw)
         for rule in RULES:
             if ext not in rule.exts:
                 continue
@@ -292,15 +322,11 @@ def _blank_comments(text):
 
 
 def _resolve_value(value, defined):
-    """Valeur d'une déclaration sans !important, variable CSS résolue (ou sa valeur de repli)."""
+    """Valeur d'une déclaration sans !important, variables CSS résolues (ou leur valeur de repli) ; telle quelle si
+    une variable reste introuvable."""
     value = re.sub(r"\s*!important\s*$", "", value.strip().rstrip(";").strip(), flags=re.I)
-    vm = _VAR_ONLY.match(value)
-    if vm:
-        resolved = resolve_var(vm.group(1), defined)
-        if resolved is None and vm.group(2):
-            resolved = vm.group(2)
-        value = resolved if resolved else value
-    return value.strip()
+    resolved = expand_vars(value, defined)
+    return (resolved if resolved else value).strip()
 
 
 def _resolve_rgba(value, defined):
@@ -530,16 +556,18 @@ def _interactive(text, ext):
         text, re.I) is not None
 
 
-def _small_findings(root):
+def _small_findings(root, defined):
+    """Texte < 12 px : variables résolues ; `em` ignoré (taille relative au parent, non mesurable)."""
     out, seen = [], set()
     decl = re.compile(r"(?<![\w-])font-?size\s*:\s*([^;}\n]+)", re.I)
     for rel, _ext, text in _files(root):
         clean = _blank_comments(text)
         for m in decl.finditer(clean):
-            if m.group(1).strip().startswith("var("):
+            value = expand_vars(m.group(1), defined)
+            if value is None:
                 continue
-            for lm in _LEN.finditer(m.group(1)):
-                if lm.group(2) is None:
+            for lm in _LEN.finditer(value):
+                if lm.group(2) in (None, "em"):
                     continue
                 px = _to_px(lm.group(1), lm.group(2))
                 if px <= 0 or px >= 12:
@@ -593,7 +621,9 @@ def _focus_outline_findings(files, defined):
         for m in _BLOCK_RX.finditer(clean):
             if not _FOCUS_VISIBLE.search(m.group(1)):
                 continue
-            for d in re.finditer(r"(?<![\w-])outline\s*:\s*var\(\s*(--[\w-]+)\s*(?:,[^;}]*)?\)", m.group(2)):
+            # seulement `outline: var(--x)` seul : avec un style écrit à côté (`var(--w) solid`), la valeur est valide
+            for d in re.finditer(r"(?<![\w-])outline\s*:\s*var\(\s*(--[\w-]+)\s*(?:,[^;}]*)?\)"
+                                 r"\s*(?:!important\s*)?(?=[;}]|$)", m.group(2)):
                 value = resolve_var(d.group(1), defined)
                 if value is None or _OUTLINE_STYLE.search(value):
                     continue
@@ -604,6 +634,26 @@ def _focus_outline_findings(files, defined):
                                    "Écrire box-shadow: var(%s) (avec outline: 2px solid transparent)."
                                    % (d.group(1), d.group(1), kind, d.group(1)),
                                    "%s:%d" % (rel, _line_of(text, m.start(2) + d.start())), _KOSMOS))
+    return out
+
+
+def _motion_token_findings(root, defined):
+    """MOTION-LONG pour les durées passées par des variables (`transition: opacity var(--dur) ease`). Les durées
+    écrites en dur restent à la règle regex : une déclaration déjà trop longue en dur n'est pas reprise ici."""
+    out = []
+    rx = re.compile(r"(?<![\w-])" + _MOTION_DECL, re.I)
+    for rel, text, start, body, sels in _css_rules(root)[0]:
+        for d in rx.finditer(body):
+            decl = d.group(0)
+            raw = decl.split(":", 1)[1]
+            if "var(" not in raw or _too_long(raw) or _motion_exempt(decl, ", ".join(sels), body):
+                continue
+            value = expand_vars(raw, defined)
+            if value is not None and _too_long(value):
+                out.append(Finding("MOTION-LONG", WARN, "motion",
+                                   "Durée > 500 ms (via une variable) pour une interface : viser 100 à 300 ms "
+                                   "(hors modal, drawer, toast).", "%s:%d" % (rel, _line_of(text, start + d.start())),
+                                   _EMIL))
     return out
 
 
@@ -633,13 +683,14 @@ def check_computed(scan, tokens=None, root=None):
             out.append(Finding("G03-FOCUS", BLOCK, "a11y",
                                "Aucun :focus-visible alors que le projet a des éléments interactifs.", "", _KOSMOS))
         out += _focus_outline_findings(files, scan.get("vars_defined", {}))
+        out += _motion_token_findings(root, scan.get("vars_defined", {}))
         out += _undefined_findings(scan, root)
         moving = scan.get("durations_ms") or any(
             re.search(r"@keyframes|(?<![\w-])animation\s*:", t) for _r, _e, t in files)
         if moving and not any("prefers-reduced-motion" in t for _r, _e, t in files):
             out.append(Finding("G07-REDUCED", WARN, "motion",
                                "Transitions ou animations sans bloc prefers-reduced-motion.", "", _KOSMOS))
-        out += _small_findings(root)
+        out += _small_findings(root, scan.get("vars_defined", {}))
     else:
         for item in scan.get("font_sizes_px", []):
             if 0 < item["value"] < 12:
@@ -675,7 +726,11 @@ def check_all(root, tokens_path=None, tokens=None):
     if tokens is None and tokens_path is not None:
         from design_dtcg import load
         tokens = load(tokens_path)
-    findings = check_files(root) + check_computed(scan_styles(root), tokens, root)
+    regex = check_files(root)
+    motion = {f.where for f in regex if f.rule == "MOTION-LONG"}
+    computed = [f for f in check_computed(scan_styles(root), tokens, root)
+                if not (f.rule == "MOTION-LONG" and f.where in motion)]   # jamais deux constats sur une même ligne
+    findings = regex + computed
     return sorted(findings, key=lambda f: 0 if f.level == BLOCK else 1)
 
 
