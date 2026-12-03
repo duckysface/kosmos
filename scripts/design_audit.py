@@ -24,7 +24,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 from design_check import (BLOCK, MARKUP_EXT, MAX_UI_WEIGHTS, RULES, WARN, WEB_EXT, _files as _check_files,  # noqa: E402
-                          _interactive, check_all, measured_pairs)
+                          _interactive, check_all, pair_report)
 from design_color import luminance, parse_color, to_oklab  # noqa: E402
 from design_dtcg import (_css_name, build_css, build_kotlin, build_swift, build_tailwind,  # noqa: E402
                          contrast_matrix, leaves, load, resolve_value, validate)
@@ -89,15 +89,25 @@ def _ext_label(exts):
     return "(" + ", ".join(sorted(exts)) + ")"
 
 
+def _g01_unverified(tokens, pairs):
+    """Raison pour laquelle G01 n'est pas vérifié, ou None. ✅ seulement si aucune couleur de texte n'est restée
+    sans fond et qu'il y a des jetons ou au moins une paire mesurée."""
+    pairs = pairs or {}
+    if pairs.get("unresolved"):
+        return "%d couleur(s) de texte sans fond trouvé" % pairs["unresolved"]
+    return None if tokens or pairs.get("measured") else "ni jetons ni paire texte/fond mesurable"
+
+
 def _verdicts(findings, files, tokens, scan, pairs):
     """(sains, non vérifiés). Une règle n'est ✅ que si au moins un fichier qu'elle vise a été lu (ou, pour les
-    garde-fous calculés, si son échantillon n'est pas vide) ; sinon elle part dans « Non vérifié »."""
+    garde-fous calculés, si son échantillon n'est pas vide) ; sinon elle part dans « Non vérifié ».
+    `pairs` : le `pair_report` du code (mesurées, sans fond trouvé, fond supposé)."""
     hit = {f.rule for f in findings}
     exts = {e for _r, e, _t in files}
     colors_read = bool(scan.get("colors")) or scan.get("hardcoded", {}).get("colors", 0) > 0
     nothing = "aucun fichier de style ni de balisage lu"
     computed_why = {
-        "G01-CONTRAST": None if tokens or pairs else "ni jetons ni paire texte/fond mesurable",
+        "G01-CONTRAST": _g01_unverified(tokens, pairs),
         "G02-FIELD": None if tokens else "pas de jetons : bordures de champ non mesurées",
         "G03-FOCUS": None if any(_interactive(t, e) for _r, e, t in files) else "aucun élément interactif lu",
         "G04-HARDCODED": None if colors_read else "aucune couleur lue",
@@ -128,7 +138,7 @@ def matrix_markdown(tokens):
     return "\n".join(lines)
 
 
-def render_audit(root, findings, scan, tokens, date, files=(), pairs=0):
+def render_audit(root, findings, scan, tokens, date, files=(), pairs=None):
     blocks = [f for f in findings if f.level == BLOCK]
     warns = [f for f in findings if f.level == WARN]
     sain, unverified = _verdicts(findings, list(files), tokens, scan, pairs)
@@ -215,7 +225,7 @@ def cmd_audit(args):
     findings = check_all(root, tokens=tokens)
     scan = scan_styles(root)
     files = list(_check_files(root))
-    pairs = measured_pairs(root, scan.get("vars_defined", {}))
+    pairs = pair_report(root, scan.get("vars_defined", {}))
     date = today()
     text, counts = render_audit(root, findings, scan, tokens, date, files, pairs)
     _write(dest, text)
@@ -798,13 +808,19 @@ def _a3(tokens, scan, sources):
 
 
 def _a1(tokens, findings, scan, usage, pairs):
+    """`pairs` : le `pair_report` du code. Les couleurs de texte restées sans fond ne rapportent rien : le max mesuré
+    tombe à 10 × mesurées / (mesurées + sans fond), arrondi à l'entier inférieur, et le reste est « non vérifié »."""
     failing = {}
+    pairs = pairs or {}
+    measured, unresolved, presumed = (pairs.get(k, 0) for k in ("measured", "unresolved", "presumed"))
+    lost = "%d couleur(s) de texte sans fond trouvé" % unresolved
     try:
         rows = contrast_matrix(tokens) if tokens else []
     except (ValueError, KeyError):
         rows = []
-    if not rows and not pairs:
-        return _parts(("contraste du texte", None, 10, "ni matrice de tokens ni paire texte/fond mesurable"))
+    if not rows and not measured:
+        why = "ni matrice de tokens ni paire texte/fond mesurable" + (" ; " + lost if unresolved else "")
+        return _parts(("contraste du texte", None, 10, why))
     for r in rows:
         if (r["text"].startswith("text.") or r["text"] == "accent.fg") and not r["ok"]:
             failing[r["text"]] = usage.get(_css_name(("role",) + tuple(r["text"].split(".")), "color"), 0)
@@ -813,9 +829,16 @@ def _a1(tokens, findings, scan, usage, pairs):
         m = f.rule == "G01-CONTRAST" and f.where and re.search(r"texte (#[0-9a-f]{6})", f.message)
         if m:
             failing[m.group(1)] = counts.get(m.group(1), 0)
-    pts = max(0, 10 - sum(2 if n > 50 else 1 for n in failing.values()))
+    mx = 10 * measured // (measured + unresolved) if unresolved else 10
+    pts = max(0, mx - sum(2 if n > 50 else 1 for n in failing.values()))
     detail = ", ".join("%s ×%d" % (k, v) for k, v in sorted(failing.items())[:5])
-    return _parts(("%d rôle(s) en échec" % len(failing) + (" (%s)" % detail if detail else ""), pts, 10, False))
+    label = "%d rôle(s) en échec" % len(failing) + (" (%s)" % detail if detail else "")
+    if presumed:
+        label += ", %d paire(s) mesurée(s) sur un fond supposé (page)" % presumed
+    items = [(label, pts, mx, False)]
+    if unresolved:
+        items.append(("part non mesurée", None, 10 - mx, lost))
+    return _parts(*items)
 
 
 def _a2(tokens, findings, sources):
@@ -916,7 +939,7 @@ def score(root, tokens=None):
     scan = scan_styles(root)
     sources = _sources(root)
     findings = check_all(root, tokens=tokens)
-    pairs = measured_pairs(root, scan.get("vars_defined", {}))
+    pairs = pair_report(root, scan.get("vars_defined", {}))
     usage = Counter()
     for _r, text, tok in sources:
         if not tok:

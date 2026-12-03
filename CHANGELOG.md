@@ -4,6 +4,27 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.1.0] - 2026-12-03
+
+### Fixed
+
+- **Contrast check (`G01-CONTRAST`, QA `A1`) resolves the background through the cascade.** It used to measure
+  only when `color` and `background` sat in the same CSS rule, so pale text in a rule without a background passed
+  as ✅ and scored A1 = 10/10. The background now comes from the rule itself, another rule with the same selector
+  (pseudo-classes removed), an ancestor written in the selector (`.footer .links a` → `.footer`), then the page
+  (`body`, `html`, `:root`, `main`), and finally the browser's white default when no `color-scheme: dark` is
+  declared. Findings measured on the page background end with « (fond supposé : page) ». Comma selectors are
+  checked one by one; only `<style>` blocks are read in markup files.
+- **Semi-transparent colours are measured.** A semi-transparent background is composited on the next level; a
+  semi-transparent text colour is composited on the resolved background.
+- **Text with no background found is « non vérifié ».** With `color-scheme: dark` and no declared background, or
+  a gradient or image background, the colour is counted as unresolved: `G01-CONTRAST` is no longer ✅ and A1
+  only scores the measured share (`10 × measured / (measured + unresolved)`, rounded down).
+- **Disabled controls are exempt** (WCAG 1.4.3): selectors with `:disabled`, `[disabled]`, `[aria-disabled`,
+  `.is-disabled` or `.disabled` are neither measured nor reported.
+- New `pair_report()` in `design_check.py` returns measured, unresolved and presumed counts with the findings;
+  `measured_pairs()` is kept.
+
 ## [3.0.0] - 2026-12-02
 
 ### Added
@@ -155,6 +176,7 @@ All notable changes to this project are documented here. The format follows
 - Project security kit: pinned, scanned third-party security skills in `.claude/skills`.
 - Dependency, runtime and API audit (`deps`, `--online`).
 
+[3.1.0]: https://github.com/duckysface/design-to-dev/compare/v3.0.0...v3.1.0
 [3.0.0]: https://github.com/duckysface/design-to-dev/compare/v2.7.0...v3.0.0
 [2.7.0]: https://github.com/duckysface/design-to-dev/compare/v2.6.0...v2.7.0
 [2.6.0]: https://github.com/duckysface/design-to-dev/compare/v2.5.0...v2.6.0

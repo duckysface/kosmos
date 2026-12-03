@@ -3,6 +3,7 @@
 
     python tests/test_design_check.py
 """
+import re
 import shutil
 import sys
 import tempfile
@@ -13,7 +14,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 
-from design_check import check_all, check_computed, check_files  # noqa: E402
+from design_check import check_all, check_computed, check_files, pair_report  # noqa: E402
 from design_dtcg import build_css, load  # noqa: E402
 from design_tokens import scan_styles  # noqa: E402
 
@@ -183,6 +184,60 @@ class TestDesignCheck(unittest.TestCase):
         g08 = [f for f in check_computed(four) if f.rule == "G08-SCALE"]
         self.assertTrue(g08)
         self.assertIn("max 3", g08[0].message)
+
+    # --- contraste résolu par la cascade ---------------------------------------------------------------------------
+
+    def project(self, name, css):
+        d = self.misc.parent / ("cascade-" + name)
+        write(d / "a.css", css)
+        return d
+
+    def g01(self, d):
+        return [f for f in check_all(d) if f.rule == "G01-CONTRAST"]
+
+    def report(self, d):
+        return pair_report(d, scan_styles(d).get("vars_defined", {}))
+
+    def ratio(self, f):
+        return float(re.search(r"Contraste ([\d.]+):1", f.message).group(1))
+
+    def test_contrast_from_page_background(self):
+        d = self.project("page", "body { background: #fff; }\n.muted { color: #c8c8c8; }\n")
+        found = self.g01(d)
+        self.assertEqual(len(found), 1, found)
+        self.assertEqual(found[0].level, "❌")
+        self.assertEqual(found[0].where, "a.css:2")
+        self.assertAlmostEqual(self.ratio(found[0]), 1.7, delta=0.06)
+
+    def test_contrast_from_ancestor_selector(self):
+        d = self.project("ancestor", ".footer { background: #0A3161; }\n.footer .links a { color: #1a2a40; }\n")
+        found = self.g01(d)
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("#0a3161", found[0].message)
+        self.assertEqual(found[0].where, "a.css:2")
+
+    def test_contrast_alpha_text(self):
+        d = self.project("alpha", ".footer { background: #0A3161; }\n.footer p { color: rgba(255,255,255,.45); }\n")
+        found = self.g01(d)
+        self.assertEqual(len(found), 1, found)
+        self.assertTrue(3.5 <= self.ratio(found[0]) <= 3.9, found[0].message)
+
+    def test_contrast_unresolved_counts(self):
+        d = self.project("dark", ":root { color-scheme: dark; }\n.x { color: #777; }\n")
+        self.assertEqual(self.report(d)["unresolved"], 1)
+        self.assertEqual(self.g01(d), [])
+
+    def test_contrast_presumed_white(self):
+        d = self.project("white", ".x { color: #bbb; }\n")
+        found = self.g01(d)
+        self.assertEqual(len(found), 1, found)
+        self.assertTrue(found[0].message.endswith("(fond supposé : page)"), found[0].message)
+        self.assertEqual(self.report(d)["presumed"], 1)
+
+    def test_disabled_exempt(self):
+        d = self.project("disabled", "button:disabled { color: #ccc; background: #eee; }\n")
+        self.assertEqual(self.g01(d), [])
+        self.assertEqual(self.report(d)["measured"], 0)
 
 
 if __name__ == "__main__":

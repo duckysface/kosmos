@@ -20,7 +20,7 @@ from typing import Callable, Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from design_color import contrast, parse_color, to_hex, to_oklab  # noqa: E402
+from design_color import composite, contrast, parse_color, to_hex, to_oklab  # noqa: E402
 from design_tokens import (STYLE_EXT, _FUNC, _HEX, _LEN, _VAR_ONLY, _read, _style_files,  # noqa: E402
                            _to_px, resolve_var, scan_styles)
 
@@ -291,7 +291,8 @@ def _blank_comments(text):
     return _COMMENT.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)), text)
 
 
-def _resolve_color(value, defined):
+def _resolve_value(value, defined):
+    """Valeur d'une déclaration sans !important, variable CSS résolue (ou sa valeur de repli)."""
     value = re.sub(r"\s*!important\s*$", "", value.strip().rstrip(";").strip(), flags=re.I)
     vm = _VAR_ONLY.match(value)
     if vm:
@@ -299,7 +300,18 @@ def _resolve_color(value, defined):
         if resolved is None and vm.group(2):
             resolved = vm.group(2)
         value = resolved if resolved else value
-    c = parse_color(value) if value else None
+    return value.strip()
+
+
+def _resolve_rgba(value, defined):
+    """Couleur (r, g, b, a) d'une déclaration, transparence comprise ; None si illisible."""
+    value = _resolve_value(value, defined)
+    return parse_color(value) if value else None
+
+
+def _resolve_color(value, defined):
+    """Comme `_resolve_rgba`, mais seulement pour une couleur opaque."""
+    c = _resolve_rgba(value, defined)
     return c if c and c[3] >= 1 else None
 
 
@@ -313,40 +325,175 @@ def _is_large(body):
     return px >= 24 or (px >= 18.66 and bold)
 
 
-def _pair_findings(root, defined, counter=None):
-    """Sans tokens : paires color/background d'une même règle CSS, couleurs opaques et lisibles. `counter` (liste)
-    reçoit le nombre de paires réellement mesurées."""
-    out, measured = [], 0
+_MARKUP_STYLE = {".html", ".htm", ".vue", ".svelte", ".astro"}
+_STYLE_TAG = re.compile(r"<style\b[^>]*>(.*?)</style\s*>", re.I | re.S)
+_DISABLED = re.compile(r":disabled|\[disabled|\[aria-disabled|\.is-disabled|\.disabled", re.I)
+_PSEUDO = re.compile(r"::?[\w-]+(?:\([^()]*\))?")
+_DARK = re.compile(r"(?<![\w-])color-scheme\s*:\s*[^;}]*\bdark\b"
+                   r"|name\s*=\s*[\"']color-scheme[\"'][^>]*\bdark\b", re.I)
+_BG_DECL = re.compile(r"(?<![\w-])background(?:-color)?\s*:\s*([^;]+)")
+_FG_DECL = re.compile(r"(?<![\w-])color\s*:\s*([^;]+)")
+_PAGE_SELECTORS = ("body", "html", ":root", "main")
+_NO_BG = {"none", "transparent", "inherit", "initial", "unset", "revert", "revert-layer"}
+_WHITE = (255, 255, 255, 1.0)
+PRESUMED_NOTE = "(fond supposé : page)"
+
+
+def _style_only(text, ext):
+    """Dans un fichier de balisage, ne garde que le contenu des <style> (le reste devient des espaces, les sauts de
+    ligne restent) : les sélecteurs ne ramassent pas de HTML."""
+    if ext not in _MARKUP_STYLE:
+        return text
+    out, pos = [], 0
+    for m in _STYLE_TAG.finditer(text):
+        out += [re.sub(r"[^\n]", " ", text[pos:m.start(1)]), m.group(1)]
+        pos = m.end(1)
+    out.append(re.sub(r"[^\n]", " ", text[pos:]))
+    return "".join(out)
+
+
+def _norm_selector(sel):
+    sel = re.sub(r"\s*([>+~])\s*", r" \1 ", sel.split(";")[-1].strip())
+    return re.sub(r"\s+", " ", sel).strip()
+
+
+def _ancestors(sel):
+    """Sélecteurs ancêtres écrits dans le sélecteur lui-même, du plus proche au plus lointain :
+    `.footer .links a` -> `.footer .links`, `.footer`. Un frère (`+`, `~`) n'est pas un ancêtre."""
+    parts, out = sel.split(), []
+    while parts:
+        parts.pop()
+        while parts and parts[-1] in ("+", "~"):
+            parts.pop()
+            if parts:
+                parts.pop()
+        if parts and parts[-1] == ">":
+            parts.pop()
+        if parts:
+            out.append(" ".join(parts))
+    return out
+
+
+def _bg_kind(value, defined):
+    """("none", None) : pas de fond ; ("color", rgba) ; ("unresolved", None) : dégradé, image ou valeur illisible."""
+    v = _resolve_value(value, defined)
+    low = v.lower()
+    if "gradient" in low or "url(" in low:
+        return "unresolved", None
+    if low in _NO_BG:
+        return "none", None
+    c = parse_color(v)
+    if c is None:
+        found = [p for w in _split_top(v, " ") if w.strip() and (p := parse_color(w.strip()))]
+        if len(found) != 1:
+            return "unresolved", None
+        c = found[0]
+    return ("none", None) if c[3] <= 0 else ("color", c)
+
+
+def _css_rules(root):
+    """(règles, sombre) : règles = [(rel, texte, début du corps, corps, sélecteurs normalisés)] ; sombre : un
+    `color-scheme: dark` est déclaré quelque part."""
+    rules, dark = [], False
     for rel, ext, text in _files(root):
         if ext not in _CSS_EXT:
             continue
         clean = _blank_comments(text)
-        for m in _BLOCK_RX.finditer(clean):
-            body = m.group(2)
-            fg = re.search(r"(?<![\w-])color\s*:\s*([^;]+)", body)
-            bg = re.search(r"(?<![\w-])background(?:-color)?\s*:\s*([^;]+)", body)
-            if not fg or not bg or "gradient" in bg.group(1) or "url(" in bg.group(1):
+        dark = dark or _DARK.search(clean) is not None
+        for m in _BLOCK_RX.finditer(_style_only(clean, ext)):
+            sels = [s for s in (_norm_selector(p) for p in _split_top(m.group(1)))
+                    if s and not s.startswith("@") and not re.fullmatch(r"from|to|[\d.]+%", s)]
+            if sels:
+                rules.append((rel, text, m.start(2), m.group(2), sels))
+    return rules, dark
+
+
+def _background(levels, defined, dark):
+    """Fond opaque résolu à partir des niveaux [(valeur, vient de la page)], du plus proche au plus lointain.
+    -> (rgb, vient de la page) ; (None, False) si le fond n'est pas mesurable."""
+    layers, base, page = [], None, True
+    for value, from_page in levels:
+        kind, c = _bg_kind(value, defined)
+        if kind == "unresolved":
+            return None, False
+        if kind == "none":
+            continue
+        if c[3] >= 1:
+            base, page = c, from_page
+            break
+        layers.append(c)
+    if base is None:
+        if dark:
+            return None, False
+        base = _WHITE
+    rgb = base[:3]
+    for c in reversed(layers):
+        rgb = composite(c, rgb)
+    return rgb, page
+
+
+def pair_report(root, defined):
+    """Contraste texte/fond du code, fond résolu par la cascade (sans DOM : seuls les sélecteurs écrits comptent).
+
+    Fond d'une règle qui pose `color` : son propre fond, sinon une autre règle au même sélecteur (puis sans
+    pseudo-classe), sinon un ancêtre écrit dans le sélecteur, sinon la page (body, html, :root, main), sinon blanc
+    si aucun `color-scheme: dark`. Fond ou texte semi-transparent : composé sur le niveau suivant.
+    -> {"measured", "unresolved" (texte sans fond trouvé), "presumed" (fond pris sur la page), "findings"}."""
+    rules, dark = _css_rules(root)
+    by_sel = {}
+    for i, (_rel, _text, _start, body, sels) in enumerate(rules):
+        bgs = _BG_DECL.findall(body)
+        if bgs:
+            for s in sels:
+                by_sel.setdefault(s, []).append((i, bgs[-1]))
+
+    def last_bg(sel, skip=None):
+        found = [v for i, v in by_sel.get(sel, []) if i != skip]
+        return found[-1] if found else None
+
+    out, measured, unresolved, presumed = [], 0, 0, 0
+    for i, (rel, text, start, body, sels) in enumerate(rules):
+        fg = _FG_DECL.search(body)
+        if not fg:
+            continue
+        own = _BG_DECL.findall(body)
+        for sel in sels:
+            if _DISABLED.search(sel):
                 continue
-            c1, c2 = _resolve_color(fg.group(1), defined), _resolve_color(bg.group(1), defined)
-            if not c1 or not c2:
+            text_c = _resolve_rgba(fg.group(1), defined)
+            if not text_c or text_c[3] <= 0:
+                continue
+            bare = _norm_selector(_PSEUDO.sub("", sel)) or sel
+            near = [own[-1] if own else None, last_bg(sel, i)]
+            near += [last_bg(bare, i)] if bare != sel else []
+            near += [last_bg(a) for a in _ancestors(bare)]
+            levels = [(v, False) for v in near if v is not None]
+            levels += [(v, True) for v in (last_bg(s, i) for s in _PAGE_SELECTORS) if v is not None]
+            bg, from_page = _background(levels, defined, dark)
+            if bg is None:
+                unresolved += 1
                 continue
             measured += 1
-            a, b = to_hex(c1[:3]), to_hex(c2[:3])
+            presumed += from_page
+            fg_rgb = text_c[:3] if text_c[3] >= 1 else composite(text_c, bg)
+            a, b = to_hex(fg_rgb), to_hex(bg)
             ratio, need = contrast(a, b), (3.0 if _is_large(body) else 4.5)
             if ratio < need:
+                note = " " + PRESUMED_NOTE if from_page else ""
                 out.append(Finding("G01-CONTRAST", BLOCK, "a11y",
-                                   "Contraste %.2f:1 < %s:1 entre le texte %s et le fond %s." % (ratio, need, a, b),
-                                   "%s:%d" % (rel, _line_of(text, m.start(2) + fg.start())), _KOSMOS))
-    if counter is not None:
-        counter.append(measured)
-    return out
+                                   "Contraste %.2f:1 < %s:1 entre le texte %s et le fond %s.%s"
+                                   % (ratio, need, a, b, note),
+                                   "%s:%d" % (rel, _line_of(text, start + fg.start())), _KOSMOS))
+    return {"measured": measured, "unresolved": unresolved, "presumed": presumed, "findings": out}
+
+
+def _pair_findings(root, defined):
+    return pair_report(root, defined)["findings"]
 
 
 def measured_pairs(root, defined):
-    """Nombre de paires texte/fond mesurables sans tokens (0 : contraste du code non vérifié)."""
-    counter = []
-    _pair_findings(root, defined, counter)
-    return counter[0]
+    """Nombre de paires texte/fond mesurées dans le code (0 : contraste du code non vérifié)."""
+    return pair_report(root, defined)["measured"]
 
 
 def _token_findings(tokens):

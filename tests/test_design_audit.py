@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from collections import Counter
 from pathlib import Path
 
 SKILL = Path(__file__).resolve().parent.parent
@@ -16,7 +17,7 @@ AUDIT = SKILL / "scripts" / "design_audit.py"
 PRESET_B = SKILL / "templates" / "design" / "presets" / "famille-b.tokens.json"
 sys.path.insert(0, str(SKILL / "scripts"))
 
-from design_audit import score  # noqa: E402
+from design_audit import _a1, score  # noqa: E402
 from design_dtcg import load  # noqa: E402
 
 GREYS = ["#777", "#7a7a7a", "#808080", "#858585", "#888", "#8c8c8c", "#909090", "#959595"]
@@ -434,6 +435,38 @@ class TestDesignAudit(unittest.TestCase):
         self.assertEqual(len(g01), 1, g01)                  # paire identique dédoublonnée
         self.assertIn("app.css", g01[0]["where"])
         self.assertLess(score(proj)["criteres"]["A1"]["points"], 10)
+
+    # --- contraste résolu par la cascade : la part non mesurée n'est jamais ✅ --------------------------------------
+
+    def test_g01_unverified_when_unresolved(self):
+        proj = self.tmp / "g01-sombre"
+        write(proj / "a.css", ":root { color-scheme: dark; }\n.x { color: #777; }\n")
+        out = self.tmp / "g01-sombre.md"
+        run(["audit", proj, "--out", out])
+        text = out.read_text(encoding="utf-8")
+        unverified = text.split("## Non vérifié", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("`G01-CONTRAST`", unverified)
+        self.assertIn("1 couleur(s) de texte sans fond trouvé", unverified)
+        self.assertNotIn("`G01-CONTRAST`", text.split("## ✅ Sain", 1)[1].split("\n## ", 1)[0])
+
+    def test_a1_partial_when_unresolved(self):
+        proj = self.tmp / "a1-sombre"
+        write(proj / "a.css", ":root { color-scheme: dark; }\n.x { color: #777; }\n")
+        a1 = score(proj)["criteres"]["A1"]
+        self.assertIsNone(a1["points"])
+        self.assertIn("non vérifié", a1["justification"])
+        total, why, measured = _a1(None, [], {}, Counter(), {"measured": 3, "unresolved": 1, "presumed": 0,
+                                                             "findings": []})
+        self.assertEqual((total, measured), (7, 7))           # 10 * 3 / (3 + 1), arrondi à l'entier inférieur
+        self.assertIn("non vérifié", why)
+        self.assertIn("1 couleur(s) de texte sans fond trouvé", why)
+
+    def test_a1_counts_presumed(self):
+        proj = self.tmp / "a1-suppose"
+        write(proj / "a.css", ".x { color: #bbb; }\n")
+        a1 = score(proj)["criteres"]["A1"]
+        self.assertLess(a1["points"], 10)
+        self.assertIn("supposé", a1["justification"])
 
     # --- I8 : auditer la source n'écrit pas dans la source --------------------------------------------------------
 
