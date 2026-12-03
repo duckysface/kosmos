@@ -312,6 +312,27 @@ class TestDesignAudit(unittest.TestCase):
               ".a { transition: opacity 200ms ease; }\n")
         self.assertIn("courbes (1) 1/1", score(proj, None)["criteres"]["E7"]["justification"])
 
+    def test_qa_e7_durations_in_variables(self):
+        proj = self.tmp / "qa-e7-var"
+        write(proj / "tokens" / "motion.css", ":root {\n  --dur-fast: 200ms;\n  --dur-slow: .3s;\n}\n")
+        write(proj / "a.css", ".a { transition: opacity var(--dur-fast) ease; }\n"
+              ".b { animation: fade var(--dur-slow) ease; }\n")
+        self.assertIn("durées (2) 2/2", score(proj, None)["criteres"]["E7"]["justification"])
+
+    def test_audit_motion_long_unverified_when_var_unresolved(self):
+        proj = self.tmp / "audit-motion-nv"
+        write(proj / "a.css", ".b { transition: opacity var(--absente) ease; }\n")
+        out = self.tmp / "audit-motion-nv-out" / "audit.md"
+        run(["audit", proj, "--out", out])
+        text = out.read_text(encoding="utf-8")
+        self.assertIn("`MOTION-LONG` — aucune occurrence : non vérifié (1 durée(s) en variable non résolue(s))", text)
+        self.assertNotIn("- `MOTION-LONG` — aucune occurrence\n", text)
+        ok = self.tmp / "audit-motion-ok"
+        write(ok / "a.css", ":root { --d: 200ms; }\n.b { transition: opacity var(--d) ease; }\n")
+        run(["audit", ok, "--out", self.tmp / "audit-motion-ok-out" / "audit.md"])
+        self.assertIn("- `MOTION-LONG` — aucune occurrence\n",
+                      (self.tmp / "audit-motion-ok-out" / "audit.md").read_text(encoding="utf-8"))
+
     def test_qa_accent_without_usage_is_partial(self):
         e1 = score(self.seed_a, None)["criteres"]["E1"]
         self.assertIn("accent : non vérifié", e1["justification"])

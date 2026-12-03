@@ -10,6 +10,7 @@ Deux familles de règles :
 Sources reformulées : web-design-guidelines (a11y), emil-design-eng (motion), impeccable et
 design-taste-frontend (anti-slop). Voir NOTICE.md.
 """
+import functools
 import json
 import math
 import re
@@ -30,6 +31,7 @@ MAX_PER_RULE_FILE = 50
 MAX_UI_WEIGHTS = 3          # ADN E2 : trois graisses d'interface au plus (G08 et la QA E2 partagent ce seuil)
 WEB_EXT = {".html", ".htm", ".jsx", ".tsx", ".vue", ".svelte", ".astro", ".js", ".ts"}
 MARKUP_EXT = {".html", ".htm"}
+JS_EXT = {".js", ".jsx", ".ts", ".tsx"}
 FONT_BLACKLIST = {"inter", "roboto", "open sans", "lato", "montserrat", "poppins", "space grotesk",
                   "plus jakarta sans", "outfit", "instrument sans", "instrument serif", "fraunces",
                   "ibm plex sans"}
@@ -67,7 +69,7 @@ class Rule:
     exts: set
     message: str
     source: str
-    test: Optional[Callable] = None   # test(match, texte) -> bool : confirme (ou écarte) une occurrence
+    test: Optional[Callable] = None   # test(match, texte, ext) -> bool : confirme (ou écarte) une occurrence
 
 
 # --- aides ----------------------------------------------------------------------------------------------------
@@ -120,30 +122,30 @@ def _layer_lengths(layer):
 
 # --- tests contextuels des règles ----------------------------------------------------------------------------
 
-def _t_div_click(m, text):
+def _t_div_click(m, text, ext=None):
     tag = m.group(0)
     return re.search(r"\bonclick\s*=", tag, re.I) is not None and not re.search(r"\brole\s*=", tag, re.I)
 
 
-def _t_img_alt(m, text):
+def _t_img_alt(m, text, ext=None):
     return re.search(r"(?<![\w-])alt\s*=", m.group(0), re.I) is None
 
 
-def _t_outline(m, text):
+def _t_outline(m, text, ext=None):
     return ":focus-visible" not in text
 
 
-def _t_lang(m, text):
+def _t_lang(m, text, ext=None):
     return not re.search(r"\blang\s*=", m.group(0), re.I)
 
 
-def _t_autocomplete(m, text):
+def _t_autocomplete(m, text, ext=None):
     tag = m.group(0)
     kind = (_attr(tag, "type") or "").lower()
     return kind in ("email", "password", "tel") and not re.search(r"\bautocomplete\s*=", tag, re.I)
 
 
-def _t_label(m, text):
+def _t_label(m, text, ext=None):
     tag = m.group(0)
     if (_attr(tag, "type") or "").lower() in ("hidden", "submit", "button", "reset", "image"):
         return False
@@ -181,14 +183,16 @@ def _too_long(value):
     return False
 
 
-def _t_long(m, text):
+def _t_long(m, text, ext=None):
     decl = m.group(0)
-    if _motion_exempt(decl, *_block_at(text, m.start())):
+    # Exemption par sélecteur seulement dans une feuille de style ou un bloc <style> (jamais un nom de fonction JS).
+    selector, body = ("", "") if ext in JS_EXT else _block_at(_style_text(text, ext), m.start())
+    if _motion_exempt(decl, selector, body):
         return False
     return _too_long(decl.split(":", 1)[1])
 
 
-def _t_layout(m, text):
+def _t_layout(m, text, ext=None):
     for seg in _split_top(m.group(0).split(":", 1)[1]):
         words = re.findall(r"[a-z-]+", seg.strip().lower())
         if words and any(words[0] == p or words[0].startswith(p + "-") for p in LAYOUT_PROPS):
@@ -196,12 +200,12 @@ def _t_layout(m, text):
     return False
 
 
-def _t_font(m, text):
+def _t_font(m, text, ext=None):
     families = _split_top(m.group(1))
     return families[0].strip().strip("\"'").strip().lower() in FONT_BLACKLIST
 
 
-def _t_violet(m, text):
+def _t_violet(m, text, ext=None):
     for c in _colors_in(m.group(0)):
         ch = _chroma_hue(c)
         if ch and ch[0] > 0.08 and 270 <= ch[1] <= 330:
@@ -209,7 +213,7 @@ def _t_violet(m, text):
     return False
 
 
-def _t_glow(m, text):
+def _t_glow(m, text, ext=None):
     for layer in _split_top(m.group(1)):
         lens = _layer_lengths(layer)
         if len(lens) >= 3 and lens[2] >= 24:
@@ -220,11 +224,11 @@ def _t_glow(m, text):
     return False
 
 
-def _t_emoji(m, text):
+def _t_emoji(m, text, ext=None):
     return _EMOJI.search(m.group(2)) is not None
 
 
-def _t_bounce(m, text):
+def _t_bounce(m, text, ext=None):
     return float(m.group(1)) > 1 or float(m.group(2)) > 1
 
 
@@ -286,20 +290,35 @@ def _files(root):
 
 
 _ANY_COMMENT = re.compile(r"/\*.*?\*/|<!--.*?-->", re.S)
+# JS/TS : seulement un commentaire bloc en début de ligne, juste après `{` (JSX `{/* */}`) ou après la fin d'une
+# instruction (`;`) ; ailleurs, `/*` peut être dans une chaîne (`"src/*.js"`).
+_JS_COMMENT = re.compile(r"(^[ \t]*|[{;][ \t]*)(/\*.*?\*/)", re.S | re.M)
+
+
+def _blank(s):
+    return re.sub(r"[^\n]", " ", s)
+
+
+def _rule_text(raw, ext):
+    """Texte vu par les règles regex : commentaires remplacés par des espaces, sauts de ligne gardés."""
+    if ext in JS_EXT:
+        return _JS_COMMENT.sub(lambda m: m.group(1) + _blank(m.group(2)), raw)
+    return _ANY_COMMENT.sub(lambda m: _blank(m.group(0)), raw)
 
 
 def check_files(root):
     """Applique les règles regex à chaque fichier de style/markup de `root`. Les commentaires `/* */` et `<!-- -->`
-    sont remplacés par des espaces (sauts de ligne gardés) ; les commentaires `//` restent (risque avec les URL)."""
+    sont remplacés par des espaces (sauts de ligne gardés ; en JS/TS, voir `_JS_COMMENT`) ; les commentaires `//`
+    restent (risque avec les URL)."""
     out = []
     for rel, ext, raw in _files(root):
-        text = _ANY_COMMENT.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)), raw)
+        text = _rule_text(raw, ext)
         for rule in RULES:
             if ext not in rule.exts:
                 continue
             n = 0
             for m in rule.pattern.finditer(text):
-                if rule.test is not None and not rule.test(m, text):
+                if rule.test is not None and not rule.test(m, text, ext):
                     continue
                 out.append(Finding(rule.id, rule.level, rule.category, rule.message,
                                    "%s:%d" % (rel, _line_of(text, m.start())), rule.source))
@@ -377,6 +396,12 @@ def _style_only(text, ext):
         pos = m.end(1)
     out.append(re.sub(r"[^\n]", " ", text[pos:]))
     return "".join(out)
+
+
+@functools.lru_cache(maxsize=8)
+def _style_text(text, ext):
+    """`_style_only` en cache : la règle MOTION-LONG le demande à chaque occurrence d'un même fichier."""
+    return _style_only(text, ext)
 
 
 def _norm_selector(sel):
@@ -637,10 +662,11 @@ def _focus_outline_findings(files, defined):
     return out
 
 
-def _motion_token_findings(root, defined):
-    """MOTION-LONG pour les durées passées par des variables (`transition: opacity var(--dur) ease`). Les durées
-    écrites en dur restent à la règle regex : une déclaration déjà trop longue en dur n'est pas reprise ici."""
-    out = []
+def motion_var_report(root, defined):
+    """Durées passées par des variables (`transition: opacity var(--dur) ease`) -> {"findings" : MOTION-LONG,
+    "unresolved" : déclarations dont une variable reste introuvable}. Les durées écrites en dur restent à la règle
+    regex : une déclaration déjà trop longue en dur n'est pas reprise ici."""
+    out, unresolved = [], 0
     rx = re.compile(r"(?<![\w-])" + _MOTION_DECL, re.I)
     for rel, text, start, body, sels in _css_rules(root)[0]:
         for d in rx.finditer(body):
@@ -649,12 +675,14 @@ def _motion_token_findings(root, defined):
             if "var(" not in raw or _too_long(raw) or _motion_exempt(decl, ", ".join(sels), body):
                 continue
             value = expand_vars(raw, defined)
-            if value is not None and _too_long(value):
+            if value is None:
+                unresolved += 1
+            elif _too_long(value):
                 out.append(Finding("MOTION-LONG", WARN, "motion",
                                    "Durée > 500 ms (via une variable) pour une interface : viser 100 à 300 ms "
                                    "(hors modal, drawer, toast).", "%s:%d" % (rel, _line_of(text, start + d.start())),
                                    _EMIL))
-    return out
+    return {"findings": out, "unresolved": unresolved}
 
 
 def check_computed(scan, tokens=None, root=None):
@@ -683,7 +711,7 @@ def check_computed(scan, tokens=None, root=None):
             out.append(Finding("G03-FOCUS", BLOCK, "a11y",
                                "Aucun :focus-visible alors que le projet a des éléments interactifs.", "", _KOSMOS))
         out += _focus_outline_findings(files, scan.get("vars_defined", {}))
-        out += _motion_token_findings(root, scan.get("vars_defined", {}))
+        out += motion_var_report(root, scan.get("vars_defined", {}))["findings"]
         out += _undefined_findings(scan, root)
         moving = scan.get("durations_ms") or any(
             re.search(r"@keyframes|(?<![\w-])animation\s*:", t) for _r, _e, t in files)

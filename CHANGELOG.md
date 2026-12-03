@@ -38,9 +38,13 @@ All notable changes to this project are documented here. The format follows
 - **Durations in tokens are checked.** `MOTION-LONG` now also flags `transition`/`animation` declarations whose
   duration comes from a variable (`opacity var(--dur-fast) ease` with `--dur-fast: 800ms`). Hard-coded values stay
   with the regex rule; one line never gets two findings. Modal, drawer and toast are exempt by selector as well as
-  by declaration.
+  by declaration; selector-based exemptions only apply in style files and `<style>` blocks, never to JS function
+  or object names. When a duration uses a `var()` that cannot be resolved and `MOTION-LONG` has no finding, the
+  audit lists the rule as « non vérifié » (« N durée(s) en variable non résolue(s) ») instead of ✅. QA E7 counts
+  durations held in variables.
 - **False positives removed.** Comments (`/* */`, `<!-- -->`) are blanked before the regex rules run (line
-  numbers kept; `//` comments are left alone), so a commented `<input>` no longer raises `A11Y-LABEL` or
+  numbers kept; `//` comments are left alone; in JS/TS only block comments at the start of a line or right after
+  `{` or `;` are blanked, so `"src/*.js"` in a string hides nothing), so a commented `<input>` no longer raises `A11Y-LABEL` or
   `A11Y-AUTOCOMPLETE`. `font-family: inherit` (and `initial`, `unset`, `revert`, `var()`) is no longer counted as a
   font family. `G03-FOCUS` only targets `outline: var(--x)` alone; `outline: var(--w) solid transparent` is valid.
   Infinite animations on `spinner`, `loader`, `progress` or `skeleton` selectors are exempt from `MOTION-LONG`,
@@ -51,6 +55,8 @@ All notable changes to this project are documented here. The format follows
 - `px_of(value, defined, font_context=False)`, `duration_ms(value, defined)` and `expand_vars(value, defined)` in
   `design_tokens.py`: resolve `var()` chains (with fallbacks, loop-safe) then convert to px (rem = 16 px) or ms.
   `_resolve_value` in `design_check.py` now uses `expand_vars`.
+- `motion_var_report(root, defined)` in `design_check.py`: `MOTION-LONG` findings for durations held in variables
+  plus the count of unresolved ones.
 
 ## [3.0.0] - 2026-12-02
 

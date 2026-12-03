@@ -24,12 +24,13 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 from design_check import (BLOCK, LOADER, MARKUP_EXT, MAX_UI_WEIGHTS, RULES, WARN, WEB_EXT,  # noqa: E402
-                          _files as _check_files, _interactive, check_all, pair_report)
+                          JS_EXT, _files as _check_files, _interactive, _style_only, check_all,
+                          motion_var_report, pair_report)
 from design_color import luminance, parse_color, to_oklab  # noqa: E402
 from design_dtcg import (_css_name, build_css, build_kotlin, build_swift, build_tailwind,  # noqa: E402
                          contrast_matrix, leaves, load, resolve_value, validate)
 from design_tokens import (STYLE_EXT, _is_token_file, _read, _style_files, cluster_colors,  # noqa: E402
-                           expand_vars, px_of, scan_styles, to_dtcg)
+                           _VAR_USE as _VAR_CALL, duration_ms, expand_vars, px_of, scan_styles, to_dtcg)
 from design_package import (build_index, build_lint, build_manifest, check_doc, contrast_error,  # noqa: E402
                             render_report)  # noqa: E402
 from foundations import guard_source, looks_like_design_export  # noqa: E402
@@ -98,10 +99,11 @@ def _g01_unverified(tokens, pairs):
     return None if tokens or pairs.get("measured") else "ni jetons ni paire texte/fond mesurable"
 
 
-def _verdicts(findings, files, tokens, scan, pairs):
+def _verdicts(findings, files, tokens, scan, pairs, motion_unresolved=0):
     """(sains, non vérifiés). Une règle n'est ✅ que si au moins un fichier qu'elle vise a été lu (ou, pour les
     garde-fous calculés, si son échantillon n'est pas vide) ; sinon elle part dans « Non vérifié ».
-    `pairs` : le `pair_report` du code (mesurées, sans fond trouvé, fond supposé)."""
+    `pairs` : le `pair_report` du code (mesurées, sans fond trouvé, fond supposé). `motion_unresolved` : durées en
+    variable non résolues ; sans constat MOTION-LONG, la règle passe alors en « non vérifié »."""
     hit = {f.rule for f in findings}
     exts = {e for _r, e, _t in files}
     colors_read = bool(scan.get("colors")) or scan.get("hardcoded", {}).get("colors", 0) > 0
@@ -115,6 +117,9 @@ def _verdicts(findings, files, tokens, scan, pairs):
     sain, unverified = [], []
     items = [(r.id, "aucune occurrence", None if exts & r.exts else "aucun fichier %s lu" % _ext_label(r.exts))
              for r in RULES]
+    if motion_unresolved:
+        items = [(rid, text, why or "%d durée(s) en variable non résolue(s)" % motion_unresolved
+                  if rid == "MOTION-LONG" else why) for rid, text, why in items]
     items += [(rid, text, computed_why[rid] if rid in computed_why else (None if files else nothing))
               for rid, text in COMPUTED_LABELS.items()]
     for rid, text, why in items:
@@ -138,10 +143,10 @@ def matrix_markdown(tokens):
     return "\n".join(lines)
 
 
-def render_audit(root, findings, scan, tokens, date, files=(), pairs=None):
+def render_audit(root, findings, scan, tokens, date, files=(), pairs=None, motion_unresolved=0):
     blocks = [f for f in findings if f.level == BLOCK]
     warns = [f for f in findings if f.level == WARN]
-    sain, unverified = _verdicts(findings, list(files), tokens, scan, pairs)
+    sain, unverified = _verdicts(findings, list(files), tokens, scan, pairs, motion_unresolved)
 
     def line(f):
         return f"- [ ] `{f.rule}` {f.message}" + (f" ({f.where})" if f.where else "")
@@ -227,7 +232,8 @@ def cmd_audit(args):
     files = list(_check_files(root))
     pairs = pair_report(root, scan.get("vars_defined", {}))
     date = today()
-    text, counts = render_audit(root, findings, scan, tokens, date, files, pairs)
+    motion = motion_var_report(root, scan.get("vars_defined", {}))["unresolved"]
+    text, counts = render_audit(root, findings, scan, tokens, date, files, pairs, motion)
     _write(dest, text)
     # La mémoire du dossier audité n'est touchée que si le rapport y est écrit (jamais quand --out sort de la
     # source, ni quand guard_source a détourné l'écriture d'un export brut).
@@ -777,16 +783,21 @@ def _e7(tokens, scan, sources):
         if p[-1].startswith("dur") and m:
             durs.add(float(m.group(1)) * (1000 if m.group(2) == "s" else 1))
     durs |= {float(d) for d in _items(scan, "durations_ms")}
+    defined = scan.get("vars_defined", {})
+    motion_decl = r"(?<![\w-])(?:transition|animation)[\w-]*\s*:[^;}]*"
+    durs |= {float(ms) for _r, t, tok in sources if not tok for decl in re.findall(motion_decl, t)
+             for v in _VAR_CALL.finditer(decl) if (ms := duration_ms(v.group(0), defined)) is not None}
     # `linear` sur un indicateur de chargement (spinner, loader, progress, skeleton) n'est pas une courbe d'interface.
-    loader_linear = sum(len(re.findall(r"(?<![\w-])linear(?![\w-])", decl)) for _r, t, _k in sources
-                        for sel, body in _RULE.findall(t) if LOADER.search(sel)
-                        for decl in re.findall(r"(?<![\w-])(?:transition|animation)[\w-]*\s*:[^;}]*", body))
+    # Sélecteurs lus seulement dans les feuilles de style et les blocs <style>, jamais dans du JS.
+    loader_linear = sum(len(re.findall(r"(?<![\w-])linear(?![\w-])", decl)) for r, t, _k in sources
+                        if Path(r).suffix.lower() not in JS_EXT
+                        for sel, body in _RULE.findall(_style_only(t, Path(r).suffix.lower()))
+                        if LOADER.search(sel) for decl in re.findall(motion_decl, body))
     used = {i["value"]: i["count"] for i in scan.get("easings", [])}
     if "linear" in used and used["linear"] <= loader_linear:
         del used["linear"]
     eases = {"cubic-bezier(%s)" % ",".join("%g" % x for x in v) for _p, v in _group(tokens, "motion", "ease")
              if isinstance(v, list)} | set(used)
-    defined = scan.get("vars_defined", {})
     amps = []
     for _r, t, _k in sources:
         for m in re.finditer(r"translate(?:[XYZ]|3d)?\(((?:[^()]|\([^()]*\))*)\)", t):

@@ -313,6 +313,28 @@ class TestDesignCheck(unittest.TestCase):
         card = self.project("card-infinite", ".card { animation: pulse 1s ease infinite; }\n")
         self.assertEqual(len(self.found(card, "MOTION-LONG")), 1)          # autre sélecteur : pas exempté
 
+    def test_js_glob_string_is_not_a_comment(self):
+        d = self.misc.parent / "js-glob"
+        write(d / "a.jsx", 'const g = "src/**/*.js"; <input type="email">\n')
+        self.assertIn("A11Y-AUTOCOMPLETE", {f.rule for f in check_files(d)})
+        far = self.misc.parent / "js-glob-far"
+        write(far / "a.jsx", 'const g = "src/*.js";\n<input type="email">\nconst h = 1; /* fin */\n'
+                             '{/* <input type="email"> */}\n')
+        found = [f.where for f in check_files(far) if f.rule == "A11Y-AUTOCOMPLETE"]
+        self.assertEqual(found, ["a.jsx:2"])                       # le commentaire JSX {/* */} est blanchi
+
+    def test_js_function_name_is_not_a_selector(self):
+        d = self.misc.parent / "js-spinner"
+        write(d / "a.jsx", 'function Spinner() { return <div style={{transition: "opacity 900ms"}} /> }\n')
+        self.assertEqual(len([f for f in check_files(d) if f.rule == "MOTION-LONG"]), 1)
+        obj = self.misc.parent / "js-spinner-obj"
+        write(obj / "a.js", 'const styles = { spinner: { animation: "spin 900ms linear infinite" } };\n')
+        self.assertEqual(len([f for f in check_files(obj) if f.rule == "MOTION-LONG"]), 1)
+        html = self.misc.parent / "html-spinner"
+        write(html / "a.html", "<style>\n.spinner { animation: spin 1s linear infinite; }\n</style>\n"
+                               '<div class="spinner" style="animation: spin 1s linear infinite"></div>\n')
+        self.assertEqual([f.where for f in check_files(html) if f.rule == "MOTION-LONG"], ["a.html:4"])
+
     def test_outline_var_with_style_ok(self):
         d = self.project("outline-style", ":root { --ring-w: 2px; }\n"
                          ":focus-visible { outline: var(--ring-w) solid transparent; }\n")
