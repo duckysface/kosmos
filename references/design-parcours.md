@@ -27,11 +27,11 @@ lecture design d'une ligne : « Je lis ceci comme : <type> pour <public>, ton <a
 | 1 Inventaire | Les **entrées** seulement (brief, logo, charte, textes, photos). Rien à appliquer : pas de source à copier. | `detect_project.py scan` | — |
 | 2 Sous-agents | `art-director` (3 directions max, chacune ancrée sur une famille A–D, + standard de la catégorie, contrôle des clusters IA) ; `marque` (`brand.md`, contrastes calculés) ; `motion` ; `a11y` ; `screens` (liste d'écrans avec états vide / chargement / erreur / dense). | `design-agents.md` | — |
 | 3 Plan + validation | Directions présentées avec un aperçu (planche de tokens + 1 écran clé). | `decision` du choix | **choix et accord explicites avant toute génération** |
-| 4 Génération | Graine de tokens, composants (3 fichiers chacun : `.jsx`, `.d.ts`, `.prompt.md`), écrans dans `ui_kits/<plateforme>/`, contenu réaliste (pas de lorem, placeholders honnêtes). Mémoire `.agents/`. | `kosmos design seed --famille <a\|b\|c\|d> --name <Nom> --out <scratchpad>/graine` (dossier vide ou inexistant : écrit `design-system/`, `DESIGN.md`, `docs/design/brand.md`), copie dans la cible ; pour le mobile ou après une retouche de `tokens.json` : `kosmos design build <cible>/design-system/tokens.json --out <cible>/design-system/build --targets css,swift,kotlin` (un `tokens.css` plat + `Theme.swift`, `Theme.kt`) | — |
+| 4 Génération | Graine de tokens, composants (3 fichiers chacun : `.jsx`, `.d.ts`, `.prompt.md`), écrans dans `ui_kits/<plateforme>/`, contenu réaliste (pas de lorem, placeholders honnêtes). Mémoire `.agents/`. | `kosmos design seed --famille <a\|b\|c\|d> --name <Nom> --out <scratchpad>/graine` (dossier vide ou inexistant : écrit `design-system/`, `DESIGN.md`, `docs/design/brand.md`), copie dans la cible ; après une retouche de `tokens.json` : `kosmos design build <cible>/design-system/tokens.json --split --out <cible>/design-system` (réécrit `tokens/*.css` et `base.css` comme la graine ; un fichier retouché à la main, sans l'en-tête `kosmos:tokens`, est gardé et signalé, code 1) ; pour le mobile : `kosmos design build <cible>/design-system/tokens.json --out <cible>/design-system/build --targets swift,kotlin` (`Theme.swift`, `Theme.kt` ; ce dossier est ignoré par l'audit) | — |
 | 5 Fichiers racine | `DESIGN.md` (graine), `brand.md`, `PRODUCT.md`, `docs/design/screens.md` (mode visiteur, action primaire, états, mouvement par écran), un `screen-brief.md` par écran clé. **5b** paquet. | `templates/design/*` ; `kosmos design package <cible>/design-system --write` | — |
 | 6 Fondations + 6c | Fondations inchangées, puis **6c QA design** : audit, QA, captures 390 / 768 / 1280 / 1440, revue par un sous-agent neuf. | `kosmos design audit <cible> --tokens <cible>/design-system/tokens.json` puis `kosmos design qa <cible>` | verdict `ship` ou corrections (2 tours max) |
 | 7–8 | Inchangées (mode complet). | — | — |
-| 9 Clôture | `DESIGN.md` **régénéré depuis le code** livré. Refus de clore sous **85/100** ou accessibilité **< 24/30**, ou avec un ❌ design ouvert. | `kosmos design qa <cible>` | note finale dans `etat.md` |
+| 9 Clôture | `DESIGN.md` **régénéré depuis le code** livré : le bloc des valeurs (entre `<!-- kosmos:tokens:start -->` et `<!-- kosmos:tokens:end -->`) par la commande, le reste relu à la main (l'en-tête YAML n'est pas régénéré). Refus de clore sous **85/100** ou accessibilité **< 24/30**, ou avec un ❌ design ouvert. | `kosmos design doc <cible>` (aperçu) puis `kosmos design doc <cible> --write` ; `kosmos design qa <cible>` | note finale dans `etat.md` |
 
 Règles propres à Créer :
 - Les tokens `tokens.json` (DTCG) font foi ; le CSS est généré. Un composant ne lit que des rôles (`var(--color-…)`).
@@ -102,7 +102,7 @@ conservé dans `prototypes/` et la capture « avant » dans `docs/design/capture
 | `brand.md` | charte : valeur + rôle + repli + règles | Créer |
 | `docs/design/screens.md` | route, mode visiteur, action primaire, états, mouvement | tous |
 | `docs/design/briefs/<écran>.md` | contrat de direction (`templates/design/screen-brief.md`) | Créer, Améliorer |
-| `docs/design/audit.md`, `qa.md` | rapports des commandes | tous |
+| `docs/design/audit.md`, `qa.md` | rapports des commandes (écrits dans le dossier seulement s'il a déjà `.agents/`, `DESIGN.md` ou `docs/design/` ; sinon dossier temporaire, sauf `--out` ou `--write`) | tous |
 | `docs/design/captures/` | captures avant / après | Améliorer, Réparer, Créer (6c) |
 
 ## Sources

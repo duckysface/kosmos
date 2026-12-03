@@ -45,6 +45,8 @@ Une étape non faite en mode rapide est quand même tracée (`journal --step N -
 
 Le parcours se confirme à l'étape 0 ; tableaux détaillés et exception « redessiner » : `references/design-parcours.md`. Les parcours n'ajoutent que des sous-étapes lettrées (1c, 5b, 6c), jamais d'étape numérotée.
 
+Après une retouche de `design-system/tokens.json` : `kosmos design build <cible>/design-system/tokens.json --split --out <cible>/design-system` (les fichiers retouchés à la main sont gardés et signalés). À l'étape 9 : `kosmos design doc <cible> --write` régénère le bloc des valeurs de `DESIGN.md`. `design audit` et `design qa` n'écrivent dans un dossier que s'il est déjà un projet Kosmos (`.agents/`, `DESIGN.md` ou `docs/design/`).
+
 ## Mémoire en direct : 2 appels par étape
 
 Tant que la cible n'existe pas (étapes 0 à 3), la mémoire vit dans `<scratchpad>/memoire-preprod/`. À l'étape 4 elle est rejouée dans `<cible>/.agents/memory/` (`--import-preprod`) ; ensuite on écrit directement là.

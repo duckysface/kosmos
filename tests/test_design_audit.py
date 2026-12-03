@@ -54,7 +54,7 @@ class TestDesignAudit(unittest.TestCase):
         write(cls.export / "index.html", "<html lang=fr><body><p>x</p></body></html>\n")
 
     def test_audit_writes_report_and_counts(self):
-        r = run(["audit", self.broken, "--json"])
+        r = run(["audit", self.broken, "--json", "--write"])     # dossier hors projet Kosmos : --write requis
         data = json.loads(r.stdout)
         self.assertGreater(data["counts"]["❌"], 0)
         self.assertIn("findings", data)
@@ -545,6 +545,169 @@ class TestDesignAudit(unittest.TestCase):
         write(mem, "# Mémoire\n")
         run(["audit", proj])
         self.assertRegex(mem.read_text(encoding="utf-8"), r"\d+ non vérifié")
+
+
+    # --- Tâche 3 : build --split, design doc, écriture sûre de l'audit -------------------------------------------
+
+    MARK = "/* kosmos:tokens — source : tokens.json ; modifier tokens.json puis relancer design build --split */"
+
+    def _fresh_seed(self, name, f="a"):
+        out = self.tmp / name
+        r = run(["seed", "--famille", f, "--name", "Démo", "--out", out])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return out
+
+    def test_seed_writes_mark(self):
+        files = sorted((self.seed_a / "design-system" / "tokens").glob("*.css"))
+        self.assertEqual(len(files), 7)
+        for css in files:
+            self.assertEqual(css.read_text(encoding="utf-8").splitlines()[0], self.MARK, css.name)
+            self.assertNotIn("Généré par", css.read_text(encoding="utf-8"), css.name)
+
+    def test_build_split_regenerates(self):
+        out = self._fresh_seed("split-regen")
+        ds = out / "design-system"
+        before = {p.name: p.read_text(encoding="utf-8") for p in (ds / "tokens").glob("*.css")}
+        tokens = json.loads((ds / "tokens.json").read_text(encoding="utf-8"))
+        tokens["role"]["accent"]["fill"]["$value"] = "#123abc"
+        (ds / "tokens.json").write_text(json.dumps(tokens, ensure_ascii=False, indent=2), encoding="utf-8")
+        r = run(["build", ds / "tokens.json", "--split", "--out", ds])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        colors = (ds / "tokens" / "colors.css").read_text(encoding="utf-8")
+        self.assertIn("--color-accent-fill: #123abc;", colors)
+        self.assertEqual(colors.splitlines()[0], self.MARK)
+        for name, text in before.items():
+            if name != "colors.css":
+                self.assertEqual((ds / "tokens" / name).read_text(encoding="utf-8"), text, name)
+        self.assertFalse((ds / "Theme.kt").exists())          # --split sans --targets : CSS seulement
+        self.assertFalse((ds / "tokens.css").exists())
+
+    def test_build_split_same_as_seed(self):
+        out = self._fresh_seed("split-same", "c")
+        ds = out / "design-system"
+        before = {p.relative_to(ds).as_posix(): p.read_bytes() for p in ds.rglob("*.css")}
+        other = self.tmp / "split-same-out"
+        r = run(["build", ds / "tokens.json", "--split", "--out", other])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        after = {p.relative_to(other).as_posix(): p.read_bytes() for p in other.rglob("*.css")}
+        self.assertEqual(after, before)
+
+    def test_build_split_keeps_hand_edited(self):
+        out = self._fresh_seed("split-hand")
+        ds = out / "design-system"
+        spacing = ds / "tokens" / "spacing.css"
+        edited = "\n".join(spacing.read_text(encoding="utf-8").splitlines()[1:]) + "\n/* retouche */\n"
+        spacing.write_text(edited, encoding="utf-8")
+        r = run(["build", ds / "tokens.json", "--split", "--out", ds])
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("spacing.css", r.stdout + r.stderr)
+        self.assertIn("modifié à la main, gardé", r.stdout + r.stderr)
+        self.assertEqual(spacing.read_text(encoding="utf-8"), edited)
+
+    def test_build_split_with_targets(self):
+        out = self.tmp / "split-targets"
+        r = run(["build", PRESET_B, "--split", "--targets", "css,kotlin", "--out", out])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue((out / "tokens" / "colors.css").is_file())
+        self.assertTrue((out / "styles.css").is_file())
+        self.assertTrue((out / "Theme.kt").is_file())
+        self.assertFalse((out / "tokens.css").exists())
+        self.assertFalse((out / "theme.css").exists())
+
+    def test_build_warns_when_out_is_skipped_by_audit(self):
+        r = run(["build", PRESET_B, "--out", self.tmp / "proj-skip" / "dist", "--targets", "css"])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("ignoré par l'audit", r.stderr)
+        r = run(["build", PRESET_B, "--out", self.tmp / "proj-skip" / "styles", "--targets", "css"])
+        self.assertNotIn("ignoré par l'audit", r.stderr)
+
+    def _edit_dur(self, out, value):
+        path = out / "design-system" / "tokens.json"
+        tokens = json.loads(path.read_text(encoding="utf-8"))
+        tokens["motion"]["dur-2"]["$value"] = value
+        path.write_text(json.dumps(tokens, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    @staticmethod
+    def _outside(text):
+        head, rest = text.split("<!-- kosmos:tokens:start -->")
+        return head, rest.split("<!-- kosmos:tokens:end -->")[1]
+
+    def test_doc_block_equals_seed(self):
+        for f in "abcd":
+            out = self._fresh_seed(f"doc-same-{f}", f)
+            design = out / "DESIGN.md"
+            before = design.read_bytes()
+            self.assertIn(b"<!-- kosmos:tokens:start -->", before)
+            r = run(["doc", out, "--write"])
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertEqual(design.read_bytes(), before, f)
+
+    def test_doc_dry_run(self):
+        out = self._fresh_seed("doc-dry")
+        before = (out / "DESIGN.md").read_bytes()
+        self._edit_dur(out, "777ms")
+        r = run(["doc", out])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("777ms", r.stdout)
+        self.assertEqual((out / "DESIGN.md").read_bytes(), before)
+
+    def test_doc_write(self):
+        out = self._fresh_seed("doc-write")
+        design = out / "DESIGN.md"
+        before = design.read_text(encoding="utf-8")
+        self._edit_dur(out, "777ms")
+        r = run(["doc", out, "--write"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        after = design.read_text(encoding="utf-8")
+        self.assertIn("777ms", after.split("<!-- kosmos:tokens:start -->")[1])
+        self.assertEqual(self._outside(after), self._outside(before))
+
+    def test_doc_no_markers(self):
+        out = self._fresh_seed("doc-nomark")
+        design = out / "DESIGN.md"
+        text = design.read_text(encoding="utf-8")
+        head, tail = self._outside(text)
+        write(design, head + tail)
+        before = design.read_bytes()
+        r = run(["doc", out, "--write"])
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("<!-- kosmos:tokens:start -->", r.stdout + r.stderr)
+        self.assertEqual(design.read_bytes(), before)
+
+    def test_doc_missing_tokens(self):
+        proj = self.tmp / "doc-notokens"
+        write(proj / "DESIGN.md", "# x\n<!-- kosmos:tokens:start -->\n<!-- kosmos:tokens:end -->\n")
+        r = run(["doc", proj, "--write"])
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("tokens.json", r.stderr)
+        self.assertEqual((proj / "DESIGN.md").read_text(encoding="utf-8"),
+                         "# x\n<!-- kosmos:tokens:start -->\n<!-- kosmos:tokens:end -->\n")
+
+    def test_audit_plain_folder_not_written(self):
+        proj = self.tmp / "plain"
+        write(proj / "index.html", "<html lang=fr><body><p>x</p></body></html>\n")
+        r = run(["audit", proj])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertFalse((proj / "docs").exists())
+        self.assertIn("projet Kosmos", r.stderr)
+        r = run(["qa", proj])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertFalse((proj / "docs").exists())
+
+    def test_audit_kosmos_project_written(self):
+        proj = self.tmp / "plain-kosmos"
+        write(proj / "index.html", "<html lang=fr><body><p>x</p></body></html>\n")
+        write(proj / "DESIGN.md", "# Design\n")
+        r = run(["audit", proj])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue((proj / "docs" / "design" / "audit.md").is_file())
+        self.assertNotIn("projet Kosmos", r.stderr)
+
+    def test_audit_plain_folder_write_flag(self):
+        proj = self.tmp / "plain-write"
+        write(proj / "index.html", "<html lang=fr><body><p>x</p></body></html>\n")
+        self.assertEqual(run(["audit", proj, "--write"]).returncode, 0)
+        self.assertTrue((proj / "docs" / "design" / "audit.md").is_file())
 
 
 if __name__ == "__main__":

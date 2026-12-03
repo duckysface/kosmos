@@ -36,6 +36,11 @@ _LINK_STRIP = re.compile(r"\]\([^)]*\)")
 _TICK = re.compile(r"`([^`\n]+)`")
 _PATH = re.compile(r"^(?:\.{1,2}/)?[\w@][\w./@-]*\.(?:%s)$" % "|".join(re.escape(e) for e in KNOWN_EXT))
 _URL = re.compile(r"^(?:[a-zA-Z][a-zA-Z0-9+.-]*:|//|#)")
+# Durées citées dans la doc : « 240 ms », « 0,24 s », et les listes « 120, 240 et 480 ms » (l'unité finale vaut
+# pour toute la liste).
+_DUR_NUM = r"\d+(?:[.,]\d+)?"
+_DUR_RUN = re.compile(r"(?<![\w.,])((?:%s(?:\s*,\s+|\s+et\s+|\s+à\s+|\s*[-–]\s*))*%s)\s*(ms|s)(?![\w])"
+                      % (_DUR_NUM, _DUR_NUM))
 
 
 def _read(path):
@@ -309,6 +314,41 @@ def _front_name(text):
     return None, 0
 
 
+def _ms(number, unit):
+    v = float(number.replace(",", ".")) * (1000 if unit.lower() == "s" else 1)
+    return int(v) if v == int(v) else round(v, 3)
+
+
+def _token_durations(tokens):
+    """{ms : chemin} des tokens de type duration dont la valeur se résout en ms ou s."""
+    out = {}
+    for path, kind, value in typed_tokens(tokens):
+        if kind != "duration":
+            continue
+        try:
+            m = re.fullmatch(r"\s*(%s)\s*(ms|s)\s*" % _DUR_NUM, str(resolve_value(tokens, value)), re.I)
+        except ValueError:
+            continue
+        if m:
+            out.setdefault(_ms(m.group(1), m.group(2)), ".".join(path))
+    return out
+
+
+def _doc_durations(text):
+    """[(ms, n° de ligne)] des durées citées hors blocs de code."""
+    out, fenced = [], False
+    for n, line in enumerate(text.split("\n"), start=1):
+        if line.lstrip().startswith("```"):
+            fenced = not fenced
+            continue
+        if fenced:
+            continue
+        for m in _DUR_RUN.finditer(_LINK_STRIP.sub("](", line)):
+            for num in re.findall(_DUR_NUM, m.group(1)):
+                out.append((_ms(num, m.group(2)), n))
+    return out
+
+
 def _comment_lines(text):
     """[(n° de ligne, texte)] des commentaires `//` et `/* */`."""
     out = []
@@ -336,6 +376,17 @@ def check_doc(ds, tokens, namespace=None):
                 if rgba and to_hex(rgba) not in known:
                     add("DOC-HEX", "couleur %s citée mais absente des tokens" % m.group(0),
                         "%s:%d" % (_rel(ds, p), n))
+    if docs:
+        durations = _token_durations(tokens)
+        cited = {p: _doc_durations(_read(p)) for p in docs}
+        said = {ms for pairs in cited.values() for ms, _n in pairs}
+        for ms, path in sorted(durations.items()):
+            if ms not in said:
+                add("DOC-DUR", "durée %s (%g ms) des tokens absente de la doc" % (path, ms), _rel(ds, docs[0]))
+        for p, pairs in cited.items():
+            for ms, n in pairs:
+                if ms not in durations:
+                    add("DOC-DUR", "durée %g ms citée mais absente des tokens" % ms, "%s:%d" % (_rel(ds, p), n))
     skill = ds / "SKILL.md"
     if skill.is_file():
         raw, line_no = _front_name(_read(skill))

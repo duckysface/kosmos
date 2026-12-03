@@ -51,6 +51,13 @@ All notable changes to this project are documented here. The format follows
   font family. `G03-FOCUS` only targets `outline: var(--x)` alone; `outline: var(--w) solid transparent` is valid.
   Infinite animations on `spinner`, `loader`, `progress` or `skeleton` selectors are exempt from `MOTION-LONG`,
   and `linear` on those selectors is not counted as a curve in QA E7.
+- **`design audit` and `design qa` no longer write into a folder that is not a Kosmos project.** Without `--out`
+  or `--write`, the report is written inside the audited folder only when it already has `.agents/`, `DESIGN.md`
+  or `docs/design/`; otherwise it goes to a temporary folder with a warning, as for a raw design export. The
+  memory line is still updated only when the report lands inside the audited folder.
+- `design build` without `--split` warns when `--out` lies in a folder the audit skips (`build`, `dist`,
+  `node_modules`…).
+- The split token files no longer start with a « Généré par Kosmos » comment (now the `kosmos:tokens` header).
 
 ### Added
 
@@ -59,6 +66,18 @@ All notable changes to this project are documented here. The format follows
   `_resolve_value` in `design_check.py` now uses `expand_vars`.
 - `motion_var_report(root, defined)` in `design_check.py`: `MOTION-LONG` findings for durations held in variables
   plus the count of unresolved ones.
+- **`design build --split`** regenerates `tokens/<part>.css`, `tokens/base.css` (and `styles.css` when missing)
+  exactly as `seed` writes them, so an edit to `tokens.json` can be pushed to the split files. Every generated
+  file starts with the `/* kosmos:tokens — … */` header; a file whose first line is not that header is kept
+  (« modifié à la main, gardé »), listed, and the exit code is 1. With `--split` the default target is CSS only;
+  `--targets` still adds flat Tailwind, Swift or Kotlin files in `--out`.
+- **`design doc <project> [--tokens f.json] [--write]`** regenerates the block between
+  `<!-- kosmos:tokens:start -->` and `<!-- kosmos:tokens:end -->` in `DESIGN.md` (role colours, text scale,
+  weights, spacing, radii, durations) from `design-system/tokens.json`. Without `--write` it only prints the
+  block; without markers it writes nothing, explains where to add them and exits 1; missing tokens exit 2. The
+  `DESIGN.md` template now has this block (section 9), filled by `seed` with the same content.
+- **`check_doc` compares durations** (`DOC-DUR`): a duration token not cited in the design-system docs, or a
+  duration cited in the docs (`240 ms`, `0,24 s`, `120, 240 et 480 ms`) that no token holds, is reported.
 
 ## [3.0.0] - 2026-12-02
 

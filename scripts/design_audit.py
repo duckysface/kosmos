@@ -3,12 +3,15 @@
 
     python scripts/design_audit.py audit <dossier> [--tokens f.json] [--out f.md] [--json] [--strict] [--write]
     python scripts/design_audit.py tokens <dossier> [--out f.json] [--write]
-    python scripts/design_audit.py build <tokens.json> --out <dossier> [--targets css,tailwind,swift,kotlin]
+    python scripts/design_audit.py build <tokens.json> --out <dossier> [--targets css,tailwind,swift,kotlin] [--split]
+    python scripts/design_audit.py doc <projet> [--tokens f.json] [--write]
     python scripts/design_audit.py seed --famille a|b|c|d --name NOM --out <dossier>
     python scripts/design_audit.py qa <dossier> [--tokens f.json] [--out f.md] [--json] [--write]
     python scripts/design_audit.py package <ds> [--tokens f.json] [--namespace NOM] [--strict] [--write]
 
-La source n'est jamais modifiée : sur un export de design brut, rien n'est écrit sans --out ou --write.
+La source n'est jamais modifiée : audit et qa n'écrivent dans le dossier audité que s'il est déjà un projet Kosmos
+(.agents/, DESIGN.md ou docs/design/) ; sinon, et sur un export de design brut, le rapport part dans un dossier
+temporaire, sauf --out ou --write.
 Codes de sortie : 0 ok · 1 échec en mode --strict · 2 erreur d'usage ou jetons invalides. Stdlib uniquement.
 """
 import argparse
@@ -16,6 +19,7 @@ import datetime
 import json
 import re
 import sys
+import tempfile
 import unicodedata
 from collections import Counter
 from pathlib import Path
@@ -29,7 +33,7 @@ from design_check import (BLOCK, LOADER, MARKUP_EXT, MAX_UI_WEIGHTS, RULES, WARN
 from design_color import luminance, parse_color, to_oklab  # noqa: E402
 from design_dtcg import (_css_name, build_css, build_kotlin, build_swift, build_tailwind,  # noqa: E402
                          contrast_matrix, leaves, load, resolve_value, validate)
-from design_tokens import (STYLE_EXT, _is_token_file, _read, _style_files, cluster_colors,  # noqa: E402
+from design_tokens import (SKIP_DIRS, STYLE_EXT, _is_token_file, _read, _style_files, cluster_colors,  # noqa: E402
                            _VAR_USE as _VAR_CALL, duration_ms, expand_vars, px_of, scan_styles, to_dtcg)
 from design_package import (build_index, build_lint, build_manifest, check_doc, contrast_error,  # noqa: E402
                             render_report)  # noqa: E402
@@ -41,6 +45,10 @@ OK = "✅"
 MEMORY_LINE_RE = re.compile(r"^- Design audité le .*$", re.M)
 TARGETS = ("css", "tailwind", "swift", "kotlin")
 CSS_PARTS = ("colors", "typography", "spacing", "effects", "motion", "breakpoints")
+# Première ligne de chaque tokens/*.css écrit par seed ou build --split : sans elle, le fichier est tenu pour
+# retouché à la main et n'est jamais écrasé.
+GENERATED_MARK = "/* kosmos:tokens — source : tokens.json ; modifier tokens.json puis relancer design build --split */"
+DOC_START, DOC_END = "<!-- kosmos:tokens:start -->", "<!-- kosmos:tokens:end -->"
 
 COMPUTED_LABELS = {
     "G01-CONTRAST": "Contraste texte/surface d'au moins 4,5:1",
@@ -75,6 +83,23 @@ def _guarded(root, out, default, force_write):
     if warn:
         print(f"⚠ {warn}", file=sys.stderr)
     return dest
+
+
+def is_kosmos_project(root):
+    """Projet déjà préparé : mémoire .agents/, DESIGN.md ou docs/design/ présents."""
+    return (root / ".agents").is_dir() or (root / "DESIGN.md").is_file() or (root / "docs" / "design").is_dir()
+
+
+def _report_dest(root, out, default, force_write):
+    """(chemin, avertissement ou None) pour un rapport d'audit ou de QA. --out ou --write l'emportent ; un export
+    brut est protégé par guard_source ; un dossier qui n'est pas un projet Kosmos ne reçoit rien non plus."""
+    dest, warn = guard_source(root, out, default, force_write)
+    if warn or force_write or out is not None or is_kosmos_project(root):
+        return dest, warn
+    tmp = Path(tempfile.mkdtemp(prefix="kosmos-")) / default
+    return tmp, ("ce dossier n'est pas un projet Kosmos (ni .agents/, ni DESIGN.md, ni docs/design/) : rien n'est "
+                 f"écrit dedans — rapport(s) écrit(s) sous {tmp.parent} (utiliser --out <chemin> ou --write pour "
+                 "choisir)")
 
 
 # --- audit ----------------------------------------------------------------------------------------------------
@@ -214,7 +239,7 @@ def _inside(path, root):
 
 def cmd_audit(args):
     root = _root(args.dossier)
-    dest, warn = guard_source(root, args.out, "docs/design/audit.md", args.write)
+    dest, warn = _report_dest(root, args.out, "docs/design/audit.md", args.write)
     if warn:
         print(f"⚠ {warn}", file=sys.stderr)
     tokens_path = Path(args.tokens) if args.tokens else _find_tokens_path(root)
@@ -236,7 +261,7 @@ def cmd_audit(args):
     text, counts = render_audit(root, findings, scan, tokens, date, files, pairs, motion)
     _write(dest, text)
     # La mémoire du dossier audité n'est touchée que si le rapport y est écrit (jamais quand --out sort de la
-    # source, ni quand guard_source a détourné l'écriture d'un export brut).
+    # source, ni quand l'écriture a été détournée : export brut ou dossier hors projet Kosmos).
     memory = update_memory(root, date, counts) if warn is None and _inside(dest, root) else False
     if args.json:
         print(json.dumps({"counts": {OK: counts[0], WARN: counts[1], BLOCK: counts[2], "non vérifié": counts[3]},
@@ -266,7 +291,44 @@ def cmd_tokens(args):
 
 # --- build ----------------------------------------------------------------------------------------------------
 
+def _skipped_by_audit(out):
+    """Nom du dossier de --out que l'audit ignore (build, dist…), ou None."""
+    return next((part for part in Path(out).resolve().parts if part in SKIP_DIRS), None)
+
+
+def split_files(tokens):
+    """{chemin relatif : contenu} des fichiers CSS d'un design-system, identiques pour seed et build --split."""
+    files = {f"tokens/{key}.css": text for key, text in split_css(build_css(tokens)).items()}
+    files["tokens/base.css"] = base_css(tokens)
+    return files
+
+
+STYLES_CSS = "".join(f'@import "./tokens/{n}.css";\n' for n in (*CSS_PARTS, "base"))
+
+
+def write_split(tokens, ds):
+    """Écrit tokens/*.css et styles.css dans ds. Un fichier existant sans GENERATED_MARK en première ligne est gardé
+    tel quel (retouché à la main). styles.css ne dépend pas des tokens : écrit seulement s'il manque.
+    Renvoie (écrits, gardés)."""
+    written, kept = [], []
+    for rel, text in split_files(tokens).items():
+        path = ds / rel
+        if path.exists():
+            first = path.read_text(encoding="utf-8", errors="replace").split("\n", 1)[0].rstrip("\r")
+            if first != GENERATED_MARK:
+                kept.append(path)
+                continue
+        _write(path, text)
+        written.append(path)
+    if not (ds / "styles.css").exists():
+        _write(ds / "styles.css", STYLES_CSS)
+        written.append(ds / "styles.css")
+    return written, kept
+
+
 def cmd_build(args):
+    if args.targets is None:
+        args.targets = "css" if args.split else ",".join(TARGETS)
     targets = [t.strip() for t in args.targets.split(",") if t.strip()]
     unknown = [t for t in targets if t not in TARGETS]
     if unknown:
@@ -286,10 +348,26 @@ def cmd_build(args):
     out = Path(args.out)
     makers = {"css": ("tokens.css", build_css), "tailwind": ("theme.css", build_tailwind),
               "swift": ("Theme.swift", build_swift), "kotlin": ("Theme.kt", build_kotlin)}
+    kept = []
     for t in targets:
+        if t == "css" and args.split:
+            written, kept = write_split(tokens, out)
+            for path in written:
+                print(f"→ {path}")
+            continue
         name, fn = makers[t]
         _write(out / name, fn(tokens))
         print(f"→ {out / name}")
+    skipped = _skipped_by_audit(out)
+    if skipped and not args.split:
+        print(f"⚠ {out} est dans un dossier « {skipped} » : ce dossier est ignoré par l'audit (design audit, qa) ; "
+              "les fichiers écrits ici ne seront pas mesurés.", file=sys.stderr)
+    if kept:
+        print("Fichier(s) non écrasé(s) : la première ligne n'est plus l'en-tête kosmos:tokens.")
+        for path in kept:
+            print(f"  - {path} (modifié à la main, gardé)")
+        print("Reporter la retouche dans tokens.json, supprimer le fichier, puis relancer design build --split.")
+        return 1
     return 0
 
 
@@ -331,7 +409,7 @@ def split_css(css):
         parts[key].append("  " + s)
     out = {}
     for key, lines in parts.items():
-        body = ["/* Généré par Kosmos à partir de tokens.json : ne pas éditer à la main. */", ":root {"]
+        body = [GENERATED_MARK, ":root {"]
         body += lines + ["}"]
         if key == "motion" and reduced:
             body += ["", reduced]
@@ -380,7 +458,8 @@ def base_css(tokens):
     ombre : la déclaration serait invalide et le focus disparaîtrait)."""
     ring = tokens["role"]["focus"]["ring"]["$type"]
     mobile = resolve_value(tokens, tokens["breakpoint"]["mobile"]["$value"])
-    return _BASE_HEAD % {"mobile": mobile} + (_FOCUS_SHADOW if ring == "shadow" else _FOCUS_BORDER)
+    return (GENERATED_MARK + "\n" + _BASE_HEAD % {"mobile": mobile}
+            + (_FOCUS_SHADOW if ring == "shadow" else _FOCUS_BORDER))
 
 
 def slug(text):
@@ -414,7 +493,50 @@ def seed_values(name, famille, tokens):
             "ESPACES": _flow(list(_resolved_group(tokens, "space").values())),
             "RAYONS": _flow(_resolved_group(tokens, "radius")),
             "DUREES": _durations_text(tokens),
+            "TOKENS": tokens_block(tokens),
             "FOCUS": "une ombre, posée en box-shadow" if ring == "shadow" else "un trait, posé en outline"}
+
+
+def _leaf_values(tokens, group, ttype=None):
+    """[(nom, valeur résolue)] des feuilles d'un groupe (chemin pointé), filtrées par $type si donné."""
+    node = tokens
+    for key in group.split("."):
+        node = node.get(key) if isinstance(node, dict) else None
+    if not isinstance(node, dict):
+        return []
+    out = []
+    for path, leaf in leaves(node):
+        if ttype is None or leaf.get("$type") == ttype:
+            out.append((".".join(path), resolve_value(tokens, leaf["$value"])))
+    return out
+
+
+def _named(pairs):
+    """« badge 6px · card 10px » ; le nom est omis quand il répète la valeur (« 11 » -> « 11px »)."""
+    if not pairs:
+        return "aucun"
+    return " · ".join(str(value) if re.fullmatch(re.escape(name.replace("-", ".")) + r"[a-z%]*", str(value)) else f"{name} {value}"
+                      for name, value in pairs)
+
+
+def tokens_block(tokens):
+    """Contenu du bloc kosmos:tokens de DESIGN.md (sans les marqueurs), tiré de tokens.json."""
+    lines = ["Valeurs tirées de `design-system/tokens.json`. Ce bloc est régénéré par `kosmos design doc --write` :",
+             "modifier tokens.json, pas ce bloc.", "", "Couleurs de rôle :", ""]
+    colors = _leaf_values(tokens, "role", "color")
+    if colors:
+        lines += ["| Rôle | Variable | Valeur |", "|---|---|---|"]
+        lines += [f"| {name} | `{_css_name(('role', *name.split('.')), 'color')}` | {value} |"
+                  for name, value in colors]
+    else:
+        lines.append("aucune")
+    lines += ["",
+              "- Échelle de texte : " + _named(_leaf_values(tokens, "type.size")),
+              "- Graisses : " + _named(_leaf_values(tokens, "type.weight")),
+              "- Espacements : " + _named(_leaf_values(tokens, "space")),
+              "- Rayons : " + _named(_leaf_values(tokens, "radius")),
+              "- Durées : " + _named(_leaf_values(tokens, "motion", "duration"))]
+    return "\n".join(lines)
 
 
 def fill(template, values):
@@ -439,14 +561,71 @@ def cmd_seed(args):
     tokens["$extensions"]["kosmos"]["namespace"] = slug(args.name)
     ds = out / "design-system"
     _write(ds / "tokens.json", json.dumps(tokens, ensure_ascii=False, indent=2) + "\n")
-    for key, text in split_css(build_css(tokens)).items():
-        _write(ds / "tokens" / f"{key}.css", text)
-    _write(ds / "tokens" / "base.css", base_css(tokens))
-    _write(ds / "styles.css", "".join(f'@import "./tokens/{n}.css";\n' for n in (*CSS_PARTS, "base")))
+    write_split(tokens, ds)
     values = seed_values(args.name, args.famille, tokens)
     _write(out / "DESIGN.md", fill("DESIGN.md", values))
     _write(out / "docs" / "design" / "brand.md", fill("brand.md", values))
     print(f"Graine famille {args.famille.upper()} « {args.name} » → {out}")
+    return 0
+
+
+# --- doc ------------------------------------------------------------------------------------------------------
+
+_DOC_HELP = (f"Ajouter dans DESIGN.md, à l'endroit voulu (par exemple une section « Valeurs des tokens » en fin de "
+             f"fichier), deux lignes seules :\n  {DOC_START}\n  {DOC_END}\npuis relancer design doc --write.")
+
+
+def cmd_doc(args):
+    root = _root(args.projet)
+    tokens_path = Path(args.tokens) if args.tokens else root / "design-system" / "tokens.json"
+    if not tokens_path.is_file():
+        print(f"Jetons introuvables : {tokens_path} (indiquer le fichier avec --tokens). Rien n'est écrit.",
+              file=sys.stderr)
+        return 2
+    try:
+        tokens = load(tokens_path)
+    except (OSError, ValueError) as e:
+        print(f"Jetons illisibles : {e}. Rien n'est écrit.", file=sys.stderr)
+        return 2
+    errors = validate(tokens)
+    if errors:
+        print("Jetons invalides, rien n'est écrit :", file=sys.stderr)
+        for e in errors:
+            print(f"  - {e}", file=sys.stderr)
+        return 2
+    try:
+        block = tokens_block(tokens)
+    except (KeyError, TypeError, ValueError) as e:
+        print(f"Jetons non résolus ({e}). Rien n'est écrit.", file=sys.stderr)
+        return 2
+    design = root / "DESIGN.md"
+    if not args.write:
+        print(block)
+    if not design.is_file():
+        print(f"DESIGN.md introuvable : {design}. Rien n'est écrit. Créer DESIGN.md (design seed le fait pour un "
+              f"nouveau projet), puis :\n{_DOC_HELP}", file=sys.stderr if not args.write else sys.stdout)
+        return 1
+    with open(design, encoding="utf-8", newline="") as f:
+        text = f.read()
+    start, end = text.find(DOC_START), text.find(DOC_END)
+    if text.count(DOC_START) != 1 or text.count(DOC_END) != 1 or end < start:
+        print(f"Marqueurs absents ou en double dans {design} : rien n'est écrit.\n{_DOC_HELP}",
+              file=sys.stderr if not args.write else sys.stdout)
+        return 1
+    if not args.write:
+        print(f"\n(aperçu seulement : relancer avec --write pour remplacer le bloc de {design})", file=sys.stderr)
+        return 0
+    nl = "\r\n" if "\r\n" in text else "\n"
+    new = text[:start] + DOC_START + nl + block.replace("\n", nl) + nl + text[end:]
+    if new == text:
+        print(f"DESIGN.md déjà à jour ({tokens_path}) → {design}")
+        return 0
+    with open(design, "w", encoding="utf-8", newline="") as f:
+        f.write(new)
+    print(f"Bloc des tokens régénéré depuis {tokens_path} → {design}")
+    if text.startswith("---"):
+        print("L'en-tête YAML de DESIGN.md (tailles, graisses, espacements, rayons) n'est pas régénéré : "
+              "à relire à la main.")
     return 0
 
 
@@ -1052,7 +1231,9 @@ def cmd_qa(args):
     if args.json:
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0
-    dest = _guarded(root, args.out, "docs/design/qa.md", args.write)
+    dest, warn = _report_dest(root, args.out, "docs/design/qa.md", args.write)
+    if warn:
+        print(f"⚠ {warn}", file=sys.stderr)
     _write(dest, render_qa(root, result, today()))
     measured = sum(c["max_mesure"] for c in result["criteres"].values() if c["auto"])
     print(f"QA design : {result['esthetique_auto'] + result['a11y_auto']} / {measured} mesurés "
@@ -1101,8 +1282,8 @@ class _Parser(argparse.ArgumentParser):
 def parser():
     p = _Parser(
         prog="design", description="Système de design : audit, extraction de tokens, génération de code, graine. "
-        "Sous-commandes : audit, tokens, build, seed, package, qa.")
-    sub = p.add_subparsers(dest="cmd", required=True, metavar="{audit,tokens,build,seed,package,qa}")
+        "Sous-commandes : audit, tokens, build, seed, doc, package, qa.")
+    sub = p.add_subparsers(dest="cmd", required=True, metavar="{audit,tokens,build,seed,doc,package,qa}")
     a = sub.add_parser("audit", help="règles d'accessibilité, anti-bouillie, motion → docs/design/audit.md")
     a.add_argument("dossier")
     a.add_argument("--tokens", metavar="FICHIER", help="jetons DTCG (ajoute la matrice de contrastes)")
@@ -1119,13 +1300,21 @@ def parser():
     b = sub.add_parser("build", help="génère tokens.css, theme.css, Theme.swift, Theme.kt depuis un tokens.json")
     b.add_argument("tokens")
     b.add_argument("--out", required=True, metavar="DOSSIER")
-    b.add_argument("--targets", default=",".join(TARGETS), help="liste parmi : " + ", ".join(TARGETS))
+    b.add_argument("--targets", default=None, help="liste parmi : " + ", ".join(TARGETS)
+                   + " (défaut : toutes ; css seulement avec --split)")
+    b.add_argument("--split", action="store_true",
+                   help="CSS en tokens/<partie>.css + base.css + styles.css, comme seed (fichiers retouchés gardés)")
     b.set_defaults(fn=cmd_build)
     s = sub.add_parser("seed", help="crée un système de design de départ (preset de famille) dans un dossier vide")
     s.add_argument("--famille", required=True, choices=list("abcd"))
     s.add_argument("--name", required=True, metavar="NOM")
     s.add_argument("--out", required=True, metavar="DOSSIER")
     s.set_defaults(fn=cmd_seed)
+    d = sub.add_parser("doc", help="régénère le bloc des tokens de DESIGN.md depuis tokens.json")
+    d.add_argument("projet", metavar="PROJET")
+    d.add_argument("--tokens", metavar="FICHIER", help="jetons DTCG (défaut : <projet>/design-system/tokens.json)")
+    d.add_argument("--write", action="store_true", help="écrire dans DESIGN.md (sans : aperçu, rien n'est écrit)")
+    d.set_defaults(fn=cmd_doc)
     k = sub.add_parser("package", help="index des composants, manifest, lint d'adhérence, cohérence doc <-> code")
     k.add_argument("ds", metavar="DOSSIER")
     k.add_argument("--tokens", metavar="FICHIER", help="jetons DTCG (défaut : <dossier>/tokens.json)")

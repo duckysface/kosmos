@@ -141,6 +141,20 @@ class TestDesignPackage(unittest.TestCase):
         noprompt = [f.where for f in found if f.rule == "PKG-NO-PROMPT"]
         self.assertEqual(noprompt, ["components/forms/Input.d.ts"])
 
+    def test_check_doc_durations(self):
+        ds = self.tmp / "ds-dur"
+        write(ds / "README.md", "# Mouvement\n\nDurées : 120 ms pour un survol, 900 ms pour une révélation.\n")
+        toks = {"motion": {"$type": "duration", "dur-1": {"$value": "120ms"}, "dur-2": {"$value": "240ms"}}}
+        found = [f for f in check_doc(ds, toks) if f.rule == "DOC-DUR"]
+        msgs = [f.message for f in found]
+        self.assertEqual(len([m for m in msgs if "240" in m]), 1, msgs)
+        self.assertEqual(len([m for m in msgs if "900" in m]), 1, msgs)
+        self.assertFalse(any("120" in m for m in msgs), msgs)
+        write(ds / "README.md", "Durées : 120, 240 et 900 ms ; 0,24 s aussi.\n")
+        msgs = [f.message for f in check_doc(ds, toks) if f.rule == "DOC-DUR"]
+        self.assertEqual(len(msgs), 1, msgs)
+        self.assertIn("900", msgs[0])
+
     def test_doc_name_matches_namespace(self):
         found = check_doc(self.ds, PRESET_A, namespace="Nocturne")
         self.assertNotIn("DOC-NAME", {f.rule for f in found})

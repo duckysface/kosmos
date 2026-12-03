@@ -83,3 +83,9 @@ Sous `prefers-reduced-motion`, les durées tombent à 1 ms.
 - Couleur en dur, rayon ou espacement hors échelle.
 - `transition: all`, durées > 500 ms pour un état ; révélations ≤ 900 ms ; effets de rebond.
 - Texte de moins de 12 px, texte `muted` sur une surface interdite par la famille.
+
+## 9. Valeurs des tokens
+
+<!-- kosmos:tokens:start -->
+{{TOKENS}}
+<!-- kosmos:tokens:end -->
