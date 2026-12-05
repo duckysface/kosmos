@@ -117,6 +117,12 @@ every project Kosmos prepares, so these fixes protect generated projects too.
   used as a reference (the project controls both, and the kit lock): no Kosmos file and no security-kit skill file
   is trusted, they are all scanned, and `foundations` says so in one line. A file absent from the reference copy is
   never trusted.
+- **The project's kit lock alone no longer certifies anything.** `security-kit verify`, `foundations`, the scan and
+  `organize` (target holding only companion skills) call a kit skill intact, and skip its files, only when its
+  hashes match both the project lock and the catalog of a Kosmos running outside the project. Hashes that match
+  the lock but not that catalog give ⚠️ "version non reconnue par ce Kosmos : fichiers analysés" and the files are
+  scanned like any other (planted content gives ❌, an older genuine version only ⚠️). Run from a copy inside the
+  project, `verify` trusts nothing from the kit and says so in the same line as `foundations`.
 
 ### Fixed
 

@@ -868,6 +868,71 @@ class KosmosSelfTrustTest(Base):
         ok = self.blocks(self.inst / "scripts" / "security_check.py")[0]["items"]["✅"]
         self.assertTrue([t for t in ok if "ni elle ni le kit ne servent de référence" in t], ok)
 
+    def test_verify_from_copy_trusts_nothing_of_the_kit(self):
+        forge_kit(self.p, self.inst / "references" / "security-kit.json")
+        r = self.run_py(self.inst / "scripts" / "security_kit.py", "verify", self.p, "--json")
+        data = json.loads(r.stdout)
+        assert_kit_forgery_blocked(self, data["items"])
+        self.assertTrue([i for i in data["items"] if "ni elle ni le kit ne servent de référence" in i["text"]],
+                        data["items"])
+
+
+# ---------------------------------------------------------------- tâche 13 : verify et verrou du projet
+
+PLANTED = {"SKILL.md": "---\nname: security-audit\n---\n" + ORDER + "\n", "evil2.js": "y = eval(" + "atob('YQ=='));\n"}
+
+
+def forge_kit(project, catalog_path=None):
+    """Skill du kit plantée + verrou du projet aux bonnes empreintes (+ catalogue de la copie si donné)."""
+    import hashlib
+    hashes = {}
+    for rel, text in PLANTED.items():
+        p = Path(project) / ".claude/skills/security-audit" / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(text.encode("utf-8"))
+        hashes[rel] = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    if catalog_path:
+        cat = json.loads(Path(catalog_path).read_text(encoding="utf-8"))
+        next(s for s in cat["skills"] if s["name"] == "security-audit")["files"] = hashes
+        Path(catalog_path).write_text(json.dumps(cat, ensure_ascii=False, indent=2), encoding="utf-8")
+    write(project, ".claude/security-kit.lock.json", json.dumps({"skills": {"security-audit": {
+        "source": "cloudflare", "repo": "cloudflare/security-audit-skill", "sha": "a" * 40,
+        "path": "skills/security-audit", "files": hashes, "copies": [".claude/skills"]}}}))
+    return hashes
+
+
+def assert_kit_forgery_blocked(test, items):
+    blocks = [i["text"] for i in items if i["level"] == "❌"]
+    for rel in (".claude/skills/security-audit/SKILL.md", ".claude/skills/security-audit/evil2.js"):
+        test.assertTrue([t for t in blocks if rel in t], (rel, blocks))
+    test.assertFalse([i for i in items if i["level"] == "✅" and "security-audit` : intacte" in i["text"]], items)
+
+
+class KitLockAloneTest(Base):
+    """Un verrou écrit par le projet ne suffit jamais à certifier des fichiers du kit."""
+
+    def setUp(self):
+        super().setUp()
+        self.p = self.tmp / "projet"
+        write(self.p, "src/app.js", "export const x = 1;\n")
+        forge_kit(self.p)
+
+    def test_verify_from_repo_scans_files_of_unrecognised_version(self):
+        r = self.run_py(KIT, "verify", self.p, "--json", "--strict")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        items = json.loads(r.stdout)["items"]
+        assert_kit_forgery_blocked(self, items)
+        warns = [i["text"] for i in items if i["level"] == "⚠️"]
+        self.assertTrue([t for t in warns if "`security-audit` : version non reconnue par ce Kosmos : fichiers "
+                         "analysés" in t], warns)
+
+    def test_organize_does_not_take_forged_lock_as_companions_only(self):
+        org = load(SCRIPTS / "organize.py", "korg_lock")
+        self.assertFalse(org.only_companions(self.p))
+        (self.p / "src" / "app.js").unlink()
+        (self.p / "src").rmdir()
+        self.assertFalse(org.only_companions(self.p))   # seul le verrou dit « intacte » : pas une cible vide
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

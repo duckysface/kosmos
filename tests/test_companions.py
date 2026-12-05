@@ -362,6 +362,36 @@ class CompanionsTest(unittest.TestCase):
         self.assertFalse(self.cfg.exists())
 
 
+class GenuineVerifyTest(unittest.TestCase):
+    """Une vraie installation (empreintes = catalogue de ce Kosmos) reste « intacte » ; une ancienne version
+    authentique n'est plus certifiée mais ne donne qu'un ⚠️ (fichiers analysés, sans ❌)."""
+    setUp, serve, run_py = CompanionsTest.setUp, CompanionsTest.serve, CompanionsTest.run_py
+
+    def verify(self):
+        v = self.run_py(KIT, "verify", self.root, "--strict", "--json")
+        return v, json.loads(v.stdout)["items"]
+
+    def test_install_then_verify_is_intact(self):
+        r = self.run_py(KIT, "install", self.root, "--only", "brainstorming,security-audit", "--yes", "--json")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        v, items = self.verify()
+        self.assertEqual(v.returncode, 0, v.stdout + v.stderr)
+        for name in ("brainstorming", "security-audit"):
+            self.assertTrue([i for i in items if i["level"] == "✅" and f"`{name}` : intacte" in i["text"]], items)
+        self.assertFalse([i for i in items if "non reconnue" in i["text"]], items)
+        # le catalogue de ce Kosmos change (nouvelle version épinglée) : l'ancienne copie est analysée, sans ❌
+        cat = json.loads(self.catalog.read_text(encoding="utf-8"))
+        for s in cat["skills"]:
+            if s["name"] == "brainstorming":
+                s["files"]["SKILL.md"] = "0" * 64
+        self.catalog.write_text(json.dumps(cat), encoding="utf-8")
+        v, items = self.verify()
+        self.assertEqual(v.returncode, 0, v.stdout + v.stderr)
+        self.assertTrue([i for i in items if i["level"] == "⚠️" and "`brainstorming` : version non reconnue par ce "
+                         "Kosmos : fichiers analysés" in i["text"]], items)
+        self.assertFalse([i for i in items if i["level"] == "✅" and "`brainstorming` : intacte" in i["text"]])
+
+
 def junction(link, target):
     from test_security_pq import junction as make
     return make(link, target)

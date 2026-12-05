@@ -573,19 +573,24 @@ def verify(root, catalog):
     """Empreintes des skills du kit + scan de tout `.claude/` et des fichiers d'instructions du projet."""
     items = []
     lock = read_lock(root)
-    cat = {s["name"]: s for s in catalog["skills"]}
+    ref = reference_catalog(root, catalog)   # None : Kosmos lancé depuis le projet, aucune référence
+    if ref is None and runs_from_project(root):
+        items.append((OK, "kit", SELF_IN_PROJECT))
     trusted = set()
     for name, e in sorted(lock["skills"].items()):
         state = local_state(root, name, e)
         if state in ("intacte", "incomplète"):
-            items.append((OK, "kit", f"`{name}` : intacte ({e['repo']}@{e['sha'][:12]})"))
-            trusted |= {f"{b}/{name}/{rel}" for b in skill_bases(e) for rel in e["files"]}
+            # empreintes = verrou ; le verrou est écrit par le projet : il faut aussi le catalogue de référence
+            if recognised(ref, name, e):
+                items.append((OK, "kit", f"`{name}` : intacte ({e['repo']}@{e['sha'][:12]})"))
+                trusted |= {f"{b}/{name}/{rel}" for b in skill_bases(e) for rel in e["files"]}
+            elif ref is not None:
+                items.append((WARN, "kit", f"`{name}` : {UNRECOGNISED} — `security-kit install` pour poser la "
+                                           "version de ce Kosmos"))
             if state == "incomplète":
                 missing = [b for b in skill_bases(e) if not (root / b / name).exists()]
                 items.append((WARN, "kit", f"`{name}` : copie absente dans {', '.join(missing)} — "
                                            "`security-kit install` pour la reposer"))
-            if name in cat and cat[name]["files"] != e["files"]:
-                items.append((WARN, "kit", f"`{name}` : une version plus récente est cataloguée — `security-kit install`"))
         elif state == "absente":
             items.append((WARN, "kit", f"`{name}` : supprimée du projet mais encore dans `{LOCK_REL}`"))
         else:
@@ -1004,6 +1009,27 @@ def trusted_files(root):
     return kit | kosmos
 
 
+UNRECOGNISED = "version non reconnue par ce Kosmos : fichiers analysés"
+
+
+def reference_catalog(root, catalog=None):
+    """Catalogue de référence {nom: entrée} : celui d'un Kosmos qui tourne HORS du projet (le projet ne peut pas
+    le modifier). None si Kosmos tourne depuis sa copie dans le projet ou si le catalogue est illisible."""
+    if runs_from_project(root):
+        return None
+    try:
+        return {s["name"]: s for s in (catalog or load_catalog())["skills"]}
+    except (OSError, ValueError, KeyError, TypeError, SystemExit):
+        return None
+
+
+def recognised(ref, name, entry):
+    """Vrai si l'entrée du verrou (écrite par le projet) correspond au catalogue de référence : seule condition pour
+    que des fichiers du kit soient « intacts » et non rescannés. Le verrou seul ne suffit jamais."""
+    return (ref is not None and isinstance(name, str) and safe_rel(name) and name in ref
+            and isinstance(entry, dict) and ref[name].get("files") == entry.get("files"))
+
+
 def _same(p, h):
     try:
         return p.is_file() and not p.is_symlink() and sha256(p.read_bytes()) == h
@@ -1015,15 +1041,10 @@ def kit_trusted_files(root):
     """Fichier par fichier, toute copie : un fichier listé au verrou (verrou = catalogue de cette version de
     Kosmos) dont l'empreinte correspond encore. Un fichier modifié reste scanné et signalé. Lancé depuis une copie
     de Kosmos dans le projet, le catalogue est modifiable comme le verrou : rien n'est reconnu."""
-    if runs_from_project(root):
-        return set()
-    try:
-        catalog = {s["name"]: s for s in load_catalog()["skills"]}
-    except (OSError, ValueError, KeyError, SystemExit):
-        return set()
+    ref = reference_catalog(root)
     out = set()
     for name, e in read_lock(root)["skills"].items():
-        if name not in catalog or catalog[name]["files"] != e.get("files") or not safe_rel(name):
+        if not recognised(ref, name, e):
             continue
         for b in skill_bases(e):
             for rel, h in e["files"].items():

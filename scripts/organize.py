@@ -626,7 +626,8 @@ def rewrite(text, refs, old_path, new_path, mapping, resolved_actions):
 def only_companions(target):
     """Vrai si la cible ne contient que les skills compagnes posées à l'étape 0 par le kit : elle compte alors comme
     vide. Le verrou n'est pas cru sur parole : seuls `.claude/skills` et `.agents/skills` sont admis, chaque nom doit
-    être valide, chaque fichier doit figurer dans le verrou avec la bonne empreinte SHA-256 (copie « intacte »).
+    être valide, chaque entrée doit correspondre au catalogue de ce Kosmos (lancé hors de la cible) et chaque
+    fichier doit figurer dans le verrou avec la bonne empreinte SHA-256 (copie « intacte »).
     Tout autre fichier, lien ou point de jonction rend la cible non vide."""
     spec = importlib.util.spec_from_file_location("d2d_security_kit", Path(__file__).with_name("security_kit.py"))
     kit = importlib.util.module_from_spec(spec)
@@ -640,8 +641,11 @@ def only_companions(target):
         return False
     allowed = {kit.LOCK_REL, kit.NOTICE_REL, kit.NOTICE_AGENTS_REL}
     bases_ok = {kit.CLAUDE_BASE, kit.AGENTS_BASE}
+    ref = kit.reference_catalog(target)   # le verrou est dans la cible : il doit aussi correspondre au catalogue
     for name, e in skills.items():
         if not isinstance(name, str) or not kit.NAME_RE.match(name) or not isinstance(e, dict):
+            return False
+        if not kit.recognised(ref, name, e):
             return False
         copies, files = e.get("copies") or [kit.CLAUDE_BASE], e.get("files")
         if not isinstance(copies, list) or not set(copies) <= bases_ok or not isinstance(files, dict) or not files:
