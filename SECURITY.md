@@ -15,7 +15,7 @@ Cette table suit la version majeure de `package.json` (un test le vérifie).
 
 **N'ouvre pas d'issue publique.** Signale-la en privé :
 
-1. Va sur [Security → Report a vulnerability](https://github.com/duckysface/design-to-dev/security/advisories/new).
+1. Va sur [Security → Report a vulnerability](https://github.com/duckysface/kosmos/security/advisories/new).
 2. Décris le problème, comment le reproduire, et son impact.
 3. N'y mets aucun secret réel ni donnée personnelle.
 

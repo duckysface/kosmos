@@ -8,7 +8,7 @@ Fonctionne sur les exports de Claude Design, Figma, v0, Lovable, Bolt, ou un dos
 Skill pour **Claude Code** et **Codex** · mémoire lue aussi par Cursor, Gemini CLI et Copilot · Windows, macOS, Linux
 
 [![npm](https://img.shields.io/npm/v/kosmos-skill)](https://www.npmjs.com/package/kosmos-skill)
-[![CI](https://github.com/duckysface/design-to-dev/actions/workflows/ci.yml/badge.svg)](https://github.com/duckysface/design-to-dev/actions/workflows/ci.yml)
+[![CI](https://github.com/duckysface/kosmos/actions/workflows/ci.yml/badge.svg)](https://github.com/duckysface/kosmos/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue)](https://www.python.org)
 [![Node 18+](https://img.shields.io/badge/node-18%2B-blue)](https://nodejs.org)
@@ -86,29 +86,44 @@ kosmos install --claude -y
 | `--all` | les deux |
 | `--project [dossier]` | dans le projet au lieu de ton dossier utilisateur |
 
-**Sans Node, macOS / Linux** — télécharge, lis, puis exécute (ne jamais piper un script non lu) :
+**Sans Node, installation vérifiée (recommandée)** — télécharge une version publiée et contrôle son empreinte SHA-256 avant de lancer quoi que ce soit (signature : non encore publiée) :
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/duckysface/Kosmos/main/install.sh
-less install.sh        # lis-le d'abord
-sh install.sh          # puis exécute ; ajoute -- --codex (ou --claude, --all) pour choisir l'agent
+TAG=$(curl -fsSL https://api.github.com/repos/duckysface/kosmos/releases/latest | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
+BASE=https://github.com/duckysface/kosmos/releases/download/$TAG
+curl -fsSLO $BASE/SHA256SUMS -O $BASE/install.sh
+grep ' install.sh$' SHA256SUMS | sha256sum -c -     # macOS : shasum -a 256 -c -
+less install.sh                                      # lis-le, puis lance-le
+sh install.sh                                        # ajoute -- --codex (ou --claude, --all) pour choisir l'agent
 ```
 
-**Sans Node, Windows (PowerShell) :**
+Sous Windows (PowerShell), même principe avec `Get-FileHash` :
 
 ```powershell
-Invoke-WebRequest https://raw.githubusercontent.com/duckysface/Kosmos/main/install.ps1 -OutFile install.ps1
-Get-Content install.ps1          # lis-le d'abord
-.\install.ps1                    # puis exécute ; $env:KOSMOS_AGENTS = "codex" pour choisir l'agent
+$Tag = (Invoke-RestMethod https://api.github.com/repos/duckysface/kosmos/releases/latest).tag_name
+$Base = "https://github.com/duckysface/kosmos/releases/download/$Tag"
+Invoke-WebRequest "$Base/SHA256SUMS" -OutFile SHA256SUMS
+Invoke-WebRequest "$Base/install.ps1" -OutFile install.ps1
+(Get-FileHash install.ps1).Hash.ToLower()   # doit être égal à la ligne install.ps1 de SHA256SUMS
+Get-Content install.ps1                       # lis-le d'abord
+.\install.ps1                                 # $env:KOSMOS_AGENTS = "codex" pour choisir l'agent
 ```
 
-> Pourquoi cette étape en plus ? Kosmos épingle et vérifie par empreinte chaque fichier tiers qu'il installe — les scripts d'installation suivent la même discipline : lis-les, puis lance-les. La méthode la plus auditable reste le `git clone` (ci-dessous).
+Les scripts installent la **dernière version publiée** (pas `main`), téléchargent son `SHA256SUMS` et refusent d'extraire l'archive si l'empreinte diffère ou si le fichier manque. `KOSMOS_REF=main` installe la branche ou le tag de ton choix mais **sans vérification** (le script t'avertit).
+
+**Sans Node, en une ligne** (pratique, mais tu lances un script que tu n'as pas lu) :
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/duckysface/kosmos/main/install.sh | sh
+```
+
+> Pourquoi cette étape en plus ? Kosmos épingle et vérifie par empreinte chaque fichier tiers qu'il installe — les scripts d'installation suivent la même discipline. La méthode la plus auditable reste le `git clone` (ci-dessous). Mainteneur : voir `RELEASING.md`.
 
 **À la main (le plus auditable) :**
 
 ```sh
-git clone https://github.com/duckysface/design-to-dev ~/.claude/skills/kosmos   # Claude Code
-git clone https://github.com/duckysface/design-to-dev ~/.agents/skills/kosmos   # Codex
+git clone https://github.com/duckysface/kosmos ~/.claude/skills/kosmos   # Claude Code
+git clone https://github.com/duckysface/kosmos ~/.agents/skills/kosmos   # Codex
 ```
 
 **Entretien :** `kosmos doctor` pour vérifier, relancer l'installation pour mettre à jour, `kosmos uninstall --all` pour désinstaller.

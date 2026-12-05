@@ -1,5 +1,8 @@
 name: CI
 
+permissions:
+  contents: read
+
 on:
   push:
     branches: [main]
@@ -14,11 +17,11 @@ jobs:
         python-version: ["3.9", "3.13"]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: ${{ matrix.python-version }}
       - run: node bin/cli.js --version
@@ -33,14 +36,18 @@ jobs:
       - run: python tests/test_design_package.py
       - run: python tests/test_design_docs.py
       - run: python tests/test_rename.py
+      - run: python tests/test_security_pq.py
+      - run: python tests/test_companions.py
+      - run: python tests/test_kosmos_security.py
+      - run: python tests/test_install_scripts.py
 
   self-check:
     # Dogfooding : le nettoyeur ne doit jamais trouver de retrait automatique dans ce dépôt.
     # (Les ⚠️ restants sont attendus : la doc et les docstrings DÉCRIVENT ces motifs.)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.13"
       - name: No auto-removable AI trace in the repo
