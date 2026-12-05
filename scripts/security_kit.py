@@ -230,6 +230,18 @@ def fetch(source, wanted):
 
 # ---------------------------------------------------------------- scan
 
+SKILL_DIRS = (".claude/skills/", ".agents/skills/", ".claude/plugins/", ".agents/plugins/")
+
+
+def in_skill(rel):
+    """Fichier d'une skill ou d'un plugin : chemin relatif à la skill (installation), ou rangé sous un dossier de
+    skills ou de plugins. Les réglages du projet (`.codex/hooks.json`, `.claude/settings.json`) n'en sont pas :
+    leurs hooks sont vérifiés par settings_checks."""
+    if rel.startswith(SKILL_DIRS) or "/plugins/" in rel:
+        return True
+    return not rel.startswith((".claude/", ".agents/", ".codex/"))
+
+
 def scan_files(files, reviewed=()):
     """files : {chemin relatif: octets}. Renvoie [(niveau, contrôle, texte)]. `reviewed` déclasse un ❌ revu à la main."""
     f = load_foundations()
@@ -255,7 +267,7 @@ def scan_files(files, reviewed=()):
             if PERMISSION_RE.search(line):
                 rep.add(BLOCK, "permissions", f"`{rel}:{n}` : contournement des permissions "
                                               f"« {f.short(PERMISSION_RE.search(line).group(0))} »")
-        if Path(rel).name == "hooks.json" or re.search(r"(?m)^hooks:\s*$", text[:3000]):
+        if in_skill(rel) and (Path(rel).name == "hooks.json" or re.search(r"(?m)^hooks:\s*$", text[:3000])):
             rep.add(BLOCK, "hooks", f"`{rel}` : la skill déclare des hooks (exécutés sans demander)")
         if ext in SCRIPT_EXT or text.startswith("#!"):  # script sans extension : reconnu à sa ligne `#!`
             net = " ; accès réseau ou processus" if NETWORK_RE.search(text) else ""
@@ -636,8 +648,17 @@ def file_digest(path):
     return hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
 
 
+# Empreintes (LF) de hooks mémoire publiés par d'anciennes versions : signalés ⚠️ « ancienne version connue ».
+KNOWN_OLD_HOOKS = {
+    "f15ed29b142a6449c4eaee80e40941cdf74e12da5e3c69182eb8e2d7bdbd4e23": "2.7.0",
+}
+
+
 def kosmos_version():
+    """Version de Kosmos qui tourne : `.version` (copie installée), sinon package.json (dépôt)."""
     try:
+        if (SKILL / ".version").is_file():
+            return (SKILL / ".version").read_text(encoding="utf-8").strip().removeprefix("v") or "dev"
         return json.loads((SKILL / "package.json").read_text(encoding="utf-8")).get("version", "dev")
     except (OSError, ValueError, AttributeError):
         return "dev"
@@ -673,8 +694,22 @@ def hook_integrity(root):
         return [(BLOCK, "hook", f"`{HOOKS_LOCK_REL}` absent alors que le hook mémoire est déclaré : `{HOOK_REL}` "
                                 f"s'exécute à chaque action d'agent sans empreinte vérifiable — le relire, puis {REFRESH}")]
     items = []
+    unlocked = set()                    # fichiers de Kosmos hors du verrou : signalés une seule fois, jamais « en trop »
     if HOOK_REL not in files and (root / HOOK_REL).exists():
-        items.append((BLOCK, "hook", f"`{HOOK_REL}` absent du verrou `{HOOKS_LOCK_REL}` — le relire, puis {REFRESH}"))
+        unlocked.add(HOOK_REL)
+        if file_digest(root / HOOK_REL) in KNOWN_OLD_HOOKS:
+            items.append((WARN, "hook", f"`{HOOK_REL}` : ancienne version connue du hook mémoire (Kosmos "
+                                        f"{KNOWN_OLD_HOOKS[file_digest(root / HOOK_REL)]}), absente du verrou "
+                                        f"`{HOOKS_LOCK_REL}` — ne pas le supprimer : {REFRESH} pose la version "
+                                        f"{version}"))
+        else:
+            items.append((BLOCK, "hook", f"`{HOOK_REL}` absent du verrou `{HOOKS_LOCK_REL}` — le relire (ne pas le "
+                                         f"supprimer : c'est le hook mémoire), puis {REFRESH}"))
+    for rel in present:
+        if rel not in files and rel not in unlocked and template_digest(rel) is not None:
+            unlocked.add(rel)           # ex. patterns.py : fichier de Kosmos, pas un intrus
+            items.append((BLOCK, "hook", f"`{rel}` : fichier de Kosmos absent du verrou `{HOOKS_LOCK_REL}` — le "
+                                         f"relire (ne pas le supprimer), puis {REFRESH}"))
     for rel, want in sorted(files.items()):
         if not isinstance(rel, str) or not safe_rel(rel) or not rel.startswith(HOOKS_DIR + "/"):
             items.append((BLOCK, "hook", f"`{HOOKS_LOCK_REL}` : chemin inattendu « {rel} » — {REFRESH}"))
@@ -702,7 +737,7 @@ def hook_integrity(root):
                                          f"{version} et de `{HOOKS_LOCK_REL}`) : il s'exécute à chaque action d'agent "
                                          f"— le comparer au modèle, puis {REFRESH}"))
     for rel in present:
-        if rel not in files:
+        if rel not in files and rel not in unlocked:
             items.append((BLOCK, "hook", f"`{rel}` : fichier en trop dans `{HOOKS_DIR}/` (non couvert par le verrou) : "
                                          "Python peut l'importer au lancement du hook — le supprimer après l'avoir "
                                          f"relu, puis {REFRESH}"))
@@ -916,8 +951,7 @@ def cmd_verify(args, catalog):
     lock, items, _ = verify(root, catalog)
     out = Path(args.out) if args.out else root / REPORT_REL
     out = out if out.is_absolute() else Path.cwd() / out
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(render_verify(lock, items, time.strftime("%Y-%m-%d")), encoding="utf-8", newline="\n")
+    load_foundations().write_safe(root, out, render_verify(lock, items, time.strftime("%Y-%m-%d")))
     n_block = sum(1 for x in items if x[0] == BLOCK)
     if args.json:
         print(json.dumps({"out": str(out), "skills": sorted(lock["skills"]), "block": n_block,
@@ -934,16 +968,71 @@ def cmd_verify(args, catalog):
 def trusted_files(root):
     """Fichiers des skills du kit intacts (empreintes du verrou = catalogue) : les fondations ne les rescannent pas,
     leurs exemples d'attaque cités ont été revus à l'épinglage."""
+    kit, kosmos = trusted_sets(root)
+    return kit | kosmos
+
+
+def _same(p, h):
+    try:
+        return p.is_file() and not p.is_symlink() and sha256(p.read_bytes()) == h
+    except OSError:
+        return False
+
+
+def kit_trusted_files(root):
+    """Fichier par fichier, toute copie : un fichier listé au verrou (verrou = catalogue de cette version de
+    Kosmos) dont l'empreinte correspond encore. Un fichier modifié reste scanné et signalé."""
     try:
         catalog = {s["name"]: s for s in load_catalog()["skills"]}
     except (OSError, ValueError, KeyError, SystemExit):
         return set()
     out = set()
     for name, e in read_lock(root)["skills"].items():
-        if name in catalog and catalog[name]["files"] == e["files"] and \
-                local_state(root, name, e) in ("intacte", "incomplète"):
-            out |= {f"{b}/{name}/{rel}" for b in skill_bases(e) for rel in e["files"]}
+        if name not in catalog or catalog[name]["files"] != e.get("files") or not safe_rel(name):
+            continue
+        for b in skill_bases(e):
+            for rel, h in e["files"].items():
+                if safe_rel(rel) and _same(root / b / name / rel, h):
+                    out.add(f"{b}/{name}/{rel}")
     return out
+
+
+KOSMOS_NAMES = ("kosmos", "design-to-dev")
+
+
+def kosmos_trusted_files(root):
+    """Copie de Kosmos installée dans le projet (`kosmos install --project`) : SKILL.md nommé kosmos/design-to-dev
+    et fichier `.version`. Seuls les fichiers identiques (fins de ligne LF) à ceux du Kosmos qui tourne sont
+    reconnus ; une copie modifiée ou d'une autre version reste scannée."""
+    out = set()
+    for base in (CLAUDE_BASE, AGENTS_BASE):
+        skills = root / base
+        if not skills.is_dir() or skills.is_symlink():
+            continue
+        for d in sorted(skills.iterdir()):
+            if not d.is_dir() or d.is_symlink() or not (d / ".version").is_file() or not (d / "SKILL.md").is_file():
+                continue
+            m = re.match(r"---\s*\n(?:.*\n)*?name:\s*([\w-]+)", (d / "SKILL.md").read_text(encoding="utf-8",
+                                                                                            errors="replace")[:600])
+            if not m or m.group(1) not in KOSMOS_NAMES:
+                continue
+            for p in d.rglob("*"):
+                rel = p.relative_to(d).as_posix()
+                if rel == ".version" or "__pycache__" in p.parts or not p.is_file() or p.is_symlink():
+                    continue
+                mine = SKILL / rel
+                try:
+                    if mine.is_file() and file_digest(mine) == file_digest(p):
+                        out.add(f"{base}/{d.name}/{rel}")
+                except OSError:
+                    pass
+    return out
+
+
+def trusted_sets(root):
+    """(fichiers intacts du kit, fichiers intacts d'une copie de Kosmos) : relatifs à la racine du projet."""
+    root = Path(root)
+    return kit_trusted_files(root), kosmos_trusted_files(root)
 
 
 def main(argv=None):

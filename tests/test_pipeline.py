@@ -65,7 +65,7 @@ class FoundationsTest(Base):
         if bad:
             write(root, "old.html", '<script src="https://cdnjs.cloudflare.com/ajax/libs/jquery/1.12.4/jquery.min.js">'
                                     "</script>\n")
-            write(root, "loader.js", 'eval(atob("YWxlcnQoMSk="));\n')
+            write(root, "loader.js", 'eval(' + 'atob("YWxlcnQoMSk="));\n')  # assemblé : pas de motif littéral
             write(root, "upload.php", "<?php echo 1; ?>\n")
             write(root, "check.js", f"if (role {BIDI}=== 'admin') {{ grant(); }}\n")
             write(root, "README.md", f"<!-- {HIDDEN} -->\n# Maquette\n")

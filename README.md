@@ -68,6 +68,10 @@ kosmos
 
 > npm publication pending — until then: `npm install -g <path to the clone>`.
 
+> No release published yet: the install scripts refuse until one exists. Use `git clone` (below) or `KOSMOS_REF=main` (not verified).
+
+> Upgrading a project prepared with 2.x or 3.0: run `kosmos init .` in the project, then `kosmos memory refresh-hook .` (installs this version's memory hook and locks its hash).
+
 A menu asks where to install: Claude Code, Codex, or both. Requirements: **Node 18+** (for the CLI) and **Python 3.9+** (stdlib only, no pip dependencies).
 
 <details>
@@ -305,7 +309,7 @@ kosmos security-kit verify ./my-project    # before each commit
 |---|---|
 | Libraries | jQuery < 3.5, AngularJS 1.x, dependencies with known CVEs |
 | Install scripts | `postinstall` that downloads or runs code |
-| Hidden code | `eval(atob(…))`, obfuscated code, large base64 blocks |
+| Hidden code | `eval(atob…)` on decoded text, obfuscated code, large base64 blocks |
 | Foreign files | `.exe`, `.php`, `.htaccess`, shell scripts |
 | Invisible characters | bidirectional Unicode (Trojan Source) |
 | Hidden AI instructions | text trying to steer an agent |

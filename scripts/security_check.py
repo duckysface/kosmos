@@ -192,13 +192,23 @@ def file_ext(name):
     return Path(low).suffix
 
 
+def trusted_files(root):
+    """Fichiers intacts du kit (empreintes du verrou) et d'une copie de Kosmos identique à celle qui tourne : leurs
+    exemples cités ont été revus, ils ne sont pas rescannés. Un fichier modifié reste scanné."""
+    try:
+        return _load("kosmos_security_kit", "security_kit.py").trusted_files(root)
+    except (OSError, ValueError, SystemExit):
+        return set()
+
+
 def collect(root):
     """Liste des constats (candidate / needs_validation) sans rien afficher."""
     root = Path(root).resolve()
     findings, names, has_csp, has_html, tls_server = [], set(), False, False, False
+    trusted = trusted_files(root)
     for p in walk(root):
         rel = p.relative_to(root).as_posix()
-        if PQ.skipped(rel):  # sauvegardes de la migration post-quantique
+        if PQ.skipped(rel) or rel in trusted:  # sauvegardes de migrate-pq ; copies vérifiées (kit, Kosmos)
             continue
         names.add(p.name.lower())
         ext = file_ext(p.name)

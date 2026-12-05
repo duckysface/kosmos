@@ -2,7 +2,7 @@
 
 ## Versions suivies
 
-Seule la dernière version publiée sur npm reçoit des correctifs de sécurité.
+Seule la dernière version publiée (npm ou release GitHub) reçoit des correctifs de sécurité ; aucune n'est publiée pour l'instant.
 
 | Version | Suivie |
 |---|---|

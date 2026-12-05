@@ -868,6 +868,19 @@ def install_companions(target, report, have):
     return {r["name"]: (comp_of[r["name"]], r) for r in results}
 
 
+def fallback_line(r):
+    """Repli d'une compagne incomplète. Chaque skill est copiée en entier ou pas du tout, mais une compagne peut
+    rester partielle (une skill installée, une autre refusée) : le dire, skill par skill."""
+    done = r.get("installed_now") or []
+    refused = [x["name"] for x in r.get("refused") or []]
+    if done:
+        return (f"ensemble partiel : installée(s) {', '.join(done)} ; refusée(s) {', '.join(refused) or 'aucune'} — "
+                "chaque skill est complète ou absente (aucun fichier copié à moitié) ; pour les autres, solution "
+                "décrite à chaque étape")
+    return ("repli : solution décrite à chaque étape (aucune skill de cette compagne copiée"
+            + (f" ; refusée(s) : {', '.join(refused)}" if refused else "") + ")")
+
+
 def skills(require, as_json, project=None, install=None, no_companions=False):
     project = Path(project or install).resolve() if (project or install) else None
     report, have = companion_report(project)
@@ -883,6 +896,10 @@ def skills(require, as_json, project=None, install=None, no_companions=False):
                     report[comp]["refused"].append({"name": name, "status": r["status"], "why": r["why"]})
     if install and not no_companions and report["superpowers"]["installed"]:
         report["superpowers"]["note"] = TELEMETRY_NOTE
+    for r in report.values():           # compagne en partie installée : dit tel quel, jamais « rien à moitié »
+        r["partial"] = bool(r["installed_now"]) and not r["installed"]
+        if r["partial"]:
+            r["note_partial"] = fallback_line(r)
     if as_json:
         print(json.dumps(report, ensure_ascii=False, indent=2))
     else:
@@ -898,7 +915,7 @@ def skills(require, as_json, project=None, install=None, no_companions=False):
                 print(f"  {x['status']} : {x['name']} — {x['why']}")
             if not r["installed"]:
                 if install and not no_companions:
-                    print("  repli : solution décrite à chaque étape (rien n'a été copié à moitié)")
+                    print("  " + fallback_line(r))
                 for agent, cmd in r["install"].items():
                     print(f"  installer ({agent}) : {cmd}")
     wanted = [c.strip() for c in (require or "").split(",") if c.strip()]

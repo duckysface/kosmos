@@ -116,8 +116,17 @@ def load_kit():
 
 
 def kit_trusted(root):
-    """Fichiers intacts du kit de sécurité (empreintes épinglées) : leurs exemples d'attaque cités ont été revus."""
-    return load_kit().trusted_files(root)
+    """Fichiers intacts du kit de sécurité (empreintes épinglées, fichier par fichier) et d'une copie de Kosmos
+    identique à celle qui tourne : leurs exemples d'attaque cités ont été revus. Renvoie (ensemble, lignes ✅)."""
+    kit, kosmos = load_kit().trusted_sets(root)
+    lines = []
+    if kit:
+        lines.append(("kit-copies", f"copies du kit vérifiées ({len(kit)} fichiers) : empreintes du verrou, non "
+                                    "rescannées"))
+    if kosmos:
+        lines.append(("kit-copies", f"copie de Kosmos vérifiée ({len(kosmos)} fichiers) : identique à la version "
+                                    "qui tourne, non rescannée"))
+    return kit | kosmos, lines
 
 
 def load_deps_audit():
@@ -438,8 +447,8 @@ def check_hidden(rep, files, root):
                                       "le remplacer par la bibliothèque installée via le gestionnaire de paquets")
 
 
-def check_foreign(rep, root):
-    for p in walk(root):
+def check_foreign(rep, root, skip=()):
+    for p in walk(root, skip):
         rel = p.relative_to(root).as_posix()
         ext = p.suffix.lower()
         if p.name.lower() == ".htaccess" or ext in FOREIGN_BLOCK:
@@ -465,7 +474,7 @@ def check_unicode(rep, files, root):
                                                 "`kosmos ai-traces clean .`")
 
 
-def check_ai_traces(rep, root):
+def check_ai_traces(rep, root, skip=()):
     """Filigranes d'outils IA (ai_traces.py) ; les invisibles déjà signalés par check_unicode ne sont pas répétés."""
     spec = importlib.util.spec_from_file_location("d2d_ai_traces", Path(__file__).with_name("ai_traces.py"))
     mod = importlib.util.module_from_spec(spec)
@@ -475,7 +484,7 @@ def check_ai_traces(rep, root):
     files = [{**f, "removed": [r for r in f["removed"] if r["kind"] != "invisible" or r["text"] not in covered],
               "flags": [fl for fl in f["flags"] if fl["check"] != "invisible"
                         or not set(re.findall(r"U\+[0-9A-F]{4,6}", fl["text"])) <= covered]}
-             for f in res["files"]]
+             for f in res["files"] if f["path"] not in skip]
     for level, check, text in mod.items({**res, "files": files}):
         rep.add(level, check, text)
 
@@ -532,6 +541,26 @@ def load_pq():
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
+
+
+def write_safe(root, dest, text, refuse_quietly=False):
+    """Écrit un rapport. Dans la cible : jamais à travers un lien ou une jonction (le fichier ou un dossier parent) ;
+    refus avec un message clair, ou renvoie False si `refuse_quietly`. Hors de la cible (--out explicite, dossier
+    temporaire) : écriture normale. Renvoie True si le fichier a été écrit."""
+    dest = Path(os.path.abspath(dest))
+    if dest.is_relative_to(root):
+        pq = load_pq()
+        try:
+            pq.safe_write_text(root, dest, text)
+        except pq.UnsafeWrite as e:
+            if refuse_quietly:
+                print(f"⚠ {e} : non écrit", file=sys.stderr)
+                return False
+            raise SystemExit(f"{e} : rien n'a été écrit, supprimer le lien puis relancer")
+        return True
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_text(text, encoding="utf-8", newline="\n")
+    return True
 
 
 def load_security():
@@ -619,10 +648,23 @@ def check_socle(rep, root):
                                     "test et son résultat (ou « sans objet : <raison> »)")
 
 
+def cli_path(root):
+    """Chemin à taper depuis le dossier courant : `.` pour le dossier courant, relatif s'il est dessous, sinon
+    absolu (jamais le seul nom du dossier, faux depuis l'intérieur du projet)."""
+    cwd = Path.cwd().resolve()
+    root = Path(root).resolve()
+    if root == cwd:
+        return "."
+    if root.is_relative_to(cwd):
+        return root.relative_to(cwd).as_posix()
+    s = str(root)
+    return f'"{s}"' if " " in s else s
+
+
 def from_scan(rep, findings, root=None):
     port = {}
     compat = pq_compat(root) if root else False
-    cmd = f"`kosmos security migrate-pq {root.name if root else '<cible>'}`"
+    cmd = f"`kosmos security migrate-pq {cli_path(root) if root else '<cible>'}`"
     for f in findings:
         loc = f"{f['path']}:{f['line']}" if f["line"] else f["path"]
         pq_rule = (f["rule"].startswith(("pq-", "crypto-")) and f["status"] == "candidate"
@@ -722,10 +764,10 @@ def update_memory(root, date, counts):
         text = index.read_text(encoding="utf-8")
         line = next((x for x in text.splitlines() if x.startswith(PENDING_ORIGIN)), None)
         if line:
-            index.write_text(text.replace(line, f"- Fondations vérifiées le {date} : {n_ok} ✅, {n_warn} ⚠️ à corriger, "
-                                                 f"{n_block} ❌ — voir docs/security/fondations.md", 1),
-                             encoding="utf-8", newline="\n")
-            touched.append("MEMORY.md")
+            if write_safe(root, index, text.replace(line, f"- Fondations vérifiées le {date} : {n_ok} ✅, {n_warn} "
+                                                         f"⚠️ à corriger, {n_block} ❌ — voir docs/security/fondations.md",
+                                                         1), refuse_quietly=True):
+                touched.append("MEMORY.md")
     etat = mem / "etat.md"
     if etat.is_file():
         text = etat.read_text(encoding="utf-8")
@@ -736,8 +778,8 @@ def update_memory(root, date, counts):
             text = text.replace("## Points de vigilance\n", f"## Points de vigilance\n{new_line}\n", 1)
         else:
             text = text.rstrip() + f"\n\n## Points de vigilance\n{new_line}\n"
-        etat.write_text(text, encoding="utf-8", newline="\n")
-        touched.append("etat.md")
+        if write_safe(root, etat, text, refuse_quietly=True):
+            touched.append("etat.md")
     return touched
 
 
@@ -770,6 +812,11 @@ def guard_source(root, out, default, force_write):
                  f"sous {tmp.parent} (utiliser --out <chemin> ou --write pour choisir)")
 
 
+class Skip(set):
+    """Chemins non scannés ; `trusted` : copies vérifiées (kit, Kosmos), `ok_lines` : lignes ✅ qui les résument."""
+    trusted, ok_lines = frozenset(), ()
+
+
 def prepare(target, out, default, force_write=False):
     root = Path(target).resolve()
     if not root.is_dir():
@@ -777,9 +824,10 @@ def prepare(target, out, default, force_write=False):
     out, warn = guard_source(root, out, default, force_write)
     if warn:
         print(f"⚠ {warn}", file=sys.stderr)
-    skip = {out.resolve().relative_to(root).as_posix()} if out.resolve().is_relative_to(root) else set()
+    skip = Skip({out.resolve().relative_to(root).as_posix()} if out.resolve().is_relative_to(root) else set())
     skip |= {"docs/security/fondations.md", "docs/security/dependances.md", "docs/security/kit-securite.md"}
-    skip |= kit_trusted(root)
+    skip.trusted, skip.ok_lines = kit_trusted(root)
+    skip |= skip.trusted
     files = [(p, read(p)) for p in walk(root, skip) if p.suffix.lower() in TEXT_EXT or p.name.lower().startswith("readme")]
     return root, out, skip, files
 
@@ -795,8 +843,7 @@ def deps_report(root, dest, skip, files, rep, online, version_str, date):
     deps = load_deps_audit()
     res = deps.audit(root, list(walk(root, skip)), files, lambda p: read(p, MAX_LOCK), rep.cdn, online,
                      load_libs_data())
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_text(deps.render(res, date, version_str), encoding="utf-8", newline="\n")
+    write_safe(root, dest, deps.render(res, date, version_str))
     return deps, res
 
 
@@ -842,16 +889,19 @@ def run(target, out, strict, run_audits, as_json, collect, version_str, online=F
     check_deps(rep, index, root, run_audits, registry)
     check_history(rep, root, run_audits)
     check_hidden(rep, files, root)
-    check_foreign(rep, root)
+    check_foreign(rep, root, skip)
     mem = memory_files(root)
     check_unicode(rep, files + mem, root)
     check_injection(rep, files + mem, root)
     check_memory_extra(rep, mem, root)
-    check_ai_traces(rep, root)
+    check_ai_traces(rep, root, skip)
     for level, check, text in load_kit().hook_integrity(root):
         rep.add(level, check, text)
     # les skills intactes du kit citent des exemples de jetons (revus à l'épinglage) : pas des secrets du projet
-    from_scan(rep, [f for f in collect(root) if not (f["rule"] == "hardcoded-secret" and f["path"] in skip)], root)
+    # copies vérifiées (kit, Kosmos) : leurs exemples cités ont été revus ; un fichier modifié reste signalé
+    from_scan(rep, [f for f in collect(root) if f["path"] not in skip.trusted
+                    and not (f["rule"] == "hardcoded-secret" and f["path"] in skip)], root)
+    rep.items[OK] += list(skip.ok_lines)
     check_socle(rep, root)
     date = time.strftime("%Y-%m-%d")
     check_freshness(rep, libs_date, catalog_checked(), date)
@@ -867,8 +917,7 @@ def run(target, out, strict, run_audits, as_json, collect, version_str, online=F
                                    " (fichiers actuels ; historique git : non vérifié)"))
                       for c, label in CHECKS.items() if c not in hit and c not in unverified]
     text, counts = render(rep, root, libs_date, version_str, date, res["online"])
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(text, encoding="utf-8", newline="\n")
+    write_safe(root, out, text)
     touched = update_memory(root, date, counts)
     if as_json:
         print(json.dumps({"out": str(out), "ok": counts[0], "warn": counts[1], "block": counts[2],

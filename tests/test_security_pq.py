@@ -66,6 +66,7 @@ def load_security():
 
 
 SEC = load_security()
+pq = SEC.PQ
 
 
 class Base(unittest.TestCase):
@@ -490,10 +491,10 @@ class ReviewFixesTest(MigrateBase):
         self.assertIn("sauvegarde-", self.read("docs/security/migration-pq.md"))
 
     def test_bom_first_line_is_migrated(self):
-        (self.root / "nginx.conf").write_bytes(("﻿" + f"{ECDH} {PRIME};\n").encode("utf-8"))
+        (self.root / "nginx.conf").write_bytes(("\ufeff" + f"{ECDH} {PRIME};\n").encode("utf-8"))
         self.migrate()
         raw = (self.root / "nginx.conf").read_bytes().decode("utf-8")
-        self.assertEqual(raw, "﻿" + f"{ECDH} {HYB}:X25519;\n")
+        self.assertEqual(raw, "\ufeff" + f"{ECDH} {HYB}:X25519;\n")
 
 
 class FoundationsTest(MigrateBase):
@@ -1022,6 +1023,127 @@ class ReviewRound2Test(MigrateBase):
         intro = out.read_text(encoding="utf-8").split("## Socle de sécurité", 1)[1].split("### ", 1)[0]
         self.assertIn("permise seulement quand tous les ❌ restants sont des ❌ « socle »", intro)
         self.assertNotIn("qui est ce socle", intro)
+
+
+def junction(link, target):
+    """Jonction Windows (sans droit d'administrateur) ; None si indisponible."""
+    if os.name != "nt":
+        return None
+    Path(link).parent.mkdir(parents=True, exist_ok=True)
+    r = subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)], capture_output=True)
+    return link if r.returncode == 0 else None
+
+
+class FinalReview2Test(MigrateBase):
+    """Revue finale (2) : écritures à travers un lien, faux backends, TLS 1.2 hors liste, chemin de la commande."""
+
+    def outside_dir(self):
+        out = self.tmp / "dehors"
+        out.mkdir(exist_ok=True)
+        return out
+
+    def test_1a_backup_dir_junction_refuses_everything(self):
+        out = self.outside_dir()
+        write(self.root, "gen.sh", f"openssl ecparam -name {PRIME} -genkey -out ca.key\n")
+        if not junction(self.root / "docs/security/migration-pq/sauvegarde", out):
+            self.skipTest("jonction indisponible")
+        r, data = self.migrate()
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertTrue(data["refused"])
+        self.assertEqual(list(out.iterdir()), [])
+        self.assertIn(PRIME, self.read("gen.sh"))               # jamais réécrit sans sauvegarde sûre
+
+    def test_1b_backup_subdir_junction_skips_only_that_file(self):
+        out = self.outside_dir()
+        write(self.root, "deploy/nginx.conf", f"{ECDH} {PRIME};\n")
+        write(self.root, "other.conf", f"{ECDH} {PRIME};\n")
+        if not junction(self.root / "docs/security/migration-pq/sauvegarde/deploy", out):
+            self.skipTest("jonction indisponible")
+        r, data = self.migrate()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(list(out.iterdir()), [])
+        self.assertEqual(self.read("deploy/nginx.conf"), f"{ECDH} {PRIME};\n")
+        self.assertIn(HYB, self.read("other.conf"))
+        self.assertNotIn("deploy/nginx.conf", {x["path"] for x in data["rewrites"]})
+        self.assertTrue(any(x.startswith("deploy/nginx.conf") for x in data["links"]), data["links"])
+
+    def test_1c_dangling_symlink_backup_is_never_followed(self):
+        out = self.outside_dir()
+        victim = out / "bashrc"
+        write(self.root, "gen.sh", f"openssl ecparam -name {PRIME} -genkey -out ca.key\n")
+        link = self.root / "docs/security/migration-pq/sauvegarde/gen.sh"
+        link.parent.mkdir(parents=True)
+        try:
+            os.symlink(victim, link)
+        except (OSError, NotImplementedError):
+            # Windows sans droit de créer un lien : même contrôle, lien simulé (exists() faux, is_symlink() vrai)
+            from unittest import mock
+            fake = lambda p: p.name == "gen.sh" and "sauvegarde" in p.parts  # noqa: E731
+            with mock.patch.object(pq.Path, "is_symlink", fake):
+                self.assertTrue(pq.unsafe_dest(self.root, link))
+                with self.assertRaises(pq.UnsafeWrite):
+                    pq.safe_backup(self.root, self.root / "gen.sh", link)
+            self.assertFalse(link.exists())
+            return
+        self.migrate()
+        self.assertFalse(victim.exists())
+        self.assertIn(PRIME, self.read("gen.sh"))
+
+    def test_1d_unsafe_helpers(self):
+        out = self.outside_dir()
+        if not junction(self.root / "docs", out):
+            self.skipTest("jonction indisponible")
+        with self.assertRaises(pq.UnsafeWrite):
+            pq.safe_write_text(self.root, self.root / "docs/security/x.md", "x")
+        self.assertEqual(list(out.iterdir()), [])
+        r = run([SECURITY, "foundations", self.root, "--json"])
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual(list(out.iterdir()), [])
+        safe = self.root / "ok" / "b.txt"
+        pq.safe_backup(self.root, write(self.root, "a.txt", "a"), safe)
+        with self.assertRaises(FileExistsError):                # création exclusive
+            pq.safe_backup(self.root, self.root / "a.txt", safe)
+
+    def test_3_backend_only_from_dependency_tables(self):
+        write(self.root, "package.json", json.dumps({"name": "rocket-landing", "description": "express delivery",
+                                                     "keywords": ["axum", "hyper", "flask"],
+                                                     "devDependencies": {"vite": "^6"}}))
+        write(self.root, ".claude/skills/kosmos/package.json",
+              json.dumps({"name": "kosmos-skill", "keywords": ["axum"], "dependencies": {"express": "4"}}))
+        write(self.root, "pyproject.toml", '[project]\nname = "flask-docs"\ndescription = "django"\n'
+                                           'dependencies = ["requests>=2"]\n')
+        walk = SEC.walk
+        self.assertFalse(pq.has_backend(self.root, walk))
+        write(self.root, "package.json", json.dumps({"name": "site", "dependencies": {"express": "^5"}}))
+        self.assertTrue(pq.has_backend(self.root, walk))
+        for rel, text in (("Cargo.toml", '[package]\nname = "x"\n[dependencies]\naxum = "0.8"\n'),
+                          ("Cargo.toml", '[workspace.dependencies]\nweb = { package = "actix-web", version = "4" }\n'),
+                          ("requirements.txt", "# web\nFlask==3.1\n"),
+                          ("pyproject.toml", '[project]\nname = "a"\ndependencies = ["fastapi[all]>=0.115"]\n')):
+            case = self.tmp / f"b-{len(list(self.tmp.iterdir()))}"
+            write(case, rel, text)
+            self.assertTrue(pq.has_backend(case, walk), (rel, text))
+        case = self.tmp / "b-desc"
+        write(case, "Cargo.toml", '[package]\nname = "rocket-landing"\ndescription = "axum warp"\n')
+        self.assertFalse(pq.has_backend(case, walk))
+
+    def test_6_tls12_rewritten_only_in_a_version_list(self):
+        cmp_line = f"    if v == &{TLS12_RS} {{ return; }}\n"
+        write(self.root, "src/check.rs", f"fn f(v: &V) {{\n{cmp_line}}}\n")
+        write(self.root, "src/cfg.rs", f"let c = ServerConfig::builder_with_protocol_versions(&[&{TLS12_RS}]);\n")
+        _, data = self.migrate()
+        self.assertIn(cmp_line, self.read("src/check.rs"))
+        self.assertIn(("src/check.rs", 2), {(m["path"], m["line"]) for m in data["manual"]})
+        self.assertIn(f"&[&{TLS13_RS}]", self.read("src/cfg.rs"))
+
+    def test_10_migration_hint_uses_the_path_as_typed(self):
+        write(self.root, "nginx.conf", f"{ECDH} {PRIME};\n")
+        r = run([SECURITY, "foundations", ".", "--json"], cwd=self.root)
+        block = " ".join(json.loads(r.stdout)["items"]["❌"])
+        self.assertIn("migrate-pq .`", block)
+        self.assertNotIn(f"migrate-pq {self.root.name}`", block)
+        r = run([SECURITY, "foundations", "proj", "--json"], cwd=self.tmp)
+        self.assertIn("migrate-pq proj`", " ".join(json.loads(r.stdout)["items"]["❌"]))
 
 
 class ChromeVerifiedTest(unittest.TestCase):

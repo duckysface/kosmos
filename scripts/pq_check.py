@@ -661,7 +661,15 @@ def hits_on(hits, i):
     return any(h["idx"] == i for h in hits)
 
 
+RS_VERSION_LIST_RE = re.compile(r"(&\s*\[|\bwith_protocol_versions\s*\()[^\]\);]*rustls::version::TLS" r"12\b")
+
+
 def _rs_drop_tls12(body):
+    """Retire TLS 1.2 d'une liste de versions (`&[…]`) ou d'un appel `(builder_)with_protocol_versions(…)`.
+    Ailleurs (comparaison, `match`, constante isolée) : None, la ligne va à l'agent (changer la logique n'est
+    jamais automatique)."""
+    if not RS_VERSION_LIST_RE.search(body):
+        return None
     new = re.sub(r"\s*,\s*&?rustls::version::TLS" r"12\b", "", body)
     new = re.sub(r"&?rustls::version::TLS" r"12\s*,\s*", "", new)
     new = new.replace("rustls::version::TLS" "12", "rustls::version::TLS13")
@@ -745,6 +753,68 @@ def outside(root, p):
         return not p.resolve().is_relative_to(root.resolve())
     except OSError:
         return True
+
+
+class UnsafeWrite(OSError):
+    """Destination refusée : lien symbolique, jonction, ou chemin qui sort de la cible."""
+
+
+def unsafe_dest(root, dest):
+    """Vrai si écrire `dest` passerait par un lien ou une jonction (le fichier ou un dossier parent jusqu'à la
+    racine), ou sortirait de la cible. `is_symlink()` repère aussi un lien cassé (pour lui, exists() est faux)."""
+    root = Path(root).resolve()
+    dest = Path(dest)
+    if not dest.is_absolute():
+        dest = root / dest
+    return dest.is_symlink() or outside(root, dest)
+
+
+_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+_BINARY = getattr(os, "O_BINARY", 0)
+
+
+def _check_dirs(root, dest):
+    if unsafe_dest(root, dest):
+        raise UnsafeWrite(f"destination refusée (lien, jonction ou hors de la cible) : {dest}")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if unsafe_dest(root, dest):                     # un dossier a pu être remplacé entre-temps
+        raise UnsafeWrite(f"destination refusée (lien, jonction ou hors de la cible) : {dest}")
+
+
+def safe_backup(root, src, dest):
+    """Copie `src` vers `dest` sans jamais suivre de lien : création exclusive (O_EXCL, O_NOFOLLOW si dispo).
+    Lève UnsafeWrite (lien, jonction, hors cible) ou FileExistsError (destination déjà là)."""
+    dest = Path(dest)
+    _check_dirs(root, dest)
+    data = Path(src).read_bytes()
+    fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NOFOLLOW | _BINARY, 0o644)
+    with os.fdopen(fd, "wb") as f:
+        f.write(data)
+    try:
+        shutil.copystat(src, dest, follow_symlinks=False)
+    except OSError:
+        pass
+
+
+def safe_write_text(root, dest, text):
+    """Écrit `text` dans `dest` (dans la cible) sans suivre de lien : fichier temporaire créé exclusivement dans le
+    même dossier, puis remplacement atomique (un remplacement ne suit pas un lien, il remplace l'entrée)."""
+    dest = Path(dest)
+    _check_dirs(root, dest)
+    tmp = dest.with_name(f".{dest.name}.{os.getpid()}.{int(time.time() * 1000)}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NOFOLLOW | _BINARY, 0o644)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(text.encode("utf-8"))
+        if unsafe_dest(root, dest):
+            raise UnsafeWrite(f"destination refusée (lien, jonction ou hors de la cible) : {dest}")
+        os.replace(tmp, dest)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def plan(root, walk, code_ext, compat=False):
@@ -850,22 +920,77 @@ def _reapply(h, current):
     return current
 
 
+BACKEND_DEPS = {
+    "cargo": {"axum", "actix-web", "rocket", "warp", "hyper", "pingora", "tonic"},
+    "npm": {"express", "fastify", "koa", "hono", "@nestjs/core"},
+    "py": {"django", "flask", "fastapi"},
+}
+NPM_DEP_KEYS = ("dependencies", "devDependencies", "peerDependencies", "optionalDependencies")
+PY_NAME_RE = re.compile(r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)")
+
+
+def _py_name(spec):
+    m = PY_NAME_RE.match(spec or "")
+    return m.group(1).lower().replace("_", "-") if m else None
+
+
+def manifest_deps(p, text):
+    """Noms des dépendances déclarées (tables de dépendances seulement : jamais le nom, la description ou les
+    mots-clés du projet). Renvoie (famille, ensemble de noms) ; ensemble vide si le fichier ne se lit pas."""
+    n = p.name.lower()
+    try:
+        if n == "package.json":
+            data = json.loads(text)
+            return "npm", {k for key in NPM_DEP_KEYS if isinstance(data.get(key), dict) for k in data[key]}
+        if n == "cargo.toml":
+            import tomllib
+            data = tomllib.loads(text)
+            tables = [data.get("dependencies"), (data.get("workspace") or {}).get("dependencies")]
+            names = set()
+            for t in tables:
+                if isinstance(t, dict):
+                    for k, v in t.items():
+                        names.add(k)
+                        if isinstance(v, dict) and isinstance(v.get("package"), str):
+                            names.add(v["package"])     # dépendance renommée
+            return "cargo", names
+        if n == "pyproject.toml":
+            import tomllib
+            data = tomllib.loads(text)
+            proj = data.get("project") or {}
+            specs = list(proj.get("dependencies") or [])
+            for group in (proj.get("optional-dependencies") or {}).values():
+                specs += list(group or [])
+            names = {_py_name(s) for s in specs if isinstance(s, str)}
+            poetry = ((data.get("tool") or {}).get("poetry") or {}).get("dependencies") or {}
+            names |= {k.lower() for k in poetry}
+            return "py", names - {None}
+        if n.startswith("requirements") and n.endswith(".txt"):
+            return "py", {_py_name(x) for x in text.splitlines()
+                          if x.strip() and not x.lstrip().startswith(("#", "-"))} - {None}
+    except (ValueError, ImportError, AttributeError, TypeError):
+        pass
+    return None, set()
+
+
 def has_backend(root, walk):
-    markers = re.compile(r"\b(axum|actix-web|rocket|warp|hyper|pingora|tonic|express|fastify|koa|hono|@nestjs/core"
-                         r"|django|flask|fastapi)\b", CI)
+    """Backend repéré : go.mod, une dépendance de framework serveur déclarée, ou une conf de serveur TLS.
+    Les dossiers d'outils (`.claude/`, `.agents/`) ne comptent pas : une skill installée n'est pas le projet."""
     for p in walk(root):
         rel = p.relative_to(root).as_posix()
-        if skipped(rel) or outside(root, p):
+        if skipped(rel) or outside(root, p) or rel.split("/")[0] in (".claude", ".agents"):
             continue
         n = p.name.lower()
         if n == "go.mod":
             return True
-        if n in ("cargo.toml", "package.json", "requirements.txt", "pyproject.toml"):
+        if n in ("cargo.toml", "package.json", "pyproject.toml") or (n.startswith("requirements")
+                                                                    and n.endswith(".txt")):
             try:
-                if markers.search(p.read_text(encoding="utf-8", errors="replace")):
-                    return True
+                family, names = manifest_deps(p, p.read_text(encoding="utf-8", errors="replace"))
             except OSError:
-                pass
+                continue
+            if family and names & BACKEND_DEPS[family]:
+                return True
         if p.suffix.lower() == ".conf" and is_tls_server(p.read_text(encoding="utf-8", errors="replace")):
             return True
     return False
@@ -1204,7 +1329,7 @@ def update_etat(root, open_ids):
             text = text[:m.end()] + line + "\n" + text[m.end():]
         else:
             text = text.rstrip("\n") + f"\n\n## Prochaine étape exacte\n{line}\n"
-    etat.write_text(text, encoding="utf-8", newline="\n")
+    safe_write_text(root, etat, text)
     return True
 
 
@@ -1242,31 +1367,47 @@ def migrate(target, opts, walk, code_ext, guard, version):
         result["open_items"] = None
         return 0, result
     backup = root / BACKUP_DIR
+    report = root / REPORT
+    etat = root / ".agents" / "memory" / "etat.md"
+    bad = [d for d in (report, etat, backup) if unsafe_dest(root, d)]
+    if bad:
+        result["message"] = ("écriture refusée : " + ", ".join(d.relative_to(root).as_posix() for d in bad) +
+                             " est un lien, une jonction ou passe par l'un d'eux. Rien n'a été écrit ; supprimer le "
+                             "lien puis relancer.")
+        result["refused"] = True
+        return 2, result
     stamp = time.strftime("%Y%m%d-%H%M%S") + f"-{int(time.time() * 1000) % 1000:03d}"
     dated = []
+    refused = set()
     for rel, (p, text) in new_content.items():
         dest = backup / rel
-        if dest.exists():               # original déjà gardé : sauvegarde datée de l'état actuel
+        if dest.exists() and not unsafe_dest(root, dest):  # original déjà gardé : sauvegarde datée de l'état actuel
             dest = root / f"{BACKUP_DIR}-{stamp}" / rel
-            if f"{BACKUP_DIR}-{stamp}" not in dated:
-                dated.append(f"{BACKUP_DIR}-{stamp}")
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(p, dest)
+        try:
+            safe_backup(root, p, dest)
+        except (UnsafeWrite, FileExistsError):
+            # Sauvegarde impossible sans suivre un lien : le fichier n'est pas réécrit (jamais sans sauvegarde).
+            refused.add(rel)
+            links.append(f"{rel} (sauvegarde refusée : {dest.relative_to(root).as_posix()})")
+            continue
+        if dest.is_relative_to(root / f"{BACKUP_DIR}-{stamp}") and f"{BACKUP_DIR}-{stamp}" not in dated:
+            dated.append(f"{BACKUP_DIR}-{stamp}")
         with open(p, "w", encoding="utf-8", newline="") as f:
             f.write(text)
+    if refused:
+        rewrites[:] = [r for r in rewrites if r["path"] not in refused]
+        new_content = {k: v for k, v in new_content.items() if k not in refused}
     backend = has_backend(root, walk) or tls_server
     ids = wanted_items(rewrites, manual, tls_server, backend)
     groups = {}
     for m in manual:
         groups.setdefault((m["path"], m["rule"]), []).append(m)
     ambiguous = [render_ambiguous(path, rule, entries) for (path, rule), entries in sorted(groups.items())]
-    report = root / REPORT
     old = report.read_text(encoding="utf-8") if report.is_file() else ""
     date = time.strftime("%Y-%m-%d")
     text, open_ids = render_report(old, date, version, opts, rewrites, manual, kept, ids, ambiguous, backend,
                                    {"third": third, "links": links, "dated": dated, "watch": watch})
-    report.parent.mkdir(parents=True, exist_ok=True)
-    report.write_text(text, encoding="utf-8", newline="\n")
+    safe_write_text(root, report, text)
     result["report"] = str(report)
     result["backup"] = str(backup) if new_content else None
     result["dated_backups"] = dated

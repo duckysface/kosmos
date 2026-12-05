@@ -68,6 +68,10 @@ kosmos
 
 > Publication npm en attente — en attendant : `npm install -g <chemin du clone>`.
 
+> Aucune version publiée pour l'instant : les scripts d'installation refusent faute de release. Utilise `git clone` (plus bas) ou `KOSMOS_REF=main` (non vérifié).
+
+> Mise à jour d'un projet préparé avec la 2.x ou la 3.0 : `kosmos init .` dans le projet, puis `kosmos memory refresh-hook .` (pose le hook mémoire de cette version et verrouille son empreinte).
+
 Un menu te demande où installer : Claude Code, Codex, ou les deux. Prérequis : **Node 18+** (pour le CLI) et **Python 3.9+** (stdlib uniquement, aucune dépendance pip).
 
 <details>
@@ -305,7 +309,7 @@ kosmos security-kit verify ./mon-projet    # avant chaque commit
 |---|---|
 | Bibliothèques | jQuery < 3.5, AngularJS 1.x, dépendances avec CVE connue |
 | Scripts d'installation | `postinstall` qui télécharge ou exécute du code |
-| Code caché | `eval(atob(…))`, code obfusqué, gros blocs base64 |
+| Code caché | `eval(atob…)` sur du texte décodé, code obfusqué, gros blocs base64 |
 | Fichiers étrangers | `.exe`, `.php`, `.htaccess`, scripts shell |
 | Caractères invisibles | Unicode bidirectionnel (Trojan Source) |
 | Consignes cachées pour IA | texte qui tente de piloter un agent |

@@ -262,6 +262,96 @@ class HookIntegrityTest(MemoryProject):
 
 # ---------------------------------------------------------------- S-02 mémoire filtrée à la lecture
 
+class FinalReview2Test(MemoryProject):
+    """Revue finale (2) : projet neuf vérifié sans ❌, mise à jour 2.x/3.0, version installée, copie de Kosmos."""
+
+    def unlock_hook(self):
+        lock = json.loads(self.lock.read_text(encoding="utf-8"))
+        del lock["files"][".agents/hooks/memory_hook.py"]
+        self.lock.write_text(json.dumps(lock), encoding="utf-8")
+
+    def test_2_fresh_init_passes_verify_strict(self):
+        r = self.run_py(KIT, "verify", self.p, "--strict", "--json")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertFalse([i for i in json.loads(r.stdout)["items"] if i["level"] == "❌"])
+        # une skill qui déclare des hooks reste bloquante
+        write(self.p, ".claude/skills/outil/hooks.json", '{"hooks": {}}\n')
+        write(self.p, ".claude/skills/outil/SKILL.md", "---\nname: outil\n---\n")
+        items = self.verify()
+        self.assertTrue([i for i in items if i["check"] == "hooks" and i["level"] == "❌"
+                         and "outil/hooks.json" in i["text"]], items)
+
+    def test_7_unlocked_hook_is_never_called_extra(self):
+        with self.hook.open("a", encoding="utf-8") as f:
+            f.write("\n# version 3.0 retouchée\n")
+        self.unlock_hook()
+        texts = [i["text"] for i in self.verify() if i["check"] == "hook" and "memory_hook.py" in i["text"]
+                 and i["level"] == "❌"]
+        self.assertEqual(len(texts), 1, texts)
+        self.assertNotIn("en trop", texts[0])
+        self.assertIn("ne pas le", texts[0])
+
+    def test_7_known_old_hook_is_a_warning(self):
+        r = subprocess.run(["git", "-C", str(SKILL), "show", "v2.7.0:templates/agents/hooks/memory_hook.py"],
+                           capture_output=True)
+        if r.returncode != 0:
+            self.skipTest("historique git v2.7.0 indisponible")
+        self.hook.write_bytes(r.stdout)
+        self.unlock_hook()
+        items = [i for i in self.verify() if i["check"] == "hook" and "memory_hook.py" in i["text"]]
+        self.assertEqual([i["level"] for i in items], ["⚠️"], items)
+        self.assertIn("ancienne version connue", items[0]["text"])
+        doc = (SKILL / "CHANGELOG.md").read_text(encoding="utf-8")
+        self.assertIn("kosmos memory refresh-hook .", doc.split("## [3.1.0]", 1)[1].split("\n## [", 1)[0])
+        for readme in ("README.md", "README.fr.md"):
+            self.assertIn("kosmos memory refresh-hook .", (SKILL / readme).read_text(encoding="utf-8"), readme)
+
+    def test_9_version_read_from_dot_version_first(self):
+        kit = load(KIT, "kkit_ver")
+        fake = self.tmp / "installe"
+        write(fake, ".version", "v9.9.9\n")
+        with mock.patch.object(kit, "SKILL", fake):
+            self.assertEqual(kit.kosmos_version(), "9.9.9")
+        write(fake, "package.json", '{"version": "1.2.3"}')
+        (fake / ".version").unlink()
+        with mock.patch.object(kit, "SKILL", fake):
+            self.assertEqual(kit.kosmos_version(), "1.2.3")
+
+    def test_5_kosmos_installed_in_project_is_trusted_unless_modified(self):
+        r = subprocess.run(["node", str(CLI), "install", "--project", str(self.p), "--claude", "-y"],
+                           capture_output=True, text=True, encoding="utf-8", env=self.env, timeout=180)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        inst = self.p / ".claude" / "skills" / "kosmos"
+        self.assertTrue((inst / ".version").is_file())
+        data = self.foundations()
+        self.assertFalse([t for t in data["items"]["❌"] if "skills/kosmos" in t], data["items"]["❌"])
+        self.assertFalse([t for t in data["items"]["⚠️"] if "skills/kosmos" in t], data["items"]["⚠️"])
+        self.assertTrue(any("copie de Kosmos vérifiée" in t for t in data["items"]["✅"]), data["items"]["✅"])
+        with (inst / "references" / "security.md").open("a", encoding="utf-8") as f:
+            f.write("\nx = eval(" + "atob('YQ=='));\n")
+        data = self.foundations()
+        self.assertTrue([t for t in data["items"]["❌"] if "skills/kosmos/references/security.md" in t],
+                        data["items"]["❌"])
+
+    def test_5_kosmos_own_docs_do_not_trip_its_rules(self):
+        fnd = load(SCRIPTS / "foundations.py", "kfnd_docs")
+        rels = ["SKILL.md", "README.md", "README.fr.md", *[p.relative_to(SKILL).as_posix()
+                                                         for p in (SKILL / "references").glob("*.md")]]
+
+        class P:
+            def __init__(self, rel):
+                self.rel, self.suffix = rel, Path(rel).suffix
+
+            def relative_to(self, _):
+                return Path(self.rel)
+
+        files = [(P(rel), (SKILL / rel).read_text(encoding="utf-8")) for rel in rels]
+        rep = fnd.Report()
+        fnd.check_injection(rep, files, None)
+        fnd.check_hidden(rep, files, None)
+        self.assertEqual(rep.items["❌"], [])
+
+
 class MemoryFilterTest(MemoryProject):
     def poison(self):
         etat = self.p / ".agents" / "memory" / "etat.md"

@@ -32,7 +32,9 @@ SP_SHA, CF_SHA = "b" * 40, "c" * 40
 SKILLS = {
     ("superpowers", "brainstorming"): {"SKILL.md": "---\nname: brainstorming\n---\n# Idées\n"},
     ("superpowers", "writing-plans"): {"SKILL.md": "---\nname: writing-plans\n---\n# Plans\n",
-                                       "scripts/plan-helper": "#!/usr/bin/env bash\necho ok\n"},
+                                       "scripts/plan-helper": "#!/usr/bin/env bash\necho ok\n",
+                                       "scripts/start.sh": "#!/bin/sh\necho start\n",
+                                       "scripts/helper.js": "module.exports = (s) => ev" "al(s);\n"},
     ("security-audit", "security-audit"): {"SKILL.md": "---\nname: security-audit\n---\n# Audit\n"},
 }
 SOURCES = {"superpowers": ("obra/superpowers", SP_SHA), "security-audit": ("cloudflare/security-audit-skill", CF_SHA)}
@@ -314,6 +316,42 @@ class CompanionsTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("SUPERPOWERS_DISABLE_TELEMETRY=1", (self.root / "AGENTS.md").read_text(encoding="utf-8"))
         self.assertFalse((self.root / ".claude" / "settings.json").exists())
+
+    def foundations(self):
+        r = self.run_py(SKILL / "scripts" / "security_check.py", "foundations", self.root, "--json")
+        self.assertTrue(r.stdout.strip().startswith("{"), r.stdout + r.stderr)
+        return json.loads(r.stdout)
+
+    def test_verified_kit_copies_are_not_reported(self):
+        r, _ = self.skills("--install", self.root)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        data = self.foundations()
+        flat = " ".join(data["items"]["⚠️"] + data["items"]["❌"] + data["port"])
+        self.assertNotIn("writing-plans", flat)
+        self.assertTrue(any("copies du kit vérifiées" in t for t in data["items"]["✅"]), data["items"]["✅"])
+        # un fichier modifié (une seule copie) est de nouveau scanné et signalé ; l'autre copie reste vérifiée
+        with (self.root / ".claude/skills/writing-plans/scripts/start.sh").open("a", encoding="utf-8") as f:
+            f.write("echo modifie\n")
+        data = self.foundations()
+        flat = " ".join(data["items"]["⚠️"] + data["items"]["❌"])
+        self.assertIn(".claude/skills/writing-plans/scripts/start.sh", flat)
+        self.assertNotIn("writing-plans/SKILL.md", flat)
+        self.assertTrue(any("copies du kit vérifiées" in t for t in data["items"]["✅"]))
+
+    def test_partial_companion_says_which_skills(self):
+        self.serve(tampered=("brainstorming",))
+        r, data = self.skills("--install", self.root)
+        self.assertTrue(data["superpowers"]["partial"], data["superpowers"])
+        self.assertIn("writing-plans", data["superpowers"]["installed_now"])
+        h = self.run_py(DETECT, "skills", "--project", self.root)
+        self.serve(tampered=("brainstorming",))
+        root2 = self.tmp / "proj2"
+        root2.mkdir()
+        t = self.run_py(DETECT, "skills", "--project", root2, "--install", root2)
+        self.assertIn("ensemble partiel", t.stdout)
+        self.assertIn("installée(s) writing-plans", t.stdout)
+        self.assertIn("refusée(s) brainstorming", t.stdout)
+        self.assertNotIn("rien n'a été copié à moitié", t.stdout + h.stdout)
 
     def test_install_output_prints_telemetry_note(self):
         r = self.run_py(DETECT, "skills", "--project", self.root, "--install", self.root)
