@@ -174,29 +174,37 @@ All notable changes to this project are documented here. The format follows
   (Cloudflare, Filippo Valsorda; facts and sources in `references/post-quantique.md`); since nobody knows which
   classical cryptography is affected, RSA gets the same treatment. New rules: `pq-rsa-weak` (RSA key generated
   under 3072 bits: `rsa:2048`, `genrsa`, `RsaPrivateKey::new`, Go `rsa.GenerateKey`, `modulusLength`, `key_size`,
-  .NET `KeySize`, `ssh-keygen -b`), rewritten to 3072 by `migrate-pq` (never a size that is read or checked, never in
-  a file tied to a third-party protocol); `pq-rsa-encrypt` (RSA PKCS#1 v1.5 or raw RSA encryption, agent task
+  .NET `KeySize`, `ssh-keygen -b`), rewritten to 3072 by `migrate-pq` only when generation is certain on the line
+  (`genrsa`: last argument of its own command; `key_size`, `modulusLength`, `KeySize`: generation call on the same
+  line, never a function signature; otherwise left to the agent), never a size that is read or checked, never in
+  a file tied to a third-party protocol; `pq-rsa-encrypt` (RSA PKCS#1 v1.5 or raw RSA encryption, agent task
   `rsa-chiffrement`); `pq-jwt-classic` (JWT signed by the app in RS256, ES256 or EdDSA, agent task `jwt-pq`; the
   verifying side is never flagged); `pq-jwt-third` (`needs_validation`, ⚠️ « suivi » in `foundations`, listed with
-  its location in the report) when a provider such as GitHub imposes the algorithm. An RSA CA under 3072 bits is
+  its location in the report) when a provider such as GitHub or VAPID is named in the call or its arguments (a
+  provider named only in a comment or a nearby line gives `pq-jwt-classic` with « tiers possible »). An RSA CA under 3072 bits is
   `pq-ca-p256` and goes to 3072. `.cs` files are now scanned.
 - **« crypto » family.** `crypto-tls-old` (TLS 1.0/1.1 in nginx, Go, Node, Python `minimum_version`,
   `ssl.PROTOCOL_TLSv1*`, Rust openssl `set_min_proto_version`): rewritten to TLS 1.3, or to TLS 1.2 with
-  `--compat-tls12`, which no longer keeps TLS 1.0/1.1. `crypto-cert-long` (rcgen leaf certificate `not_after` over
-  398 days): `Duration::days(N)` rewritten to 90 days, a fixed date goes to the agent (task `certificats-courts`).
+  `--compat-tls12`, which no longer keeps TLS 1.0/1.1; never raised when a TLS maximum below 1.3 is set in the
+  same file (left to the agent). `crypto-cert-long` (rcgen leaf certificate `not_after` over 398 days): never
+  rewritten, since a stored certificate would expire; left to the agent (task `certificats-courts`).
   `Argon2::default()` (19 MiB) is now `argon2-low-memory`: rewritten to explicit Argon2id parameters at 64 MiB only on
   a line that hashes a password outside key derivation, otherwise left to the agent (still ❌).
 - **Security baseline applied by default.** With a backend, `requirements` now starts with « Socle de sécurité », an
   execution list (id, acceptance test, proof line per item) in six blocks: authentication, data (TLS 1.3 + HSTS, never
   « TLS 1.2+ »), code and API, supply chain and infrastructure, logging (signed or chained audit log exported off the
   server, alerts tied to lockdown mode), operations and compliance (encrypted isolated backups with tested restore,
-  incident response plan with the 72 h notice, records of processing, nLPD/GDPR, hardened firewall and SSH). Items
+  incident response plan with notice deadlines: GDPR 72 h to the authority (art. 33), nLPD to the FDPIC « as soon
+  as possible » (art. 24); records of processing, hardened firewall and SSH). Items
   already covered by the baseline are no longer repeated in the per-intent or post-quantum lists. The post-quantum
   section becomes « Post-quantique et cryptographie » (RSA ≥ 3072, JWT, leaf certificates ≤ 90 days, key rotation,
   version identifier in every encrypted or signed format). `foundations` reads `docs/security/exigences.md`: every
   open item, or item ticked without proof, is ❌; a backend without the file is ❌; deployment-dependent items stay
-  `needs_validation` and are never ✅ without proof. The first backend task is the baseline itself (rule updated in
-  `foundations`, `SKILL.md` and the generated `AGENTS.md`).
+  `needs_validation` and are never ✅ without proof; an expected item missing from the file is ❌ (« point retiré »).
+  The baseline may be the first backend task only when every open ❌ is a baseline ❌ (`foundations` says so in its
+  summary, console and JSON `socle_exception`; rule updated in `SKILL.md` and the generated `AGENTS.md`). For
+  `vitrine`, the baseline is generated only when a backend is found (`--folder`, or inferred from `--out`);
+  otherwise one line « non vérifié : aucun backend repéré ».
 - **OWASP ASVS 5.0.0.** Every ASVS reference (scan findings, requirements, references) now uses the 5.0.0 identifier
   with the 4.0.3 one in parentheses, from the official mapping in the OWASP/ASVS repository (tag `v5.0.0`); ids with
   no certain mapping say « non vérifié », ids removed in 5.0.0 say so.

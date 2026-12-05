@@ -140,6 +140,12 @@ NODE_MIN_RE = re.compile(r"(\bminVer" r"sion\s*:\s*)(['\"`])TLSv1(\.[012])?\2")
 OLDER_TLS_RE = re.compile(r"\bTLSv1(?:\.[01])?(?![.\d])")          # TLS 1.0 / 1.1 (nginx)
 PY_MIN_RE = re.compile(r"(\bminimum_" r"version\s*=\s*ssl\.TLSVersion\.)(TLSv1(?:_[123])?|MINIMUM_SUPPORTED)\b")
 PY_PROTO_RE = re.compile(r"\bssl\.PROTOCOL_" r"TLSv1(_[12])?\b")
+# Maximum de TLS sous 1.3 dans le fichier : relever le minimum seul le placerait au-dessus du maximum.
+TLS_MAX_LOW_RE = re.compile(r"\bmaximum_" r"version\s*=\s*ssl\.TLSVersion\.(?:TLSv1(?:_[12])?|SSLv3)\b"
+                            r"|\bMaxVer" r"sion\s*:?=?\s*tls\.Version(?:TLS1[012]|SSL30)\b"
+                            r"|\bmaxVer" r"sion\s*:\s*['\"`]TLSv1(?:\.[012])?['\"`]"
+                            r"|\bset_max_proto" r"_version\(\s*Some\(\s*(?:openssl::ssl::)?SslVersion::"
+                            r"(?:TLS1(?:_[12])?|SSL3)\b")
 RS_OSSL_MIN_RE = re.compile(r"(\bset_min_proto" r"_version\(\s*Some\(\s*(?:openssl::ssl::)?SslVersion::)"
                             r"(TLS1(?:_[123])?|SSL3)\b")
 CARGO_FEATURES_RE = re.compile(r"(features\s*=\s*\[)([^\]]*)(\])")
@@ -172,17 +178,27 @@ RSA_MIN = 3072
 RSA_GEN_RES = (   # (motif, contexte RSA exigé autour de la ligne)
     (re.compile(r"\brsa" r":(\d{3,5})\b"), False),                                      # openssl -newkey
     (re.compile(r"\brsa_keygen" r"_bits:(\d{3,5})\b"), False),                           # openssl -pkeyopt
-    (re.compile(r"\bgenr" r"sa\b[^\n#]*?(?<![\w.-])(\d{3,5})\b(?![\w.])"), False),       # openssl genrsa
     (re.compile(r"\bRsaPrivate" r"Key::new\([^;]*?,\s*(\d{3,5})\s*\)"), False),         # Rust, crate rsa
     (re.compile(r"\brsa\.Generate" r"Key\([^;]*?,\s*(\d{3,5})\s*\)"), False),           # Go
     (re.compile(r"\bRSA\.gener" r"ate\(\s*(\d{3,5})\b"), False),                         # Python pycryptodome
     (re.compile(r"(?:RSACryptoService" r"Provider|RSA\.Cre" r"ate)\(\s*(\d{3,5})\s*\)"), False),   # .NET
-    (re.compile(r"\bmodulus" r"Length\s*:\s*(\d{3,5})\b"), True),                        # Node
-    (re.compile(r"\bkey_" r"size\s*=\s*(\d{3,5})\b"), True),                              # Python cryptography
-    (re.compile(r"\bKey" r"Size\s*=(?!=)\s*(\d{3,5})\b"), True),                          # .NET
-    (re.compile(r"-t\s+rsa\b[^\n]*?\s-b\s+(\d{3,5})\b"), False),                         # ssh-keygen
-    (re.compile(r"-b\s+(\d{3,5})\b[^\n]*?\s-t\s+rsa\b"), False),
+    (re.compile(r"-t\s+rsa\b[^\n&;|]*?\s-b\s+(\d{3,5})\b"), False),                      # ssh-keygen
+    (re.compile(r"-b\s+(\d{3,5})\b[^\n&;|]*?\s-t\s+rsa\b"), False),
 )
+# Taille passée en paramètre : réécrite seulement si l'appel de génération est sur la même ligne (sinon ce peut
+# être un seuil de contrôle d'une clé existante) ; jamais dans une signature de fonction.
+RSA_PARAM_RES = (
+    re.compile(r"\bmodulus" r"Length\s*:\s*(\d{3,5})\b"),                                  # Node
+    re.compile(r"\bkey_" r"size\s*=\s*(\d{3,5})\b"),                                        # Python cryptography
+    re.compile(r"\bKey" r"Size\s*=(?!=)\s*(\d{3,5})\b"),                                    # .NET
+)
+RSA_GEN_CALL_RE = re.compile(r"\bgenerate_private" r"_key\(|\bgenerateKeyPair(?:Sync)?\(|\.generate" r"Key\("
+                             r"|\bnew\s+RSA\w*\(|\bRSA\.Cre" r"ate\(")
+SIGNATURE_RE = re.compile(r"^\s*(?:async\s+)?(?:def|function|fn|func)\b|\bfunction\s*\w*\s*\("
+                          r"|^\s*(?:public|private|protected|internal|static)\b[^=(]*\(")
+# openssl gen-rsa : seule la taille écrite en dernier argument de sa propre commande (jusqu'à &&, ||, ;, | ou >).
+GENRSA_RE = re.compile(r"\bgenr" r"sa\b")
+CMD_END_RE = re.compile(r"&&|\|\||[;|>]|\s#")
 RSA_CTX_RE = re.compile(r"rsa", CI)
 # Chiffrement RSA PKCS#1 v1.5 ou brut : jamais réécrit (agent).
 RSA_ENC_RE = re.compile(r"\bPkcs1v15" r"Encrypt\b|\bpkcs1v15::" r"Encrypt|\b(?:Encrypt|Decrypt)" r"PKCS1v15\b"
@@ -200,8 +216,12 @@ JWT_SIGN_RES = (
 JWT_OPT_RE = re.compile(r"\b(?:algorithm|alg)\s*:\s*['\"`]" + JWT_ALGS + r"['\"`]")             # JS : sign()
 JWT_SIGN_CTX_RE = re.compile(r"\.sign\(|\bsign\(|SignJWT|setProtectedHeader|createSign")
 JWT_VERIFY_RE = re.compile(r"verify|decode|Validation::|algorithms", CI)
-JWT_THIRD_RE = re.compile(r"github|apple|app[-_ ]?store|\bapns\b|google|firebase|\bfcm\b|okta|auth0|azure|entra"
-                          r"|microsoft|keycloak|cognito|salesforce|slack|docusign", CI)
+# Fournisseur qui impose l'algorithme : nom entier (pas « pineapple »), cherché dans l'appel et ses arguments.
+# Bornes : début de mot ou de segment camelCase (`githubKey`, `vapidSubject`), jamais au milieu d'un mot.
+JWT_THIRD_RE = re.compile(r"(?:(?<![A-Za-z])|(?<=[a-z])(?=[A-Z]))(?i:github|apple|app[-_ ]?store|apns|google"
+                          r"|firebase|fcm|okta|auth0|azure|entra|microsoft|keycloak|cognito|salesforce|slack"
+                          r"|docusign|vapid|web[-_ ]?push)(?![a-z])")
+JWT_NOTE = "JWT signé ici : sessions serveur ou jetons opaques, sinon RS384/ES384"
 # Durée d'un certificat émis par rcgen (hors autorité, que `pq-long-ca` couvre).
 NOT_AFTER_RE = re.compile(r"\bnot_" r"after\b")
 YMD_RE = re.compile(r"date_time_" r"ymd\(\s*(\d{4})\s*,\s*(\d{1,2})\s*,\s*(\d{1,2})\s*\)")
@@ -231,6 +251,7 @@ class Ctx:
         self.mldsa = bool(MLDSA_RE.search(text))
         self.aead = bool(AEAD_RE.search(text))
         self.interop = bool(INTEROP_RE.search(text))
+        self.tls_max_low = bool(TLS_MAX_LOW_RE.search(text))
         self.tauri_updater = name.lower() == "tauri.conf.json" and '"updater"' in text
         self.sections = []
         section = ""
@@ -351,7 +372,16 @@ def analyze_lines(rel, ext, name, lines, compat=False):
                                                   body, count=1) if m else None))
         # --- versions de TLS : 1.0 / 1.1 (`crypto-tls-old`, jamais gardées) et 1.2 (`pq-tls12`)
         tv = _tls_version(ext, body)
-        if tv and tv[0] == "old":
+        if tv and ctx.tls_max_low:
+            note = ("version maximale de TLS sous 1.3 dans ce fichier : relever le minimum seul la dépasserait ; "
+                    "régler minimum et maximum ensemble")
+            if tv[0] == "old":
+                hits.append(_hit("crypto-tls-old", i, body, note=note))
+            elif compat:
+                hits.append(_hit("pq-tls12", i, body, kind="kept", note="gardé : --compat-tls12"))
+            else:
+                hits.append(_hit("pq-tls12", i, body, note=note))
+        elif tv and tv[0] == "old":
             _, to13, to12 = tv
             hits.append(_hit("crypto-tls-old", i, body, to12 if compat else to13))
             if compat and to12:
@@ -439,19 +469,46 @@ def _tls_version(ext, body):
     return None
 
 
+def _weak(n):
+    return 512 <= n < RSA_MIN
+
+
 def _rsa(ctx, i, body):
-    """Clé RSA générée sous 3072 bits : réécrite en 3072, sauf dans un fichier lié à un protocole tiers (ambigu)."""
-    spans = set()
-    window = "".join(ctx.lines[max(0, i - 4):i + 2])
-    for rx, need_ctx in RSA_GEN_RES:
+    """Clé RSA générée sous 3072 bits : réécrite en 3072 quand la génération est certaine sur la ligne ; sinon
+    (taille absente, appel ailleurs, fichier lié à un protocole tiers) : pour l'agent, jamais réécrite."""
+    spans, unsure = set(), None
+    for rx, _ in RSA_GEN_RES:
         for m in rx.finditer(body):
-            n = int(m.group(1))
-            if n < 512 or n >= RSA_MIN or (need_ctx and not RSA_CTX_RE.search(window)):
-                continue
-            spans.add(m.span(1))
-    if not spans:
+            if _weak(int(m.group(1))):
+                spans.add(m.span(1))
+    code = _code(ctx, body)
+    for m in GENRSA_RE.finditer(code if body.startswith(code) else body):    # pas dans un commentaire
+        seg = body[m.end():]
+        end = CMD_END_RE.search(seg)
+        seg = seg[:end.start()] if end else seg
+        toks = list(re.finditer(r"\S+", seg))
+        if toks and re.fullmatch(r"\d{3,5}", toks[-1].group()):
+            if _weak(int(toks[-1].group())):
+                spans.add((m.end() + toks[-1].start(), m.end() + toks[-1].end()))
+        else:
+            unsure = ("taille absente ou illisible après la commande (OpenSSL prend 2048 bits par défaut) : "
+                      "écrire 3072 à la main")
+    if not SIGNATURE_RE.search(body):
+        window = "".join(ctx.lines[max(0, i - 4):i + 2])
+        for rx in RSA_PARAM_RES:
+            for m in rx.finditer(body):
+                if not _weak(int(m.group(1))) or not RSA_CTX_RE.search(window):
+                    continue
+                if RSA_GEN_CALL_RE.search(body):
+                    spans.add(m.span(1))
+                else:
+                    unsure = ("taille RSA sans appel de génération sur la même ligne : génération ou seuil de "
+                              "contrôle d'une clé existante ? à vérifier, jamais réécrit")
+    if not spans and not unsure:
         return None
     rule = "pq-ca-p256" if ctx.ca else "pq-rsa-weak"
+    if unsure:
+        return _hit(rule, i, body, note=unsure)
     if ctx.interop:
         return _hit(rule, i, body, note="fichier lié à un protocole tiers (JWT, WebAuthn…) : taille de clé à "
                                         "vérifier avec chaque pair")
@@ -470,16 +527,46 @@ def _jwt(ctx, i, body):
         found = bool(JWT_SIGN_CTX_RE.search("".join(ctx.lines[max(0, i - 5):i + 6])))
     if not found:
         return None
-    if JWT_THIRD_RE.search("".join(ctx.lines[max(0, i - 10):i + 4])):
+    call = _code(ctx, body) + "".join(_code(ctx, x) for x in _statement(ctx.lines, i)[1:])
+    if not any(rx.search(body) for rx in JWT_SIGN_RES):        # options à part : l'appel sign() voisin compte aussi
+        call += "".join(_code(ctx, x) for x in ctx.lines[max(0, i - 5):i + 6] if JWT_SIGN_CTX_RE.search(x))
+    if JWT_THIRD_RE.search(call):
         return _hit("pq-jwt-third", i, body, kind="watch", note="algorithme imposé par un tiers : suivi")
-    return _hit("pq-jwt-classic", i, body)
+    if JWT_THIRD_RE.search("".join(ctx.lines[max(0, i - 10):i + 4])):
+        return _hit("pq-jwt-classic", i, body, note=JWT_NOTE + " ; tiers possible (fournisseur nommé près de "
+                                                              "l'appel, pas dedans) : à confirmer")
+    return _hit("pq-jwt-classic", i, body, note=JWT_NOTE)
+
+
+def _code(ctx, line):
+    """Ligne sans son commentaire (une URL `https://` n'en est pas un)."""
+    line = re.sub(r"/\*.*?\*/", "", line)
+    if ctx.ext in SHELL or ctx.ext in (".py", ".conf", ".toml", ".yaml", ".yml"):
+        return re.sub(r"(?:^|\s)#.*$", "", line)
+    if re.match(r"\s*(?:\*|/\*)", line):
+        return ""
+    return re.sub(r"(?<![:\w'\"])//.*$", "", line)
+
+
+def _statement(lines, i, limit=8):
+    """Lignes de l'appel qui commence en i, jusqu'aux parenthèses refermées."""
+    out, depth = [], 0
+    for line in lines[i:i + limit]:
+        out.append(line)
+        depth += line.count("(") - line.count(")")
+        if depth <= 0:
+            break
+    return out
 
 
 def _cert_long(i, body):
-    """Certificat rcgen de plus de 398 jours : durée relative réécrite en 90 jours ; date fixe : pour l'agent."""
+    """Certificat rcgen de plus de 398 jours : toujours pour l'agent, jamais réécrit (un certificat déjà émis et
+    stocké expirerait sans renouvellement automatique, qu'on ne peut pas constater avec certitude)."""
     m = RS_DAYS_RE.search(body)
     if m and int(m.group(2).replace("_", "")) > CERT_MAX_DAYS:
-        return _hit("crypto-cert-long", i, body, body[:m.start(2)] + str(CERT_DAYS) + body[m.end(2):])
+        return _hit("crypto-cert-long", i, body, note=f"durée de plus de {CERT_MAX_DAYS} jours : la ramener à "
+                                                      f"{CERT_DAYS} jours au plus avec renouvellement automatique "
+                                                      "(ACME) ; jamais réécrit : un certificat stocké expirerait")
     m = YMD_RE.search(body)
     if m:
         try:

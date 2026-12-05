@@ -701,10 +701,12 @@ class CryptoMigrateTest(MigrateBase):
         self.assertIn("-days 365 ", sh)
         self.assertIn("migration-pq.md", sh)
 
-    def test_rcgen_validity_shortened(self):
-        write(self.root, "src/cert.rs", f"p.{NOT_AFTER} = now + time::Duration::days(825);\n")
+    def test_rcgen_validity_listed_never_rewritten(self):
+        text = f"p.{NOT_AFTER} = now + time::Duration::days(825);\n"
+        write(self.root, "src/cert.rs", text)
         _, data = self.migrate()
-        self.assertIn("Duration::days(90)", self.read("src/cert.rs"))
+        self.assertEqual(self.read("src/cert.rs"), text)          # un certificat stocké expirerait en 90 jours
+        self.assertIn(("src/cert.rs", "crypto-cert-long"), {(m["path"], m["rule"]) for m in data["manual"]})
         self.assertIn("**certificats-courts**", self.read("docs/security/migration-pq.md"))
 
 
@@ -729,7 +731,8 @@ class SocleRequirementsTest(Base):
     def test_backend_has_operations_and_72h(self):
         text = self.requirements("backend")
         self.assertIn("Exploitation et conformité", text)
-        self.assertIn("72 h", text)
+        self.assertIn("RGPD : 72 h à l'autorité (art. 33)", text)
+        self.assertIn("nLPD : au PFPDT dans les meilleurs délais (art. 24)", text)
         self.assertIn("ssh-mldsa44-ed25519", text)
         self.assertIn("RSA", text)                          # famille crypto
         self.assertIn("90 jours", text)
@@ -830,6 +833,159 @@ class SocleFoundationsTest(MigrateBase):
         data = self.foundations()
         self.assertEqual([t for t in data["items"]["❌"] if "socle" in t.lower()], [])
         self.assertNotIn("socle", " ".join(data["items"]["✅"]).lower())
+
+
+# --- Tâche 8, revue 1 : sondes du relecteur (fragments assemblés, voir l'en-tête)
+GENRSA = "openssl gen" + "rsa"
+KEYSIZE = "key_" + "size"
+GEN_PRIV = "generate_private" + "_key"
+SIGNJWT = "Sign" + "JWT"
+PY_MIN = "ctx.minimum_" + "version = ssl.TLSVersion."
+PY_MAX = "ctx.maximum_" + "version = ssl.TLSVersion."
+MAXV = "Max" + "Version"
+
+
+class ReviewRound1Test(MigrateBase):
+    def manual(self, data):
+        return {(m["path"], m["line"], m["rule"]): m["reason"] for m in data["manual"]}
+
+    def test_1_genrsa_takes_only_its_own_size(self):
+        text = (f"{GENRSA} -out key.pem && chmod 640 key.pem\n"
+                f"{GENRSA} -out key2.pem 2048\n")
+        write(self.root, "gen.sh", text)
+        _, data = self.migrate()
+        sh = self.read("gen.sh").splitlines()
+        self.assertIn("chmod 640 key.pem", sh[0])                    # jamais « chmod 3072 »
+        self.assertEqual(sh[1], f"{GENRSA} -out key2.pem 3072")
+        self.assertIn(("gen.sh", 1, "pq-rsa-weak"), self.manual(data))   # taille par défaut : pour l'agent
+
+    def test_2_key_size_threshold_never_rewritten(self):
+        text = ("from cryptography.hazmat.primitives.asymmetric import rsa\n"
+                f"def check_peer(pub, {KEYSIZE}=2048):\n"
+                f"    return pub.{KEYSIZE} >= {KEYSIZE}\n"
+                f"priv = rsa.{GEN_PRIV}(public_exponent=65537, {KEYSIZE}=2048)\n")
+        write(self.root, "keys.py", text)
+        multi = f"const k = generateKeyPairSync('rsa', {{\n  {MODLEN}: 2048,\n}});\n"
+        write(self.root, "keys.js", multi)
+        _, data = self.migrate()
+        py = self.read("keys.py").splitlines()
+        self.assertEqual(py[1], f"def check_peer(pub, {KEYSIZE}=2048):")
+        self.assertIn(f"{KEYSIZE}=3072)", py[3])
+        self.assertNotIn(("keys.py", 2, "pq-rsa-weak"), self.manual(data))
+        self.assertEqual(self.read("keys.js"), multi)                # appel sur une autre ligne : pour l'agent
+        self.assertIn(("keys.js", 2, "pq-rsa-weak"), self.manual(data))
+
+    def test_3_incident_notice_gdpr_and_nlpd(self):
+        out = self.tmp / "exigences.md"
+        run([SECURITY, "requirements", "--intent", "backend", "--out", out])
+        text = out.read_text(encoding="utf-8")
+        self.assertIn("RGPD : 72 h à l'autorité (art. 33) ; nLPD : au PFPDT dans les meilleurs délais (art. 24)", text)
+        for f in ("references/security.md", "CHANGELOG.md"):
+            body = (SKILL / f).read_text(encoding="utf-8")
+            self.assertNotIn("72 h, nLPD", body)
+            self.assertNotIn("72 h notice, records of processing, nLPD", body)
+
+    def test_4_provider_in_comment_or_inside_a_word_is_app_issued(self):
+        g = ("// users log in with Google; we then issue our own session token\n"
+             f"const t = jwt.sign({{ sub: u.id }}, privateKey, {{ algorithm: '{ALG_RS}', expiresIn: '10m' }});\n")
+        write(self.root, "token.js", g)
+        write(self.root, "w.js", f"// pineapple shop\nconst {{ {SIGNJWT} }} = require('jose');\n"
+                                 f"const t = await new {SIGNJWT}({{}}).setProtectedHeader({{ alg: '{ALG_ES}' }})"
+                                 ".sign(key);\n")
+        write(self.root, "push.js", f"const t = jwt.sign({{ aud: origin, sub: vapidSubject }}, vapidKey, "
+                                    f"{{ algorithm: '{ALG_ES}' }});\n")
+        _, data = self.migrate()
+        man = self.manual(data)
+        self.assertIn("tiers possible", man[("token.js", 2, "pq-jwt-classic")])
+        reason = man[("w.js", 3, "pq-jwt-classic")]
+        self.assertNotIn("tiers possible", reason)
+        self.assertIn("JWT signé ici : sessions serveur ou jetons opaques, sinon RS384/ES384", reason)
+        self.assertIn("push.js", {w["path"] for w in data["watch"]})
+
+    def test_5_cert_duration_and_fixed_date_are_manual(self):
+        text = (f"params.{NOT_AFTER} = date_time_ymd(2099, 1, 1);\n"
+                f"params.{NOT_AFTER} = OffsetDateTime::now_utc() + Duration::days(3650);\n")
+        write(self.root, "src/c.rs", text)
+        _, data = self.migrate()
+        self.assertEqual(self.read("src/c.rs"), text)
+        self.assertEqual({k for k in self.manual(data) if k[0] == "src/c.rs"},
+                         {("src/c.rs", 1, "crypto-cert-long"), ("src/c.rs", 2, "crypto-cert-long")})
+
+    def test_6_minimum_never_raised_above_maximum(self):
+        py = f"import ssl\n{PY_MIN}TLSv1\n{PY_MAX}TLSv1_2\n"
+        go = f"package main\nvar c = tls.Config{{{MINV}: tls.VersionTLS12, {MAXV}: tls.VersionTLS12}}\n"
+        js = "const o = { min" "Version: 'TLSv1.2', max" "Version: 'TLSv1.2' };\n"
+        write(self.root, "tls.py", py)
+        write(self.root, "server.go", go)
+        write(self.root, "server.js", js)
+        _, data = self.migrate()
+        self.assertEqual(self.read("tls.py"), py)
+        self.assertEqual(self.read("server.go"), go)
+        self.assertEqual(self.read("server.js"), js)
+        man = self.manual(data)
+        self.assertIn("maximale", man[("tls.py", 2, "crypto-tls-old")])
+        self.assertIn(("server.go", 2, "pq-tls12"), man)
+        self.assertIn(("server.js", 1, "pq-tls12"), man)
+
+    def backend(self):
+        write(self.root, "Cargo.toml", '[package]\nname = "api"\n\n[dependencies]\naxum = "0.8"\n')
+        write(self.root, "Cargo.lock", "# lock\n")
+
+    def foundations(self):
+        r = run([SECURITY, "foundations", self.root, "--json"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return json.loads(r.stdout)
+
+    def test_7_removed_socle_items_are_blocking(self):
+        self.backend()
+        write(self.root, "docs/security/exigences.md",
+              "# Exigences\n\n## Socle de sécurité — liste d'exécution\n\n### Authentification\n\n"
+              "- [x] **auth-mfa** — MFA\n  - Preuve (commande de test et résultat) : cargo test mfa → ok\n")
+        block = " ".join(self.foundations()["items"]["❌"])
+        self.assertIn("auth-sessions", block)
+        self.assertIn("point retiré", block)
+        self.assertNotIn("auth-mfa", block)
+
+    def test_8_socle_exception_only_when_only_socle_blocks(self):
+        self.backend()
+        run([SECURITY, "requirements", "--intent", "backend", "--out",
+             self.root / "docs" / "security" / "exigences.md"])
+        data = self.foundations()
+        self.assertTrue(data["socle_exception"])
+        report = self.read("docs/security/fondations.md")
+        self.assertIn(data["backend_rule"], report)
+        self.assertIn("socle", data["backend_rule"])
+        r = run([SECURITY, "foundations", self.root])
+        self.assertIn(data["backend_rule"], r.stdout)
+        write(self.root, "deploy/nginx.conf", f"server {{\n    {ECDH} {PRIME};\n}}\n")      # ❌ « pq » en plus
+        data = self.foundations()
+        self.assertFalse(data["socle_exception"])
+        self.assertIn("aucune tâche backend", data["backend_rule"])
+        self.assertNotIn("sauf", data["backend_rule"])
+        self.assertIn(data["backend_rule"], self.read("docs/security/fondations.md"))
+        r = run([SECURITY, "foundations", self.root])
+        self.assertIn(data["backend_rule"], r.stdout)
+
+    def test_9_vitrine_socle_only_with_a_backend(self):
+        site = self.tmp / "site"
+        write(site, "index.html", "<html></html>\n")
+        out = site / "docs" / "security" / "exigences.md"
+        run([SECURITY, "requirements", "--intent", "vitrine", "--out", out])
+        text = out.read_text(encoding="utf-8")
+        self.assertNotIn("## Socle de sécurité", text)
+        self.assertIn("non vérifié : aucun backend repéré", text)
+        self.assertNotIn("sans objet", text)
+        self.assertIn("HSTS", text)
+        self.assertIn("validation serveur", text.lower())
+        self.backend()
+        run([SECURITY, "requirements", "--intent", "vitrine", "--folder", self.root, "--out", self.tmp / "v.md"])
+        self.assertIn("## Socle de sécurité", (self.tmp / "v.md").read_text(encoding="utf-8"))
+
+    def test_10_asvs_chosen_on_substance(self):
+        asvs = {r[0]: r[5] for r in SEC.RULES}
+        self.assertTrue(asvs["jwt-long"].startswith("V7.3.2"), asvs["jwt-long"])
+        self.assertFalse(asvs["tauri-global"].startswith("V3.7.1"), asvs["tauri-global"])
+        self.assertFalse(asvs["electron-node"].startswith("V15.1.1"), asvs["electron-node"])
 
 
 class ChromeVerifiedTest(unittest.TestCase):

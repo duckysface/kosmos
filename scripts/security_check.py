@@ -9,7 +9,7 @@ sévérité n'est attribuée ici : seule une vérification humaine ou un audit c
   security_check.py scan <dossier> [--json] [--out findings.json]
   security_check.py foundations <cible> [--out docs/security/fondations.md] [--strict] [--run-audits] [--online] [--json]
   security_check.py deps <cible> [--online] [--out docs/security/dependances.md] [--strict] [--json]
-  security_check.py requirements --intent dashboard[,backend] [--inventory design-inventory.json] [--out exigences.md]
+  security_check.py requirements --intent dashboard[,backend] [--inventory design-inventory.json] [--out exigences.md] [--folder <cible>]
   security_check.py migrate-pq <cible> [--dry-run] [--compat-tls12] [--json]
 
 `migrate-pq` est la seule commande qui écrit dans le projet : elle applique par défaut la migration
@@ -78,18 +78,18 @@ RULES = [
      r"""(?i)Access-Control-Allow-Origin["']?\s*[:,]\s*["']\*|CorsLayer::(permissive|very_permissive)|allow_origin\(\s*Any|origin:\s*["']\*["']|cors\(\s*\)""",
      None, "CWE-942", "V3.4.2, V3.5.2 (4.0.3 : V14.5.3)", "Lister explicitement les origines autorisées."),
     ("jwt-long", "JWT à durée de vie longue",
-     r"""(?i)expiresIn\s*[:=]\s*["']?(\d+\s*d|[3-9]\d*\s*h|\d{2,}\s*h|\d{6,})|exp.{0,20}days\(\s*\d""", None, "CWE-613", "V7.4.1 (4.0.3 : V3.3.1)",
+     r"""(?i)expiresIn\s*[:=]\s*["']?(\d+\s*d|[3-9]\d*\s*h|\d{2,}\s*h|\d{6,})|exp.{0,20}days\(\s*\d""", None, "CWE-613", "V7.3.2 (4.0.3 : V3.3.2)",
      "Access token ≤ 15 min + refresh token en cookie HttpOnly avec rotation."),
     ("tauri-csp-null", "CSP désactivée dans Tauri", r'"csp"\s*:\s*null', {".json"}, "CWE-1021", "V3.4.3 (4.0.3 : V14.4.3)",
      "Définir app.security.csp (default-src 'self')."),
-    ("tauri-global", "API Tauri exposée globalement", r'"withGlobalTauri"\s*:\s*true', {".json"}, "CWE-749", "V3.7.1 (4.0.3 : V1.14.6)",
+    ("tauri-global", "API Tauri exposée globalement", r'"withGlobalTauri"\s*:\s*true', {".json"}, "CWE-749", "V15.2.5 (4.0.3 : V1.14.6)",
      "withGlobalTauri: false ; importer @tauri-apps/api dans le bundle."),
     ("tauri-wide-perm", "Permission Tauri large (shell / fs global)",
      r'"(shell:allow-execute|shell:default|fs:default|fs:allow-.*-recursive|fs:scope-home|http:default)"', {".json"},
-     "CWE-250", "V3.7.1 (4.0.3 : V1.14.6)", "Restreindre les capabilities aux commandes et chemins nécessaires."),
+     "CWE-250", "V15.2.5 (4.0.3 : V1.14.6)", "Restreindre les capabilities aux commandes et chemins nécessaires."),
     ("electron-node", "Electron : Node ou isolation désactivée dans le renderer",
      r"nodeIntegration\s*:\s*true|contextIsolation\s*:\s*false|webSecurity\s*:\s*false|sandbox\s*:\s*false", None,
-     "CWE-94", "V15.1.1, V15.2.1 (4.0.3 : V14.2.1)", "nodeIntegration:false, contextIsolation:true, sandbox:true, preload minimal."),
+     "CWE-94", "V15.2.5 (4.0.3 : V14.2.1)", "nodeIntegration:false, contextIsolation:true, sandbox:true, preload minimal."),
     ("android-cleartext", "Android : trafic en clair autorisé", r'usesCleartextTraffic\s*=\s*"true"|cleartextTrafficPermitted="true"',
      {".xml"}, "CWE-319", "V12.2.1 (4.0.3 : V9.1.1)", "usesCleartextTraffic=\"false\" + Network Security Config."),
     ("android-debug", "Android : debuggable ou backup activés", r'android:(debuggable|allowBackup)\s*=\s*"true"', {".xml"},
@@ -288,6 +288,16 @@ BASE = {
         "R8/ProGuard ; `debuggable` et `allowBackup` à false en release — ASVS : retiré de 5.0.0 (4.0.3 : V14.1.3)",
     ],
 }
+# Vitrine sans backend repéré (pas de socle) : ce que le socle couvrirait reste ici.
+VITRINE_NO_SOCLE = [
+    "HTTPS forcé + HSTS (`max-age=31536000; includeSubDomains`) — ASVS V3.4.1, V12.2.1 (4.0.3 : V9.1.1)",
+    "En-têtes : `frame-ancestors 'none'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy` — ASVS V3.4.3, "
+    "V3.4.4, V3.4.5 (4.0.3 : V14.4)",
+    "Aucun HTML non échappé (`set:html` / `innerHTML` interdits sur du contenu externe) — ASVS V1.2.1, V3.2.2 "
+    "(4.0.3 : V5.3.3)",
+    "Formulaires : validation serveur (liste blanche, types, tailles) et rate limit — ASVS V2.2.1, V2.4.1",
+]
+NO_BACKEND = "non vérifié : aucun backend repéré"
 FROM_DESIGN = {
     "auth": "Écran de connexion détecté → anti brute-force, message d'erreur identique pour email inconnu / mauvais mot de passe",
     "signup": "Inscription détectée → vérification d'email, politique de mot de passe, anti-bot — ASVS V6.2 (4.0.3 : V2.1)",
@@ -425,7 +435,8 @@ SOCLE = [
         ("expl-sauvegardes", "Sauvegardes chiffrées (AEAD 256 bits), isolées et hors ligne, restauration testée à "
          "intervalles fixes (date de la dernière restauration notée)", "", True,
          "restauration complète réussie sur une machine vierge, datée"),
-        ("expl-incident", "Plan de réponse à incident : contacts, étapes, délai d'annonce de 72 h (nLPD / RGPD)",
+        ("expl-incident", "Plan de réponse à incident : contacts, étapes, délais d'annonce (RGPD : 72 h à "
+         "l'autorité (art. 33) ; nLPD : au PFPDT dans les meilleurs délais (art. 24))",
          "", False, "le plan existe dans `docs/security/` et un exercice à blanc est noté"),
         ("expl-registre", "Registre des traitements, durée de conservation de chaque donnée, nLPD (Suisse) et RGPD",
          "V14.1.1, V14.2.7", False, "chaque donnée collectée figure au registre avec sa durée ; la purge est testée"),
@@ -492,25 +503,46 @@ def pq_section(socle=False):
                "on verrouille, on révoque, on alerte.", ""])
 
 
-def requirements(intents, inventory, out_path):
+def project_root(folder, out_path):
+    """Dossier du projet : `--folder`, sinon déduit de `--out <cible>/docs/security/…` ; None si inconnu."""
+    if folder:
+        return Path(folder)
+    if out_path:
+        out = Path(out_path).resolve()
+        if out.parent.name == "security" and out.parent.parent.name == "docs":
+            return out.parent.parent.parent
+    return None
+
+
+def requirements(intents, inventory, out_path, folder=None):
     intents = [i.strip() for i in intents.split(",") if i.strip()]
     unknown = [i for i in intents if i not in BASE]
     if unknown:
         sys.exit(f"Intention inconnue : {', '.join(unknown)} (choix : {', '.join(BASE)})")
-    if any(i in ("dashboard", "vitrine") for i in intents) and "backend" not in intents:
-        intents.append("backend")
     contract = {}
     if inventory:
         contract = json.loads(Path(inventory).read_text(encoding="utf-8")).get("backend_contract", {})
+    no_backend = None
+    if "dashboard" in intents and "backend" not in intents:
+        intents.append("backend")
+    elif "vitrine" in intents and "backend" not in intents:
+        root = project_root(folder, out_path)
+        if contract.get("endpoints") or (root and root.is_dir() and PQ.has_backend(root, walk)):
+            intents.append("backend")
+        else:                                    # jamais « sans objet » d'office : ce qui n'est pas mesuré
+            no_backend = (f"Socle de sécurité : {NO_BACKEND} "
+                          + (f"dans `{root.name}/`" if root and root.is_dir() else "(aucun dossier de projet indiqué)")
+                          + " ; relancer avec `--folder <cible>` ou l'intention `backend` dès qu'un backend existe.")
     socle = "backend" in intents
     lines = ["# Exigences de sécurité", "",
              f"Intentions : {', '.join(intents)}. Source : `references/stacks.md` + écrans du design.", "",
-             ASVS_NOTE, ""]
+             ASVS_NOTE, ""] + ([no_backend, ""] if no_backend else [])
     if socle:
         old = Path(out_path).read_text(encoding="utf-8") if out_path and Path(out_path).is_file() else ""
         lines += render_socle(ticked_socle(old))
     for i in intents:
-        lines += [f"## {i}", ""] + [f"- [ ] {r}" for r in BASE[i]] + [""]
+        extra = VITRINE_NO_SOCLE if i == "vitrine" and not socle else []
+        lines += [f"## {i}", ""] + [f"- [ ] {r}" for r in BASE[i] + extra] + [""]
     if any(i in ("backend", "desktop") for i in intents):
         lines += pq_section(socle)
     derived = [FROM_DESIGN[k] for k in FROM_DESIGN if contract.get(k)]
@@ -594,6 +626,7 @@ def main():
     b.add_argument("--intent", required=True)
     b.add_argument("--inventory")
     b.add_argument("--out")
+    b.add_argument("--folder", help="dossier du projet (backend repéré ?) ; déduit de --out <cible>/docs/security/")
     args = ap.parse_args()
     if args.cmd == "scan":
         return scan(args.folder, args.json, args.out)
@@ -605,7 +638,7 @@ def main():
                                            skill_version(), force_write=args.write)
     if args.cmd == "migrate-pq":
         return migrate_pq(args.folder, args.dry_run, args.compat_tls12, args.json)
-    return requirements(args.intent, args.inventory, args.out)
+    return requirements(args.intent, args.inventory, args.out, args.folder)
 
 
 def migrate_pq(folder, dry_run, compat, as_json):

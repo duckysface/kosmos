@@ -171,7 +171,8 @@ python "$SKILL/scripts/security_check.py" requirements --intent <intention[,back
 - `scan` : candidats seulement (`candidate` / `needs_validation`, CWE + ASVS + correctif minimal), jamais de sévérité. Trier chaque entrée (faux positif / à corriger / maquette seulement) dans `docs/security/baseline.md`. Secrets toujours masqués.
 - `requirements` : avec un backend, commence par le **socle de sécurité**, une liste d'exécution en 6 blocs
   (authentification, données, code et API, chaîne et infrastructure, journalisation, exploitation et conformité),
-  écrite dans `docs/security/exigences.md`. L'agent l'implémente à la **première tâche backend** (c'est elle), teste et
+  écrite dans `docs/security/exigences.md`. L'agent l'implémente à la **première tâche backend** (c'est elle, permise seulement quand tous les ❌ restants sont
+  des ❌ « socle »), teste et
   coche chaque point avec la preuve ; `foundations` met ❌ tant qu'un point reste ouvert ou coché sans preuve, et ❌ si
   un backend n'a pas ce fichier. Les points qui dépendent du déploiement (WAF, segmentation, en-têtes servis,
   sauvegardes, SSH) restent `needs_validation`. Suivent la checklist par stack, la section post-quantique et
