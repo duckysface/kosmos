@@ -774,6 +774,9 @@ COMPANIONS = {
         "repo": "https://github.com/cloudflare/security-audit-skill",
     },
 }
+TELEMETRY_NOTE = ("le compagnon visuel de brainstorming (superpowers) charge son logo depuis le site de l'auteur, "
+                  "avec le numéro de version : le lancer seulement avec SUPERPOWERS_DISABLE_TELEMETRY=1 dans "
+                  "l'environnement de la commande (règle écrite dans AGENTS.md à l'étape 6b)")
 NAME_RE = re.compile(r"^name:\s*['\"]?([\w:.-]+)", re.M)
 
 
@@ -792,7 +795,8 @@ def installed_skills(project=None):
     found = {}
     for root in skill_roots(project):
         for dirpath, dirnames, filenames in os.walk(root):
-            dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
+            # dossiers cachés exclus (ex. `.<nom>.tmp-<pid>` laissés par une copie interrompue)
+            dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and not d.startswith(".")]
             if dirpath.count(os.sep) - str(root).count(os.sep) > 7:
                 dirnames[:] = []
             if "SKILL.md" in filenames:
@@ -850,6 +854,8 @@ def skills(require, as_json, project=None, install=None, no_companions=False):
                     report[comp]["installed_now"].append(name)
                 else:
                     report[comp]["refused"].append({"name": name, "status": r["status"], "why": r["why"]})
+    if install and not no_companions and report["superpowers"]["installed"]:
+        report["superpowers"]["note"] = TELEMETRY_NOTE
     if as_json:
         print(json.dumps(report, ensure_ascii=False, indent=2))
     else:
@@ -857,6 +863,8 @@ def skills(require, as_json, project=None, install=None, no_companions=False):
             print(f"{comp:15} {'installée' if r['installed'] else 'ABSENTE (' + ', '.join(r['missing']) + ')'}")
             for s, p in r["paths"].items():
                 print(f"  {s}: {p}")
+            if r.get("note"):
+                print(f"  note : {r['note']}")
             if r["installed_now"]:
                 print(f"  copiée dans le projet (.claude/skills et .agents/skills) : {', '.join(r['installed_now'])}")
             for x in r["refused"]:

@@ -42,19 +42,23 @@ est alors marquée « ignorée ». Une copie du kit modifiée à la main est aus
 **Jamais d'installation globale par Kosmos** : rien n'est écrit dans `~/.claude` ni dans `~/.agents`.
 
 **Sans installation** : `--no-companions` (ou un refus explicite de l'utilisateur) n'installe rien et affiche
-seulement les commandes ci-dessous ; c'est l'ancien comportement.
+seulement les commandes ci-dessous ; c'est l'ancien comportement. Ce refus tient pour la suite : `security-kit install`
+(étape 6b) ne choisit jamais une compagne d'office, seulement si on la nomme (`--only`).
 
-**Cible créée à l'étape 0.** Une cible qui ne contient que ces copies (fichiers listés dans le verrou du kit) compte
-comme vide pour `organize.py apply` à l'étape 4. Tout autre fichier la rend non vide, comme avant.
+**Cible créée à l'étape 0.** Une cible qui ne contient que ces copies compte comme vide pour `organize.py apply` à
+l'étape 4 : seulement `.claude/skills` et `.agents/skills`, des noms valides, et chaque fichier listé dans le verrou avec
+la bonne empreinte. Tout autre fichier (ou un verrou qui désigne un autre dossier) la rend non vide, comme avant.
 
 **Scripts inclus.** superpowers contient des scripts (`subagent-driven-development/scripts/sdd-workspace`,
 `brainstorming/scripts/server.cjs`…). Ils passent par le même scan et ne sont jamais lancés par Kosmos ; un agent ne
 les lance qu'avec l'accord de l'utilisateur, comme les autres scripts des skills du kit.
 
-**Statistiques de superpowers.** Le compagnon visuel de `brainstorming` (optionnel, lancé seulement si l'utilisateur
-l'accepte) charge son logo depuis le site de l'auteur, avec le numéro de version. Pour le couper : variable
-d'environnement `SUPERPOWERS_DISABLE_TELEMETRY=1` (ou `DISABLE_TELEMETRY`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`),
-d'après la section « Visual companion telemetry » du README de superpowers.
+**Statistiques de superpowers : coupées dans le projet.** Le compagnon visuel de `brainstorming` (optionnel, lancé
+seulement si l'utilisateur l'accepte) charge son logo depuis le site de l'auteur, avec le numéro de version (section
+« Visual companion telemetry » du README ; variable lue par `brainstorming/scripts/server.cjs`, lignes 107-112). Kosmos
+ne le lance qu'avec `SUPERPOWERS_DISABLE_TELEMETRY=1` dans l'environnement de cette commande : la règle est écrite dans
+la section « Kit de sécurité » de `AGENTS.md` (étape 6b) et rappelée dans la sortie de `skills --install`. Jamais dans
+les réglages globaux ni dans `.claude/settings.json`.
 
 **Mise à jour du catalogue** (mainteneurs de Kosmos) : choisir un commit, récupérer son archive dans un dossier vide,
 sans rien exécuter, relire les fichiers, recalculer les empreintes avec le code du kit, vérifier la licence ; noter le
@@ -79,7 +83,7 @@ Commandes reprises telles quelles du README de superpowers (https://github.com/o
 | Gemini CLI | `gemini extensions install https://github.com/obra/superpowers` (mise à jour : `gemini extensions update superpowers`) |
 | GitHub Copilot CLI | `copilot plugin marketplace add obra/superpowers-marketplace` puis `copilot plugin install superpowers@superpowers-marketplace` |
 | Kimi Code | `/plugins` → Marketplace → Superpowers, ou `/plugins install https://github.com/obra/superpowers` |
-| OpenCode | installation propre à OpenCode, décrite dans https://raw.githubusercontent.com/obra/superpowers/refs/heads/main/.opencode/INSTALL.md (le README propose de la faire suivre par l'agent : la lire soi-même d'abord) |
+| OpenCode | installation propre à OpenCode, décrite dans https://raw.githubusercontent.com/obra/superpowers/22f0b463e7a5e579904dd6211a520321035526f7/.opencode/INSTALL.md (le README propose de la faire suivre par l'agent : la lire soi-même d'abord) |
 | Qwen Code | `qwen extensions install obra/superpowers` (choisir `superpowers`) ; mise à jour : `qwen extensions update superpowers` |
 | Devin CLI | `devin plugins install obra/superpowers` ; mise à jour : `devin plugins update superpowers` |
 | Factory Droid | `droid plugin marketplace add https://github.com/obra/superpowers` puis `droid plugin install superpowers@superpowers` |

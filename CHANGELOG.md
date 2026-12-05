@@ -167,7 +167,12 @@ All notable changes to this project are documented here. The format follows
 - **superpowers in the kit catalogue**: `obra/superpowers` pinned at `22f0b463e7a5` (v7.0.2, 2026-11-03, MIT,
   Jesse Vincent), 15 skills with `plan`, `execution` and `revue` moments. Skills marked `companion` are copied to
   both folders; the lock records the `copies` and `security-kit verify` checks both. Extensionless scripts are
-  recognised by their `#!` line. A target holding only these kit copies counts as empty for `organize.py apply`.
+  recognised by their `#!` line. A target holding only these kit copies counts as empty for `organize.py apply`
+  (only `.claude/skills` / `.agents/skills`, valid names, every file listed in the lock with a matching hash).
+  `security-kit install` never selects a companion by default (only by name), so a step-0 refusal holds. Both
+  copies are staged first and rolled back on any write or rename failure; hidden leftover folders are not
+  counted as installed. The AGENTS.md rules and the `skills --install` output say to start the brainstorming
+  visual companion only with `SUPERPOWERS_DISABLE_TELEMETRY=1` in that command's environment.
 - `references/compagnes.md`: in-project install by Kosmos, and the user's own global install, tool by tool, as
   given in the superpowers and security-audit READMEs.
 

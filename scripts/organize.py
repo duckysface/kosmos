@@ -11,6 +11,7 @@ Le dossier source n'est jamais modifié : `apply` copie vers une cible neuve.
 """
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 import posixpath
@@ -623,23 +624,40 @@ def rewrite(text, refs, old_path, new_path, mapping, resolved_actions):
 
 
 def only_companions(target):
-    """Vrai si la cible ne contient que les skills compagnes posées à l'étape 0 par le kit (verrou
-    `.claude/security-kit.lock.json`) : elle compte alors comme vide. Tout autre fichier la rend non vide."""
+    """Vrai si la cible ne contient que les skills compagnes posées à l'étape 0 par le kit : elle compte alors comme
+    vide. Le verrou n'est pas cru sur parole : seuls `.claude/skills` et `.agents/skills` sont admis, chaque nom doit
+    être valide, chaque fichier doit figurer dans le verrou avec la bonne empreinte SHA-256 (copie « intacte »).
+    Tout autre fichier, lien ou point de jonction rend la cible non vide."""
+    spec = importlib.util.spec_from_file_location("d2d_security_kit", Path(__file__).with_name("security_kit.py"))
+    kit = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(kit)
     try:
-        skills = json.loads((target / ".claude" / "security-kit.lock.json").read_text(encoding="utf-8"))["skills"]
-    except (OSError, ValueError, KeyError, TypeError):
+        lock = json.loads((target / kit.LOCK_REL).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
         return False
-    if not isinstance(skills, dict):
+    skills = lock.get("skills") if isinstance(lock, dict) else None
+    if not isinstance(skills, dict) or not skills:
         return False
-    allowed = {".claude/security-kit.lock.json", ".claude/skills/THIRD_PARTY_NOTICES.md",
-               ".agents/skills/THIRD_PARTY_NOTICES.md"}
-    dirs = tuple(f"{base}/{name}/" for name, e in skills.items() if isinstance(e, dict)
-                 for base in (e.get("copies") or [".claude/skills"]))
-    for p in target.rglob("*"):
-        if p.is_symlink():
+    allowed = {kit.LOCK_REL, kit.NOTICE_REL, kit.NOTICE_AGENTS_REL}
+    bases_ok = {kit.CLAUDE_BASE, kit.AGENTS_BASE}
+    for name, e in skills.items():
+        if not isinstance(name, str) or not kit.NAME_RE.match(name) or not isinstance(e, dict):
             return False
-        rel = p.relative_to(target).as_posix()
-        if p.is_file() and rel not in allowed and not rel.startswith(dirs):
+        copies, files = e.get("copies") or [kit.CLAUDE_BASE], e.get("files")
+        if not isinstance(copies, list) or not set(copies) <= bases_ok or not isinstance(files, dict) or not files:
+            return False
+        if not all(isinstance(r, str) and kit.safe_rel(r) and isinstance(h, str) for r, h in files.items()):
+            return False
+        try:
+            if kit.local_state(target, name, e) != "intacte":
+                return False
+        except (OSError, TypeError, AttributeError):
+            return False
+        allowed |= {f"{b}/{name}/{rel}" for b in copies for rel in files}
+    for p in target.rglob("*"):
+        if p.is_symlink() or (getattr(os.path, "isjunction", None) and os.path.isjunction(p)):
+            return False
+        if p.is_file() and p.relative_to(target).as_posix() not in allowed:
             return False
     return True
 

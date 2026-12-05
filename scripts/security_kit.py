@@ -47,6 +47,9 @@ LOCK_REL = ".claude/security-kit.lock.json"
 NOTICE_REL = ".claude/skills/THIRD_PARTY_NOTICES.md"
 NOTICE_AGENTS_REL = ".agents/skills/THIRD_PARTY_NOTICES.md"
 CLAUDE_BASE, AGENTS_BASE = ".claude/skills", ".agents/skills"
+TELEMETRY_RULE = ("- Le compagnon visuel de `brainstorming` (superpowers) ne se lance qu'avec "
+                  "`SUPERPOWERS_DISABLE_TELEMETRY=1` dans l'environnement de cette commande (sinon il charge son "
+                  "logo depuis le site de l'auteur avec le numéro de version) ; jamais dans les réglages globaux.")
 REPORT_REL = "docs/security/kit-securite.md"
 START, END = "<!-- design-to-dev:securite:start -->", "<!-- design-to-dev:securite:end -->"
 OK, WARN, BLOCK = "✅", "⚠️", "❌"
@@ -118,7 +121,8 @@ def project_signals(root):
 
 
 def select(catalog, root, only=None, optional=False):
-    """Skills proposées pour ce projet : défaut + conditionnelles détectées (+ optionnelles sur demande)."""
+    """Skills proposées pour ce projet : défaut + conditionnelles détectées (+ optionnelles sur demande).
+    Les compagnes ne sont jamais choisies d'office : un refus à l'étape 0 n'est pas défait à l'étape 6b."""
     by_name = {s["name"]: s for s in catalog["skills"]}
     if only:
         unknown = [n for n in only if n not in by_name]
@@ -128,6 +132,8 @@ def select(catalog, root, only=None, optional=False):
     sig = project_signals(root) if root else {}
     chosen = []
     for s in catalog["skills"]:
+        if s.get("companion"):  # compagnes : seulement par leur nom (`--only`) ou `detect_project.py skills --install`
+            continue
         when = s["when"]
         if when == "default" or (when == "opt-in" and optional) or sig.get(when):
             chosen.append(s)
@@ -290,31 +296,45 @@ def local_state(root, name, entry, bases=None):
 
 
 def write_skill(root, name, files, bases=(CLAUDE_BASE,)):
-    """Écrit d'abord toutes les copies dans des dossiers temporaires, puis les met en place : jamais de copie partielle."""
-    staged = []
+    """Écrit d'abord toutes les copies dans des dossiers temporaires, puis les met en place. Au moindre échec,
+    les copies déjà posées sont retirées, les anciennes remises et les dossiers temporaires effacés : jamais de copie
+    partielle."""
+    pid = os.getpid()
+    staged, placed = [], []  # placed : [dest, ancien dossier mis de côté ou None, nouvelle copie posée ?]
     try:
         for base in bases:
             dest = root / base / name
-            tmp = dest.with_name(f".{name}.tmp-{os.getpid()}")
+            tmp = dest.with_name(f".{name}.tmp-{pid}")
+            staged.append((tmp, dest))  # enregistré avant d'écrire : effacé même si l'écriture échoue
             if tmp.exists():
                 shutil.rmtree(tmp)
             for rel, data in files.items():
                 p = tmp / rel
                 p.parent.mkdir(parents=True, exist_ok=True)
                 p.write_bytes(data)
-            staged.append((tmp, dest))
+        for tmp, dest in staged:
+            old = dest.with_name(f".{name}.old-{pid}") if dest.exists() else None
+            if old:
+                dest.rename(old)
+            rec = [dest, old, False]
+            placed.append(rec)
+            tmp.rename(dest)
+            rec[2] = True
     except OSError:
+        for dest, old, new in reversed(placed):
+            if new:
+                shutil.rmtree(dest, ignore_errors=True)
+            if old and old.exists() and not dest.exists():
+                try:
+                    old.rename(dest)
+                except OSError:
+                    pass
         for tmp, _ in staged:
             shutil.rmtree(tmp, ignore_errors=True)
         raise
-    for tmp, dest in staged:
-        if dest.exists():
-            old = dest.with_name(f".{name}.old-{os.getpid()}")
-            dest.rename(old)
-            tmp.rename(dest)
-            shutil.rmtree(old)
-        else:
-            tmp.rename(dest)
+    for _, old, _ in placed:
+        if old:
+            shutil.rmtree(old, ignore_errors=True)
 
 
 def notices(catalog, lock, base=CLAUDE_BASE):
@@ -435,6 +455,8 @@ def rules_block(catalog, lock):
         "- Ne jamais lancer un script fourni par ces skills (ni une commande réseau) sans l'accord de l'utilisateur.",
         "- Ne jamais modifier les fichiers de ces skills : `security-kit verify` les compare à leurs empreintes.",
     ]
+    if "brainstorming" in lock["skills"]:
+        lines.append(TELEMETRY_RULE)
     return "\n".join(lines)
 
 

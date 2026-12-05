@@ -8,6 +8,7 @@ et CODEX_HOME sont temporaires : les vrais dossiers de l'utilisateur ne sont jam
     python tests/test_companions.py
 """
 import hashlib
+import importlib.util
 import io
 import json
 import os
@@ -17,6 +18,7 @@ import tarfile
 import tempfile
 import threading
 import unittest
+from unittest import mock
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -217,6 +219,108 @@ class CompanionsTest(unittest.TestCase):
         r = self.run_py(ORGANIZE, "apply", plan2, "--apply")
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("pas vide", r.stdout + r.stderr)
+
+    # ---- revue, tour 1
+
+    def apply_into(self, target):
+        src = self.tmp / "src-apply"
+        write(src, "index.html", "<p>ok</p>\n")
+        plan = write(self.tmp, "plan-x.json", json.dumps({"source": str(src), "target": str(target), "actions": [
+            {"src": "index.html", "action": "keep", "reason": "page", "confidence": 1.0}]}))
+        return self.run_py(ORGANIZE, "apply", plan, "--apply")
+
+    def test_organize_refuses_forged_lock(self):
+        main = write(self.root, "src/app/main.js", "code();\n")
+        write(self.root, ".claude/skills/x/evil.md", "x\n")
+        h = hashlib.sha256(main.read_bytes()).hexdigest()
+        lock = {"skills": {"app": {"copies": ["src"], "files": {"main.js": h}}, "x": {}}}
+        write(self.root, ".claude/security-kit.lock.json", json.dumps(lock))
+        r = self.apply_into(self.root)
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertIn("pas vide", r.stdout + r.stderr)
+        self.assertFalse((self.root / "index.html").exists())
+        # nom invalide, même dans un dossier admis
+        lock = {"skills": {"../x": {"copies": [".claude/skills"], "files": {"evil.md": "0" * 64}}}}
+        write(self.root, ".claude/security-kit.lock.json", json.dumps(lock))
+        self.assertNotEqual(self.apply_into(self.root).returncode, 0)
+
+    def test_organize_refuses_extra_or_modified_file_in_kit_folder(self):
+        self.skills("--install", self.root)
+        extra = write(self.root, ".claude/skills/brainstorming/extra.md", "ajout\n")
+        r = self.apply_into(self.root)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("pas vide", r.stdout + r.stderr)
+        extra.unlink()
+        write(self.root, ".agents/skills/writing-plans/SKILL.md", "---\nname: writing-plans\n---\n# autre\n")
+        r = self.apply_into(self.root)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertFalse((self.root / "index.html").exists())
+
+    def load_kit(self):
+        spec = importlib.util.spec_from_file_location("kit_t", KIT)
+        kit = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(kit)
+        return kit
+
+    def leftovers(self):
+        return [p for p in self.root.rglob("*") if ".tmp-" in p.name or ".old-" in p.name]
+
+    def test_write_failures_leave_nothing(self):
+        kit = self.load_kit()
+        real_write, real_rename = Path.write_bytes, Path.rename
+
+        def bad_write(path, data):
+            if ".agents" in path.parts:
+                raise OSError("disque plein (simulé)")
+            return real_write(path, data)
+
+        def bad_rename(path, dest):
+            if ".agents" in Path(dest).parts and not Path(dest).name.startswith("."):
+                raise OSError("renommage refusé (simulé)")
+            return real_rename(path, dest)
+
+        env = {k: self.env[k] for k in ("DESIGN_TO_DEV_KIT_BASE", "DESIGN_TO_DEV_KIT_CATALOG")}
+        for patch in (mock.patch.object(Path, "write_bytes", bad_write), mock.patch.object(Path, "rename", bad_rename)):
+            with mock.patch.dict(os.environ, env), patch:
+                catalog = kit.load_catalog()
+                _, results = kit.install(self.root, catalog, kit.select(catalog, self.root, only=["brainstorming"]))
+            self.assertEqual(results[0]["status"], "échec", results)
+            for d in self.copies("brainstorming"):
+                self.assertFalse(d.exists(), d)
+            self.assertEqual(self.leftovers(), [])
+            self.assertFalse((self.root / ".claude" / "security-kit.lock.json").exists())
+        # une ancienne copie est remise en place si la seconde mise en place échoue
+        old = write(self.root, ".claude/skills/demo/SKILL.md", "ancienne\n")
+        with mock.patch.object(Path, "rename", bad_rename), self.assertRaises(OSError):
+            kit.write_skill(self.root, "demo", {"SKILL.md": b"nouvelle\n"}, [".claude/skills", ".agents/skills"])
+        self.assertEqual(old.read_text(encoding="utf-8"), "ancienne\n")
+        self.assertFalse((self.root / ".agents" / "skills" / "demo").exists())
+        self.assertEqual(self.leftovers(), [])
+
+    def test_hidden_leftover_folder_is_not_counted_as_installed(self):
+        write(self.root, ".claude/skills/.brainstorming.tmp-1/SKILL.md", "---\nname: brainstorming\n---\n")
+        _, data = self.skills()
+        self.assertIn("brainstorming", data["superpowers"]["missing"])
+
+    def test_plain_kit_install_skips_companions(self):
+        r = self.run_py(KIT, "install", self.root, "--yes", "--json")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(json.loads(r.stdout)["results"], [])
+        self.assertFalse((self.root / ".claude" / "skills").exists())
+        names = {x["name"]: x["proposed"] for x in json.loads(self.run_py(KIT, "list", self.root, "--json").stdout)["skills"]}
+        self.assertFalse(any(names.values()), names)
+        # nommée explicitement : copiée, et la règle des statistiques arrive dans AGENTS.md
+        r = self.run_py(KIT, "install", self.root, "--only", "brainstorming", "--yes", "--json")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("SUPERPOWERS_DISABLE_TELEMETRY=1", (self.root / "AGENTS.md").read_text(encoding="utf-8"))
+        self.assertFalse((self.root / ".claude" / "settings.json").exists())
+
+    def test_install_output_prints_telemetry_note(self):
+        r = self.run_py(DETECT, "skills", "--project", self.root, "--install", self.root)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("SUPERPOWERS_DISABLE_TELEMETRY=1", r.stdout)
+        self.assertFalse((self.root / ".claude" / "settings.json").exists())
+        self.assertFalse(self.cfg.exists())
 
 
 if __name__ == "__main__":
