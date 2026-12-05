@@ -1174,32 +1174,72 @@ class TomlFallbackTest(unittest.TestCase):
           "tool": {"x": [{"n": 1}, {"n": 2}], "poetry": {"dependencies": {"python": "^3.9", "Flask": {"version": "3"}}}}}),
         ('a = """multi\nligne"""\nb = \'C:\\chemin\'\nc = "t\\"x\\u00e9"\nd = [ [1, 2], [] ]\ne = 1.5\nf = false\n',
          {"a": "multi\nligne", "b": "C:\\chemin", "c": 't"xé', "d": [[1, 2], []], "e": 1.5, "f": False}),
+        # flottants à exposant sans point : la mantisse entière ne doit pas passer pour un entier hexadécimal
+        ('a = 1e10\nb = 5e+22\nc = -2E-3\nd = 1_000\ne = 0xdead_beef\nf = 0o17\ng = 0b101\nh = 6.626e-34\n'
+         'i = inf\nj = -inf\nk = 1e999999\n[dependencies]\naxum = "0.8"\n',
+         {"a": 1e10, "b": 5e22, "c": -2e-3, "d": 1000, "e": 0xDEADBEEF, "f": 0o17, "g": 0b101, "h": 6.626e-34,
+          "i": float("inf"), "j": float("-inf"), "k": float("inf"), "dependencies": {"axum": "0.8"}}),
     )
 
     def test_fallback_matches_expected(self):
         for text, want in self.CASES:
             self.assertEqual(pq._toml_fallback(text), want, text)
 
+    def test_fallback_matches_tomllib(self):
+        """Comparaison différentielle (Python 3.11+) : même résultat que `tomllib` sur chaque cas."""
+        try:
+            import tomllib
+        except ImportError:
+            self.skipTest("tomllib absent (Python < 3.11)")
+        for text, _ in self.CASES + (("n = nan\nm = -nan\n", None),):
+            want, got = tomllib.loads(text), pq._toml_fallback(text)
+            # nan != nan : comparé à part
+            for d in (want, got):
+                for k in [k for k, v in d.items() if isinstance(v, float) and v != v]:
+                    d[k] = "nan"
+            self.assertEqual(got, want, text)
+
     def test_fallback_rejects_broken_toml(self):
-        for text in ('[dependencies\naxum = "1"\n', 'a = "ouvert\n', 'a = [1, 2\n', "= 1\n"):
+        bs = chr(92)
+        for text in ('[dependencies\naxum = "1"\n', 'a = "ouvert\n', 'a = [1, 2\n', "= 1\n",
+                     f'a = "{bs}UFFFFFFFF"\n', f'a = "{bs}uD800"\n', f'a = "{bs}U0000DFFF"\n', f'a = "{bs}u12"\n',
+                     "a = 1x\n", "a = 0xZZ\n"):
             with self.assertRaises(ValueError, msg=text):
                 pq._toml_fallback(text)
 
-    def test_manifest_deps_without_tomllib(self):
+    def test_manifest_deps_never_crashes(self):
+        """Un manifeste piégé (code point hors plage, imbrication profonde) donne « rien lu », jamais une exception,
+        avec `tomllib` comme avec le lecteur de secours."""
+        bs = chr(92)
+        texts = (f'[dependencies]\naxum = "{bs}UFFFFFFFF"\n',
+                 "[dependencies]\naxum = " + "[" * 100000 + "]" * 100000 + "\n")
+        for text in texts:
+            self.assertEqual(pq.manifest_deps(Path("Cargo.toml"), text), (None, set()))
+            self.assertEqual(pq.manifest_deps(Path("pyproject.toml"), text), (None, set()))
+        with self._no_tomllib():
+            for text in texts:
+                self.assertEqual(pq.manifest_deps(Path("Cargo.toml"), text), (None, set()))
+
+    @staticmethod
+    def _no_tomllib():
+        from unittest import mock
         real_import = __import__
 
         def no_tomllib(name, *args, **kwargs):
             if name == "tomllib":
                 raise ImportError(name)
             return real_import(name, *args, **kwargs)
+        return mock.patch("builtins.__import__", no_tomllib)
 
-        from unittest import mock
-        with mock.patch("builtins.__import__", no_tomllib):
+    def test_manifest_deps_without_tomllib(self):
+        with self._no_tomllib():
             fam, names = pq.manifest_deps(Path("Cargo.toml"), self.CASES[1][0])
             self.assertEqual((fam, names), ("cargo", {"web", "actix-web"}))
             fam, names = pq.manifest_deps(Path("pyproject.toml"), self.CASES[3][0])
             self.assertEqual(fam, "py")
             self.assertTrue({"fastapi", "uvicorn", "pytest", "flask"} <= names, names)
+            fam, names = pq.manifest_deps(Path("Cargo.toml"), self.CASES[5][0])
+            self.assertEqual((fam, names), ("cargo", {"axum"}))
 
 
 if __name__ == "__main__":

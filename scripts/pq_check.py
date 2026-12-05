@@ -863,6 +863,8 @@ def _py_name(spec):
 
 
 _TOML_BARE = re.compile(r"[A-Za-z0-9_-]+")
+_TOML_INT = re.compile(r"[+-]?(\d[\d_]*|0x[0-9A-Fa-f_]+|0o[0-7_]+|0b[01_]+)")
+_TOML_HEX = re.compile(r"[0-9A-Fa-f]+")
 _TOML_ESC = {"b": "\b", "t": "\t", "n": "\n", "f": "\f", "r": "\r", '"': '"', "\\": "\\"}
 
 
@@ -907,7 +909,13 @@ def _toml_fallback(text):
                     i += 2
                 elif e in ("u", "U"):
                     size = 4 if e == "u" else 8
-                    out.append(chr(int(s[i + 2:i + 2 + size], 16)))
+                    hexa = s[i + 2:i + 2 + size]
+                    if not _TOML_HEX.fullmatch(hexa or "-"):
+                        raise ValueError("échappement \\u invalide")
+                    cp = int(hexa, 16)
+                    if cp > 0x10FFFF or 0xD800 <= cp <= 0xDFFF:    # hors Unicode ou demi-code (surrogate)
+                        raise ValueError("code point invalide")
+                    out.append(chr(cp))
                     i += 2 + size
                 elif multi and e in ("\n", "\r", " ", "\t"):
                     i += 1
@@ -992,8 +1000,8 @@ def _toml_fallback(text):
         if raw in ("true", "false"):
             return raw == "true"
         try:
-            return int(raw.replace("_", ""), 0) if re.fullmatch(r"[+-]?(0[xob])?[0-9A-Fa-f_]+", raw) else \
-                float(raw.replace("_", ""))
+            # entier seulement en décimal ou 0x/0o/0b : « 1e10 » est un flottant (mantisse entière, exposant)
+            return int(raw.replace("_", ""), 0) if _TOML_INT.fullmatch(raw) else float(raw.replace("_", ""))
         except ValueError:
             if re.match(r"\d{4}-\d\d-\d\d|\d\d:\d\d", raw):
                 return raw          # date ou heure : gardée telle quelle
@@ -1051,11 +1059,16 @@ def _toml_fallback(text):
 
 
 def _toml_loads(text):
+    """`tomllib` (3.11+) ou le lecteur de secours. Tout échec de lecture devient ValueError : un manifeste piégé
+    (imbrication profonde → RecursionError, code point hors plage…) ne doit jamais interrompre l'analyse."""
     try:
         import tomllib
     except ImportError:         # Python 3.9 et 3.10
-        return _toml_fallback(text)
-    return tomllib.loads(text)
+        tomllib = None
+    try:
+        return tomllib.loads(text) if tomllib else _toml_fallback(text)
+    except Exception as e:      # RecursionError, OverflowError, TOMLDecodeError…
+        raise ValueError(f"TOML illisible : {type(e).__name__}") from None
 
 
 def manifest_deps(p, text):
