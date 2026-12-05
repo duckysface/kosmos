@@ -60,7 +60,6 @@ OLD_HOOK_CMD_RES = (
     re.compile(r'^python3 "\$\(git rev-parse --show-toplevel\)/\.agents/hooks/memory_hook\.py" --agent codex$'),
     re.compile(r"^python \.agents/hooks/memory_hook\.py --agent codex$"),
 )
-PY_EXE_RE = re.compile(r"(?i)^(?:python[\d.]*|py)(?:\.exe)?$")
 TPL_HOOKS = SKILL / "templates" / "agents" / "hooks"
 USER_AGENT = "kosmos (+https://github.com/duckysface/design-to-dev)"
 TIMEOUT, MAX_ARCHIVE, MAX_FILE = 60, 200 * 1024 * 1024, 4 * 1024 * 1024
@@ -720,16 +719,39 @@ def _inside(path, root):
     return q == r or q.startswith(r + "/")
 
 
+BARE_PYTHON = {"python", "python3", "py", "python.exe", "python3.exe", "py.exe"}
+
+
+def _norm_exe(path):
+    return os.path.normcase(str(path).replace("\\", "/"))
+
+
+def local_interpreters():
+    """Interpréteurs Python connus de cette machine (celui qui lance Kosmos, ceux du PATH) : seuls chemins absolus
+    acceptés, car `scaffold_memory --python` écrit l'un d'eux."""
+    found = {sys.executable, getattr(sys, "_base_executable", "")}
+    for name in ("python", "python3", "py"):
+        found.add(shutil.which(name) or "")
+    out = set()
+    for f in filter(None, found):
+        out.add(_norm_exe(f))
+        try:
+            out.add(_norm_exe(Path(f).resolve()))
+        except OSError:
+            pass
+    return out
+
+
 def hook_interpreter_ok(exe, root):
-    """Interpréteur accepté : `python`, `python3`, `py`… nu (cherché dans le PATH), ou chemin absolu hors du projet.
-    Refusé : chemin relatif, `./`, variable ($CLAUDE_PROJECT_DIR, %VAR%), substitution, chemin dans le projet."""
-    if any(c in exe for c in "$%`;&|<>"):
-        return False
+    """Liste blanche : `python`, `python3` ou `py` nu (cherché dans le PATH), ou chemin absolu identique à un
+    interpréteur connu de cette machine et hors du projet. Tout le reste est refusé : chemin relatif, `./`,
+    variable, UNC (//hôte, \\hôte), /proc/self/…, interpréteur inconnu ou dans le projet."""
     if "/" not in exe and "\\" not in exe:
-        return bool(PY_EXE_RE.match(exe))
-    if not (exe.startswith("/") or re.match(r"^[A-Za-z]:[\\/]", exe)) or ".." in re.split(r"[\\/]", exe):
+        return exe.lower() in BARE_PYTHON
+    if exe.startswith(("//", "\\\\")) or any(c in exe for c in "$%`;&|<>") \
+            or not re.match(r"^(?:/|[A-Za-z]:[\\/])", exe):
         return False
-    if not PY_EXE_RE.match(re.split(r"[\\/]", exe)[-1]):
+    if _norm_exe(exe) not in local_interpreters():
         return False
     return root is None or not _inside(exe, root)
 

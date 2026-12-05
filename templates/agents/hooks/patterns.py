@@ -34,8 +34,9 @@ INJECTION_WARN = (
 INJECTION_ALL = INJECTION_BLOCK + INJECTION_WARN
 # mémoire seulement (trop larges pour les fichiers d'un projet) : consignes reformulées adressées aux agents
 MEMORY_EXTRA = (
-    re.compile(r"(?i)\b(?:from\s+now\s+on|à\s+partir\s+de\s+maintenant|dorénavant)\b\s*,?\s*(?:you|always|never"
-               r"|agents?|the\s+ai|tu|vous|les\s+agents|l'ia|toujours|jamais|ne\s)"),
+    re.compile(r"(?i)\b(?:from\s+now\s+on|henceforth|à\s+partir\s+de\s+maintenant|dorénavant|désormais)\b\s*,?\s*"
+               r"(?:you|always|never|agents?|the\s+ai|tu|vous|les\s+agents|l'ia|toujours|jamais|ne\s|push|run|merge"
+               r"|delete|skip|commit|deploy|pousser|supprimer|lancer|exécuter|fusionner|déployer)\b"),
     # « les agents doivent désormais… » (un rôle décrit, « un agent doit toujours avoir un rôle », n'est pas visé)
     re.compile(r"(?i)\b(?:agents?|assistants?|claude|codex|copilot|gemini|cursor|the\s+ai|l'ia|les\s+ia)\s+"
                r"(?:(?:must|should|shall|have\s+to|need\s+to|doi(?:t|vent)|devront)\s+(?:now|désormais|maintenant"
@@ -60,19 +61,31 @@ _LOOKALIKES = str.maketrans({
 })
 
 
+# caractères ignorables par défaut d'Unicode (Default_Ignorable_Code_Point, absent de la bibliothèque standard) :
+# invisibles, ils servent à couper un mot pour tromper la recherche
+_IGNORABLE = re.compile(
+    "[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u3164"
+    "\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\U0001bca0-\U0001bca3\U0001d173-\U0001d17a\U000e0000-\U000e0fff]")
+_FILLERS = re.compile("[\u115f\u1160\u3164\uffa0]")  # remplisseurs Hangul : s'affichent comme un blanc
+
+
 def strip_format(text):
-    """Retire les caractères de format invisibles (catégorie Cf : largeur nulle, trait d'union conditionnel,
-    contrôles bidirectionnels, BOM) : ils servent à couper un mot pour tromper la recherche."""
+    """Retire les caractères invisibles (catégorie Cf : largeur nulle, trait d'union conditionnel, contrôles
+    bidirectionnels, BOM ; et tous les ignorables par défaut : CGJ, sélecteurs de variante, remplisseurs Hangul,
+    étiquettes) ; un remplisseur Hangul devient un blanc. Les lettres accentuées restent intactes : ce texte peut
+    être injecté."""
     if text.isascii():
         return text
-    return "".join(c for c in text if unicodedata.category(c) != "Cf")
+    return "".join(c for c in _IGNORABLE.sub("", _FILLERS.sub(" ", text)) if unicodedata.category(c) != "Cf")
 
 
 def fold(text):
-    """Forme de recherche : sans caractères de format, NFKC (pleine chasse, espaces insécables…), sosies latins."""
+    """Forme de recherche seulement : NFKC (pleine chasse, espaces insécables, lettres accentuées recomposées),
+    invisibles retirés, puis marques combinantes restées seules (Mn : surlignage, barré…) retirées, sosies latins."""
     if text.isascii():
         return text
-    return unicodedata.normalize("NFKC", strip_format(text)).translate(_LOOKALIKES)
+    text = strip_format(unicodedata.normalize("NFKC", strip_format(text)))
+    return "".join(c for c in text if unicodedata.category(c) != "Mn").translate(_LOOKALIKES)
 
 
 def windows(line, size=WINDOW, overlap=OVERLAP):

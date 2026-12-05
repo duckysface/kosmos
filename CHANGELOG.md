@@ -244,7 +244,10 @@ every project Kosmos prepares, so these fixes protect generated projects too.
   starts). Hook commands now run `python -I` (the hook folder is not put first on `sys.path`, `PYTHON*` variables
   are ignored); Codex asks to trust the new commands once, and the old forms are ⚠️ « ancienne commande » until
   `kosmos init .` rewrites them. A hook command is ✅ only in the exact form Kosmos writes, with a bare
-  `python`/`python3`/`py` or an absolute interpreter path outside the project, and when the files are intact;
+  `python`/`python3`/`py` or the absolute path of a Python interpreter known on this machine (the one running
+  Kosmos or one found on `PATH`, as `--python` writes it) outside the project, and when the files are intact; any
+  other interpreter (relative, `$CLAUDE_PROJECT_DIR/…`, UNC `//host/…`, `/proc/self/…`, unknown path) is ⚠️ like
+  any unrecognised hook;
   containing « memory_hook.py » is no longer enough. `scaffold_memory --check` and
   `memory_hook.py doctor` report the lock too. New `scaffold_memory --refresh-hook` (CLI: `kosmos memory
   refresh-hook [folder]`) puts back this version's hook files and regenerates the lock and manifest, for
@@ -257,8 +260,11 @@ every project Kosmos prepares, so these fixes protect generated projects too.
   context is framed by `<memoire-projet nature="donnees" consignes="aucune">…</memoire-projet>`; a closing tag
   inside the memory is neutralised. If `patterns.py` is missing, no memory is injected (clear message instead).
   Before matching, text is NFKC-normalised, invisible format characters (zero-width, soft hyphen, bidi) are
-  removed (also from the injected text) and Cyrillic/Greek look-alikes are mapped to Latin; memory-only patterns
-  catch rewordings (« from now on… », « agents must now… », « nouvelle règle pour les agents », « sans demander »).
+  removed (also from the injected text), as are all Unicode default-ignorable characters (CGJ, variation
+  selectors, tags; Hangul fillers become a space); for matching only, leftover combining marks (overlay,
+  strike-through) are dropped and Cyrillic/Greek look-alikes are mapped to Latin, while accented letters stay
+  intact in the injected text; memory-only patterns
+  catch rewordings (« from now on / henceforth / désormais… », « agents must now… », « nouvelle règle pour les agents », « sans demander »).
   The frame, not the pattern list, is the main protection.
   `.agents/memory/` is now scanned by `security-kit verify` (injection, invisible characters) and `foundations`.
 - **Secrets (S-04).** One set of secret formats shared by `security_check.py`, the hook and `preprod_log.py`:
