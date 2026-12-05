@@ -170,6 +170,38 @@ All notable changes to this project are documented here. The format follows
   apply, with the out-of-control items to follow and the written limit (no counter-attack).
 - `references/post-quantique.md`: dated timeline with sources, rules, rewrite table, per-stack changes, new attacks
   (KyberSlash), limits and what could not be verified.
+- **RSA treated like the curves.** No published attack on RSA was found in the sources read on 2026-12-05
+  (Cloudflare, Filippo Valsorda; facts and sources in `references/post-quantique.md`); since nobody knows which
+  classical cryptography is affected, RSA gets the same treatment. New rules: `pq-rsa-weak` (RSA key generated
+  under 3072 bits: `rsa:2048`, `genrsa`, `RsaPrivateKey::new`, Go `rsa.GenerateKey`, `modulusLength`, `key_size`,
+  .NET `KeySize`, `ssh-keygen -b`), rewritten to 3072 by `migrate-pq` (never a size that is read or checked, never in
+  a file tied to a third-party protocol); `pq-rsa-encrypt` (RSA PKCS#1 v1.5 or raw RSA encryption, agent task
+  `rsa-chiffrement`); `pq-jwt-classic` (JWT signed by the app in RS256, ES256 or EdDSA, agent task `jwt-pq`; the
+  verifying side is never flagged); `pq-jwt-third` (`needs_validation`, ⚠️ « suivi » in `foundations`, listed with
+  its location in the report) when a provider such as GitHub imposes the algorithm. An RSA CA under 3072 bits is
+  `pq-ca-p256` and goes to 3072. `.cs` files are now scanned.
+- **« crypto » family.** `crypto-tls-old` (TLS 1.0/1.1 in nginx, Go, Node, Python `minimum_version`,
+  `ssl.PROTOCOL_TLSv1*`, Rust openssl `set_min_proto_version`): rewritten to TLS 1.3, or to TLS 1.2 with
+  `--compat-tls12`, which no longer keeps TLS 1.0/1.1. `crypto-cert-long` (rcgen leaf certificate `not_after` over
+  398 days): `Duration::days(N)` rewritten to 90 days, a fixed date goes to the agent (task `certificats-courts`).
+  `Argon2::default()` (19 MiB) is now `argon2-low-memory`: rewritten to explicit Argon2id parameters at 64 MiB only on
+  a line that hashes a password outside key derivation, otherwise left to the agent (still ❌).
+- **Security baseline applied by default.** With a backend, `requirements` now starts with « Socle de sécurité », an
+  execution list (id, acceptance test, proof line per item) in six blocks: authentication, data (TLS 1.3 + HSTS, never
+  « TLS 1.2+ »), code and API, supply chain and infrastructure, logging (signed or chained audit log exported off the
+  server, alerts tied to lockdown mode), operations and compliance (encrypted isolated backups with tested restore,
+  incident response plan with the 72 h notice, records of processing, nLPD/GDPR, hardened firewall and SSH). Items
+  already covered by the baseline are no longer repeated in the per-intent or post-quantum lists. The post-quantum
+  section becomes « Post-quantique et cryptographie » (RSA ≥ 3072, JWT, leaf certificates ≤ 90 days, key rotation,
+  version identifier in every encrypted or signed format). `foundations` reads `docs/security/exigences.md`: every
+  open item, or item ticked without proof, is ❌; a backend without the file is ❌; deployment-dependent items stay
+  `needs_validation` and are never ✅ without proof. The first backend task is the baseline itself (rule updated in
+  `foundations`, `SKILL.md` and the generated `AGENTS.md`).
+- **OWASP ASVS 5.0.0.** Every ASVS reference (scan findings, requirements, references) now uses the 5.0.0 identifier
+  with the 4.0.3 one in parentheses, from the official mapping in the OWASP/ASVS repository (tag `v5.0.0`); ids with
+  no certain mapping say « non vérifié », ids removed in 5.0.0 say so.
+- The Chrome post on P-256 CA keys (https://blog.google/security/keeping-https-connections-safe-in-chrome/, 3 Dec
+  2026) is now cited as read; the docs note that it does not say whether intermediate CAs are covered.
 - **Companion skills installed in the project.** `detect_project.py skills --project <dir> --install <dir>` (also
   `kosmos skills …`), run at step 0, copies superpowers and security-audit into `<dir>/.claude/skills/<name>` and
   `<dir>/.agents/skills/<name>` when they are found neither in the user's folders nor in the project. Only the

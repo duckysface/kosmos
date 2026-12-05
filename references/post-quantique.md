@@ -22,7 +22,30 @@ et donne à l'agent une liste d'exécution. Les bibliothèques nécessaires sont
 | 2 décembre 2026 | Avis NSA / ONCD / CISA : passage **immédiat** au post-quantique ; inventaire des algorithmes ; courbes autres que P-384 / P-521, EdDSA, DSA et anciens groupes DH à recenser ; échange de clés hybride (X25519MLKEM768, RFC 10024) ; racines RSA-3072 ou P-384 en attendant ML-DSA ; OpenSSH ≥ 10.6 et clés `ssh-mldsa44-ed25519`. | words.filippo.io/nsa-advisory (lu le 2026-12-05) |
 | début 2027 | Cloudflare : premiers **certificats en arbre de Merkle (MTC)** post-quantiques (brouillon IETF `draft-ietf-plants-merkle-tree-certs`). | blog.cloudflare.com/project-quantum-leap (lu le 2026-12-05) |
 | 2027 | Cloudflare vise le **tout post-quantique en 2027** (et non 2029), en citant la recherche accélérée par l'IA. | blog.cloudflare.com/project-quantum-leap (lu le 2026-12-05) |
-| 15 mars 2027 | Chrome prévoit de ne plus faire confiance aux autorités de certification dont la clé est **ECDSA P-256** (secp256r1). Un site dont la chaîne passe par une autorité P-256 devra obtenir un nouveau certificat (autorité conforme CNSA 1.0 : clé **P-384** ou **RSA-3072**) ; sinon Chrome affichera une page d'alerte. | billet Chrome **non vérifié directement** : connu par citation (voir plus bas) |
+| 15 mars 2027 | Chrome prévoit de ne plus faire confiance aux clés d'autorité de certification **ECDSA P-256**. Conseil du billet : chaîner vers une autorité sans P-256 (idéalement conforme CNSA 1.0), migrer aussi les clés des serveurs ; échange hybride X25519MLKEM768 ; certificats en arbre de Merkle (MTC) pris en charge « très tôt l'an prochain ». Le billet ne dit pas si les autorités intermédiaires sont visées comme les racines. | blog.google/security/keeping-https-connections-safe-in-chrome (3 déc. 2026, lu le 2026-12-05) |
+
+## RSA : ce que l'on sait (vérifié le 2026-12-05)
+
+On ne sait pas quelle cryptographie classique est touchée. C'est pourquoi Kosmos traite **RSA comme les courbes** :
+hybride post-quantique partout, et tailles d'attente relevées en attendant.
+
+- **Aucune attaque publiée contre RSA**, ni aucune taille de clé RSA désignée, dans les sources lues : Cloudflare,
+  « PQ is still safe » (1er déc.) et « Project Quantum Leap » (3 déc.) ; Filippo Valsorda, sur l'avis NSA (2 déc.).
+- La déclaration commune ONCD / NSA / CISA (2 déc., citée par Cloudflare) dit que des découvertes signalées par des
+  entreprises d'IA « touchent la sécurité de certaines cryptographies en usage », sans menace immédiate et
+  généralisée, et sans préciser lesquelles. Cloudflare avance pour cette raison son passage au post-quantique de
+  2029 à 2027 pour **tout ce qui dépend de RSA ou des courbes elliptiques**.
+- Lecture de Filippo Valsorda (interprétation, non officielle) : les courbes de 256 bits (P-256, X25519, Ed25519)
+  sont la cible probable ; RSA n'est pas nommé ; RSA-3072 et P-384 sont des solutions d'attente, RSA-2048 un
+  dernier recours.
+- Anthropic a publié le 30 nov. des résultats théoriques sur les réseaux euclidiens, qui touchent ML-KEM / ML-DSA.
+  Cloudflare et les auteurs les disent **non pratiques** aux tailles déployées.
+- Non vérifié : aucune déclaration publique de Matthew Prince (X) n'a été lue ; l'avis NSA lui-même n'a pas été lu.
+
+Ce que Kosmos en tire : clés RSA générées relevées à 3072 bits (`pq-rsa-weak`), puis ML-DSA ou hybride dès que la
+bibliothèque le permet ; plus de chiffrement RSA PKCS#1 v1.5 ni RSA brut (`pq-rsa-encrypt`) ; JWT émis par
+l'application hors de RS256 / ES256 / EdDSA (`pq-jwt-classic`) ; une autorité RSA-2048 passe à 3072 comme une autorité
+P-256 passe à P-384 (`pq-ca-p256`).
 
 ## Ce que Kosmos repère
 
@@ -30,17 +53,27 @@ Règles de `security_check.py scan` (statut `candidate`, une ligne de constat, c
 `foundations`, chacune donne un **❌** tant qu'elle n'est pas migrée ; aucune tâche backend ne démarre avec un ❌
 ouvert.
 
-| Règle | Repère | Correctif | CWE / ASVS |
+Identifiants ASVS 5.0.0 ; l'ancien entre parenthèses, ex. `V12.1.2 (4.0.3 : V9.1.2)` (table officielle de
+correspondance du dépôt OWASP/ASVS, tag `v5.0.0`). L'ancien V6.2.2 a été éclaté en 5.0.0 : chaque règle cite la
+partie qui la concerne.
+
+| Règle | Repère | Correctif | CWE / ASVS 5.0.0 |
 |---|---|---|---|
-| `pq-tls-classic` | `rustls::crypto::ring`, feature `ring` de rustls dans `Cargo.toml`, nginx `ssl_ecdh_curve` / `ssl_conf_command Groups`, Go `CurvePreferences`, Node `ecdhCurve` sans MLKEM | échange hybride X25519MLKEM768 | CWE-327 / V9.1.2 |
-| `pq-tls12` | `TLSv1.2` (ou plus ancien) dans `ssl_protocols`, `rustls::version::TLS12`, Go `MinVersion: tls.VersionTLS12`, Node `minVersion: 'TLSv1.2'` | TLS 1.3 seul | CWE-327 / V9.1.3 |
-| `pq-asym-at-rest` | `age::x25519`, `x25519::Identity`, `crypto_box_seal`, `sealed_box`, `SealedBox`, Go `box.SealAnonymous` (sauf si le fichier contient déjà un AEAD) | AEAD symétrique versionné + enveloppe | CWE-327 / V6.2.2 |
-| `pq-sign-classic` | minisign, Ed25519, `ed25519_dalek` à moins de 5 lignes de update / release / verify ; `"pubkey"` de l'updater dans `tauri.conf.json` (sauf si le fichier contient déjà ML-DSA) | double signature Ed25519 + ML-DSA-65 | CWE-327 / V6.2.2 |
-| `pq-ca-p256` | P-256 dans un fichier qui crée une autorité (`is_ca`, `IsCA`, `CA:TRUE`, `keyCertSign`, `ca.key`, `req … -x509`…) | P-384 (ML-DSA dès que possible) | CWE-326 / V6.2.2 |
-| `pq-p256` | P-256 hors autorité, sous une forme de code : `prime256v1`, `secp256r1`, chaîne `"P-256"`, `P256`, constantes `…_P256_…`, crate `p256` | P-384 | CWE-326 / V6.2.2 |
-| `pq-long-ca` | autorité de 5 ans ou plus : `-days` ≥ 1825, `Duration::days(` ≥ 1825, Go `AddDate(` ≥ 5, « 10 ans » | 365 jours + rotation écrite | CWE-324 / V6.2.2 |
-| `argon2-low-memory` | Argon2 sous 64 Mio : `Params::new(m, …)`, `memoryCost: m`, `memory_cost=m` avec m < 65536 (valeur littérale) | m = 65536 | CWE-916 / V2.4.1 |
-| `pq-deploy` (`needs_validation`, une seule fois) | un serveur TLS est repéré (rustls, axum-server, pingora, nginx, `tls.Config`, `https.createServer`) | groupe négocié et chaîne servie à vérifier sur le déploiement | CWE-327 / V9.1.2 |
+| `pq-tls-classic` | `rustls::crypto::ring`, feature `ring` de rustls dans `Cargo.toml`, nginx `ssl_ecdh_curve` / `ssl_conf_command Groups`, Go `CurvePreferences`, Node `ecdhCurve` sans MLKEM | échange hybride X25519MLKEM768 ; plus d'échange RSA, certificat RSA ≥ 3072 bits | CWE-327 / V12.1.2 (4.0.3 : V9.1.2) |
+| `pq-tls12` | `TLSv1.2` dans `ssl_protocols`, `rustls::version::TLS12`, Go `MinVersion: tls.VersionTLS12`, Node `minVersion: 'TLSv1.2'`, Python `minimum_version = ssl.TLSVersion.TLSv1_2`, crate openssl `SslVersion::TLS1_2` | TLS 1.3 seul | CWE-327 / V12.1.1 (4.0.3 : V9.1.3) |
+| `crypto-tls-old` | TLS 1.0 ou 1.1 : mêmes formes (`TLSv1`, `TLSv1.1`, `VersionTLS10/11`, `TLSv1_1`, `SslVersion::TLS1`, `ssl.PROTOCOL_TLSv1`…) | TLS 1.3 seul ; avec `--compat-tls12`, TLS 1.2 au plus bas, jamais 1.0 ni 1.1 | CWE-327 / V12.1.1 |
+| `pq-asym-at-rest` | `age::x25519`, `x25519::Identity`, `crypto_box_seal`, `sealed_box`, `SealedBox`, Go `box.SealAnonymous` (sauf si le fichier contient déjà un AEAD) | AEAD symétrique versionné + enveloppe | CWE-327 / V11.3.2, V11.3.3 (4.0.3 : V6.2.2) |
+| `pq-sign-classic` | minisign, Ed25519, `ed25519_dalek` à moins de 5 lignes de update / release / verify ; `"pubkey"` de l'updater dans `tauri.conf.json` (sauf si le fichier contient déjà ML-DSA) | double signature Ed25519 + ML-DSA-65 | CWE-327 / V11.6.1 (4.0.3 : V6.2.2) |
+| `pq-ca-p256` | P-256, ou RSA généré sous 3072 bits, dans un fichier qui crée une autorité (`is_ca`, `IsCA`, `CA:TRUE`, `keyCertSign`, `ca.key`, `req … -x509`…) | P-384 / RSA-3072 (ML-DSA dès que possible) | CWE-326 / V11.6.1 (4.0.3 : V6.2.2) |
+| `pq-p256` | P-256 hors autorité, sous une forme de code : `prime256v1`, `secp256r1`, chaîne `"P-256"`, `P256`, constantes `…_P256_…`, crate `p256` | P-384 | CWE-326 / V11.6.1 (4.0.3 : V6.2.2) |
+| `pq-rsa-weak` | clé RSA **générée** sous 3072 bits : `-newkey rsa:2048`, `rsa_keygen_bits:`, `genrsa … 2048`, `RsaPrivateKey::new(…, 2048)`, Go `rsa.GenerateKey(…, 2048)`, `RSA.generate(2048)`, `key_size=2048`, Node `modulusLength: 2048`, .NET `KeySize = 2048`, `ssh-keygen -t rsa -b 2048` | 3072 bits, puis ML-DSA ou hybride | CWE-326 / V11.2.3, V11.6.1 |
+| `pq-rsa-encrypt` | `Pkcs1v15Encrypt`, Go `EncryptPKCS1v15`, `RSA/ECB/PKCS1Padding`, `RSA_PKCS1_PADDING` / `RSA_NO_PADDING` près d'un chiffrement, `padding.PKCS1v15()` sur une ligne qui chiffre, `Crypto.Cipher.PKCS1_v1_5` | ML-KEM hybride, ou AEAD si le même programme chiffre et déchiffre | CWE-780 / V11.3.1 |
+| `pq-jwt-classic` | JWT **signé ici** en RS256, ES256 ou EdDSA : Rust `Header::new(Algorithm::…)`, PyJWT `jwt.encode(…, algorithm=…)`, Go `jwt.NewWithClaims(jwt.SigningMethod…)`, JS `algorithm:` / `alg:` près de `sign(` / `SignJWT` (jamais le code qui vérifie) | sessions serveur ou jetons opaques de 256 bits ; sinon RS384 (≥ 3072 bits) ou ES384, puis ML-DSA | CWE-327 / V9.1.2, V11.6.1 |
+| `pq-jwt-third` (`needs_validation`) | même signature, avec un fournisseur nommé à moins de 10 lignes (GitHub, Apple, Google, Firebase, Okta, Auth0, Azure…) | rien à changer ici : « suivi », ⚠️ dans `foundations` | CWE-327 / V9.1.2 |
+| `pq-long-ca` | autorité de 5 ans ou plus : `-days` ≥ 1825, `Duration::days(` ≥ 1825, Go `AddDate(` ≥ 5, « 10 ans » | 365 jours + rotation écrite | CWE-324 / V11.2.1 (4.0.3 : V6.2.2) |
+| `crypto-cert-long` | certificat rcgen hors autorité : `not_after` à plus de 398 jours (`Duration::days(N)` ou `date_time_ymd(…)`) | 90 jours au plus (47 visés), renouvelé automatiquement | CWE-324 / V11.1.1 |
+| `argon2-low-memory` | Argon2 sous 64 Mio : `Params::new(m, …)`, `memoryCost: m`, `memory_cost=m` avec m < 65536 (valeur littérale), réglage par défaut de la crate argon2 (19 Mio) | m = 65536 | CWE-916 / V11.4.2 (4.0.3 : V2.4.1) |
+| `pq-deploy` (`needs_validation`, une seule fois) | un serveur TLS est repéré (rustls, axum-server, pingora, nginx, `tls.Config`, `https.createServer`) | groupe négocié et chaîne servie à vérifier sur le déploiement | CWE-327 / V12.1.2 (4.0.3 : V9.1.2) |
 
 Une mention de P-256 en prose (commentaire, message d'erreur) n'est pas un constat : seules les formes de code
 comptent, pour qu'un commentaire ne bloque pas les fondations pour toujours.
@@ -88,6 +121,10 @@ cochés (avec leur preuve) sont gardés tels quels. Les sauvegardes ne sont jama
 | openssl `-name prime256v1` / `ec_paramgen_curve:P-256` | `secp384r1` / `P-384` |
 | `-days N` (N ≥ 1825), `Duration::days(N)`, Go `AddDate(N, …)` (N ≥ 5) pour une CA | `365` jours (`AddDate(1, …)`) + commentaire qui renvoie à la rotation (au-dessus de la commande si elle continue sur plusieurs lignes) |
 | Argon2 `argon2::Params::new(m, …)` (ou `Params::new` quand le fichier importe celui d'argon2 et d'aucune autre crate) / `memoryCost: m` / `memory_cost=m`, m < 65536 ; toutes les occurrences de la ligne | m = 65536 ; jamais `scrypt::Params` ni une autre crate |
+| Réglage par défaut d'Argon2 (`Argon2::default()`, 19 Mio) sur une ligne qui hache un mot de passe (`.hash_password(`), hors dérivation de clé | `Argon2::new(Argon2id, V0x13, Params::new(65536, 2, 1, None)…)` ; sinon ligne pour l'agent |
+| RSA généré sous 3072 bits (formes de `pq-rsa-weak`), aussi pour une autorité | 3072 ; jamais une taille lue ou contrôlée, jamais dans un fichier lié à un protocole tiers (JWT, WebAuthn… : agent) |
+| TLS 1.0 / 1.1 (`ssl_protocols`, Go, Node, Python `minimum_version`, crate openssl `set_min_proto_version`) | TLS 1.3 ; avec `--compat-tls12`, TLS 1.2 (gardé et noté) |
+| rcgen `not_after = … Duration::days(N)`, N > 398, hors autorité | 90 jours |
 
 En `.bat` / `.cmd`, le commentaire de rotation est toujours écrit sur sa propre ligne (`REM` au-dessus de la
 commande) : en fin de ligne, il serait passé en argument à openssl. Un BOM UTF-8 en tête de fichier est gardé.
@@ -126,6 +163,10 @@ impossible (pas de backend, code absent) est noté « sans objet » avec la rais
 | `dependances` : bibliothèques ajoutées au projet, version courante, `cargo audit` / `npm audit`, choix dans `decisions.md` | toute migration qui en demande |
 | `journal-groupe`, `chaine-servie` : groupe d'échange journalisé ; groupe et chaîne vérifiés sur le déploiement (sinon « non vérifié ») | serveur TLS repéré |
 | `rotation-secrets`, `verrouillage`, `leurres`, `sauvegardes-hors-ligne` | dès qu'il y a un backend |
+| `rsa-pq` : clés RSA déjà émises refaites en 3072 bits, puis ML-DSA ou hybride | `pq-rsa-weak` |
+| `rsa-chiffrement` : ML-KEM hybride ou AEAD, données migrées | `pq-rsa-encrypt` |
+| `jwt-pq` : sessions serveur ou jetons opaques, sinon RS384 / ES384, puis ML-DSA | `pq-jwt-classic` |
+| `certificats-courts` : 90 jours au plus, renouvellement automatique, rotation des clés | `crypto-cert-long` |
 | `ambigu-…` : une ligne par fichier et par règle, à corriger à la main | ligne ambiguë |
 
 ## Quoi changer, par stack
@@ -161,7 +202,8 @@ on révoque, on alerte.
 
 ## Hors de contrôle (suivi, non appliqué)
 
-- JWT imposés par un tiers (ex. RS256 de GitHub).
+- JWT imposés par un tiers (ex. RS256 de GitHub) : chaque ligne repérée (`pq-jwt-third`) est listée avec son
+  fichier dans la section « Hors de contrôle » de `docs/security/migration-pq.md`, et ⚠️ dans `foundations`.
 - Algorithmes des clés WebAuthn des utilisateurs.
 - Date à laquelle les autorités publiques émettront ML-DSA ou MTC : dès que c'est disponible, `migrate-pq`
   l'applique au passage suivant (la règle `pq-ca-p256` reste active).
@@ -176,8 +218,10 @@ on révoque, on alerte.
 
 ## Ce qui n'a pas pu être vérifié
 
-- Le billet de Chrome sur les autorités P-256 (date du 15 mars 2027) n'a **pas été lu directement** : il est connu
-  par une citation dans les sources ci-dessous. À relire à la source avant de s'en servir comme preuve.
+- Le billet de Chrome ne précise pas si les autorités **intermédiaires** en P-256 sont visées comme les racines :
+  vérifier toute la chaîne (`openssl s_client -showcerts`), pas seulement la racine.
+- Aucune déclaration publique de Matthew Prince (X) sur RSA n'a été lue ; l'avis NSA lui-même n'a pas été lu (connu
+  par Cloudflare et Filippo Valsorda).
 - La liste complète des exigences CNSA 1.0 n'a pas été lue : seules les clés P-384 et RSA-3072, citées par les
   sources, sont reprises ici.
 
@@ -186,4 +230,6 @@ on révoque, on alerte.
 - Cloudflare, « Project Quantum Leap » : https://blog.cloudflare.com/project-quantum-leap — lu le 2026-12-05.
 - Filippo Valsorda, sur l'avis NSA / ONCD / CISA du 2 décembre 2026 : https://words.filippo.io/nsa-advisory — lu le
   2026-12-05.
-- Billet de Chrome sur les autorités P-256 : connu par citation, non vérifié directement.
+- Cloudflare, « PQ is still safe » : https://blog.cloudflare.com/pq-is-still-safe — lu le 2026-12-05.
+- Chrome, « Keeping HTTPS connections safe in Chrome » (3 déc. 2026) :
+  https://blog.google/security/keeping-https-connections-safe-in-chrome/ — lu le 2026-12-05.

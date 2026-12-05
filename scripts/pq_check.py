@@ -1,4 +1,4 @@
-"""Kosmos : cryptographie post-quantique — détection (règles `pq-*`, `argon2-low-memory`) et migration
+"""Kosmos : cryptographie post-quantique — détection (règles `pq-*`, `crypto-*`, `argon2-low-memory`) et migration
 appliquée par défaut (`security_check.py migrate-pq`). Stdlib uniquement ; appelé par `security_check.py`.
 
 La migration réécrit, ligne par ligne, les motifs reconnus sans ambiguïté dans le projet cible, après avoir
@@ -8,6 +8,7 @@ l'étape 6 (implémenter, tester, cocher avec la preuve). La source d'un export 
 modifiée. Kosmos n'ajoute ni ne télécharge aucune dépendance : celles qu'exige la migration sont ajoutées
 au projet par l'agent, après contrôle de version et de failles.
 """
+import datetime
 import json
 import os
 import re
@@ -17,7 +18,7 @@ from pathlib import Path
 
 JS = {".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx"}
 SHELL = {".sh", ".bash", ".zsh", ".ps1", ".bat", ".cmd"}
-EXTRA_EXT = {".go", ".conf"} | SHELL      # ajoutés aux extensions scannées par security_check.py
+EXTRA_EXT = {".go", ".conf", ".cs"} | SHELL      # ajoutés aux extensions scannées par security_check.py
 BACKUP_DIR = "docs/security/migration-pq/sauvegarde"
 REPORT = "docs/security/migration-pq.md"
 SKIP_REL = ("docs/security/migration-pq/",)  # sauvegardes : jamais scannées ni réécrites
@@ -31,41 +32,73 @@ HYBRID = "X25519MLKEM768"
 HYBRID_LIST = HYBRID + ":X25519"
 ROTATION_NOTE = "CA à durée courte : rotation décrite dans docs/security/migration-pq.md (pki-courte)"
 
-# id → (titre, CWE, ASVS, correctif en français)
+CHROME_POST = "https://blog.google/security/keeping-https-connections-safe-in-chrome/"
+# id → (titre, CWE, ASVS, correctif en français). Identifiants ASVS 5.0.0 ; l'ancien noté ainsi : (4.0.3 : V9.1.2)
+# (table officielle de correspondance du dépôt OWASP/ASVS, tag v5.0.0, dossier `5.0/mappings`).
 RULE_INFO = {
     "pq-tls-classic": (
-        "TLS sans échange de clés hybride post-quantique", "CWE-327", "V9.1.2",
+        "TLS sans échange de clés hybride post-quantique", "CWE-327", "V12.1.2 (4.0.3 : V9.1.2)",
         f"Échange hybride {HYBRID} : rustls 0.23 + fournisseur `aws-lc-rs` (feature `prefer-post-quantum`) ; "
         f"OpenSSL ≥ 3.5 / nginx `ssl_ecdh_curve {HYBRID_LIST}` ; Go et Node : {HYBRID} en tête. "
-        "Liens internes : n'autoriser que ce groupe."),
+        "Liens internes : n'autoriser que ce groupe. RSA aussi : plus d'échange de clés RSA (il disparaît avec "
+        "TLS 1.3 seul) et clé de certificat RSA de 3072 bits au moins."),
     "pq-tls12": (
-        "TLS 1.2 encore permis", "CWE-327", "V9.1.3",
+        "TLS 1.2 encore permis", "CWE-327", "V12.1.1 (4.0.3 : V9.1.3)",
         "TLS 1.3 seul (le post-quantique n'existe qu'en TLS 1.3) ; appliqué par défaut, y compris côté public, "
         "sauf choix explicite `--compat-tls12`."),
     "pq-asym-at-rest": (
-        "Données au repos chiffrées en asymétrique classique", "CWE-327", "V6.2.2",
+        "Données au repos chiffrées en asymétrique classique", "CWE-327", "V11.3.2, V11.3.3 (4.0.3 : V6.2.2)",
         "Si le même programme chiffre et déchiffre : AEAD symétrique 256 bits (XChaCha20-Poly1305 / AES-256-GCM), "
         "octet de version, clé maîtresse hors base (enveloppe KMS / TPM / HSM), migration des données existantes."),
     "pq-sign-classic": (
-        "Signature des mises à jour seulement classique", "CWE-327", "V6.2.2",
+        "Signature des mises à jour seulement classique", "CWE-327", "V11.6.1 (4.0.3 : V6.2.2)",
         "Double signature Ed25519 + ML-DSA-65 (FIPS 204), les deux exigées à la vérification."),
     "pq-ca-p256": (
-        "Autorité de certification en ECDSA P-256", "CWE-326", "V6.2.2",
-        "Chrome prévoit de ne plus faire confiance aux autorités P-256 à partir du 15 mars 2027 (annonce citée, non "
-        "vérifiée directement) : PKI privée en ML-DSA, ou P-384 / RSA-3072 en attendant ; certificats publics : "
-        "vérifier la chaîne (`openssl s_client -showcerts`) et changer d'autorité si un maillon est en P-256."),
+        "Autorité de certification en ECDSA P-256 ou en RSA de moins de 3072 bits", "CWE-326",
+        "V11.6.1 (4.0.3 : V6.2.2)",
+        "Chrome prévoit de ne plus faire confiance aux clés d'autorité ECDSA P-256 à partir du 15 mars 2027 "
+        f"({CHROME_POST}, 3 déc. 2026) : PKI privée en ML-DSA, ou P-384 / RSA-3072 en attendant (RSA-2048 → 3072) ; "
+        "certificats publics : vérifier la chaîne (`openssl s_client -showcerts`) et changer d'autorité si un "
+        "maillon est en P-256."),
     "pq-p256": (
-        "Clé ou échange en P-256 hors autorité", "CWE-326", "V6.2.2",
+        "Clé ou échange en P-256 hors autorité", "CWE-326", "V11.6.1 (4.0.3 : V6.2.2)",
         "Passer en P-384 (CNSA 1.0) ; vérifier que chaque pair accepte P-384 ; refaire les clés déjà émises."),
     "pq-long-ca": (
-        "Autorité de certification de très longue durée", "CWE-324", "V6.2.2",
+        "Autorité de certification de très longue durée", "CWE-324", "V11.2.1 (4.0.3 : V6.2.2)",
         "Durée courte (365 jours au plus) + procédure de rotation écrite ; certificats de service ≤ 24 h "
         "renouvelés automatiquement."),
     "argon2-low-memory": (
-        "Argon2 avec moins de 64 Mio de mémoire", "CWE-916", "V2.4.1",
-        "64 Mio (65536 Kio) au minimum ; refaire le hachage à la prochaine connexion."),
+        "Argon2 avec moins de 64 Mio de mémoire", "CWE-916", "V11.4.2 (4.0.3 : V2.4.1)",
+        "64 Mio (65536 Kio) au minimum (le réglage par défaut de la crate argon2 n'en prend que 19) ; refaire le "
+        "hachage à la prochaine connexion."),
+    "pq-rsa-weak": (
+        "Clé RSA de moins de 3072 bits", "CWE-326", "V11.2.3, V11.6.1",
+        "3072 bits au moins en attendant (réécrit par `migrate-pq` quand la clé est générée ici) ; puis ML-DSA, ou "
+        "hybride, dès que la bibliothèque du projet le permet ; refaire les clés déjà émises."),
+    "pq-rsa-encrypt": (
+        "Chiffrement RSA PKCS#1 v1.5 ou RSA brut", "CWE-780", "V11.3.1",
+        "ML-KEM hybride (X25519MLKEM768) pour un échange avec un pair ; AEAD symétrique 256 bits si le même "
+        "programme chiffre et déchiffre. Jamais réécrit automatiquement."),
+    "pq-jwt-classic": (
+        "JWT émis par l'application en RS256, ES256 ou EdDSA", "CWE-327", "V9.1.2, V11.6.1",
+        "Sessions serveur ou jetons opaques aléatoires de 256 bits (déjà sûrs face au quantique) ; sinon RS384 "
+        "avec une clé ≥ 3072 bits ou ES384 en attendant, puis ML-DSA dès qu'un format JWT post-quantique existe "
+        "dans la bibliothèque."),
+    "pq-jwt-third": (
+        "JWT imposé par un tiers (suivi, hors de contrôle)", "CWE-327", "V9.1.2",
+        "Algorithme fixé par le fournisseur (ex. GitHub, RS256) : à suivre, rien à changer ici ; passer au "
+        "post-quantique dès que le fournisseur le propose."),
+    "crypto-tls-old": (
+        "TLS 1.0 ou 1.1 permis", "CWE-327", "V12.1.1",
+        "TLS 1.3 seul (réécrit par `migrate-pq`) ; avec `--compat-tls12`, TLS 1.2 au plus bas, jamais 1.0 ni 1.1."),
+    "crypto-cert-long": (
+        "Certificat de longue durée (plus de 398 jours)", "CWE-324", "V11.1.1",
+        "Certificat feuille : 90 jours au plus (47 jours visés), renouvelé automatiquement (ACME) ; rotation des "
+        "clés écrite."),
 }
-DEPLOY_INFO = ("Groupe d'échange de clés et chaîne de certificats non vérifiables depuis le code", "CWE-327", "V9.1.2",
+WATCH_RULES = {"pq-jwt-third"}       # constats « suivi » : hors de contrôle, jamais réécrits ni bloquants
+DEPLOY_INFO = ("Groupe d'échange de clés et chaîne de certificats non vérifiables depuis le code", "CWE-327",
+               "V12.1.2 (4.0.3 : V9.1.2)",
                f"Sur le serveur déployé : `openssl s_client -connect <hôte>:443 -groups {HYBRID}` (le groupe doit être "
                "négocié) et `openssl s_client -connect <hôte>:443 -showcerts` (aucun maillon en P-256).")
 
@@ -100,10 +133,15 @@ RS_RING_RE = re.compile(r"rustls::crypto::r" r"ing\b")
 RS_RING_PROVIDER = "rustls::crypto::r" "ing::default_provider()"
 RS_TLS12_RE = re.compile(r"rustls::version::TLS" r"12\b")
 GO_CURVES_RE = re.compile(r"\bCurvePref" r"erences\s*:?=?\s*\[\]tls\.CurveID\{")
-GO_MIN_RE = re.compile(r"\b(MinVer" r"sion\s*:?=?\s*)tls\.VersionTLS1[012]\b")
+GO_MIN_RE = re.compile(r"\b(MinVer" r"sion\s*:?=?\s*)tls\.VersionTLS1([012])\b")
 NODE_ECDH_RE = re.compile(r"\becdh" r"Curve\s*:")
 NODE_ECDH_LIT_RE = re.compile(r"(\becdh" r"Curve\s*:\s*)(['\"`])([^'\"`]*)\2")
-NODE_MIN_RE = re.compile(r"(\bminVer" r"sion\s*:\s*)(['\"`])TLSv1(?:\.[012])?\2")
+NODE_MIN_RE = re.compile(r"(\bminVer" r"sion\s*:\s*)(['\"`])TLSv1(\.[012])?\2")
+OLDER_TLS_RE = re.compile(r"\bTLSv1(?:\.[01])?(?![.\d])")          # TLS 1.0 / 1.1 (nginx)
+PY_MIN_RE = re.compile(r"(\bminimum_" r"version\s*=\s*ssl\.TLSVersion\.)(TLSv1(?:_[123])?|MINIMUM_SUPPORTED)\b")
+PY_PROTO_RE = re.compile(r"\bssl\.PROTOCOL_" r"TLSv1(_[12])?\b")
+RS_OSSL_MIN_RE = re.compile(r"(\bset_min_proto" r"_version\(\s*Some\(\s*(?:openssl::ssl::)?SslVersion::)"
+                            r"(TLS1(?:_[123])?|SSL3)\b")
 CARGO_FEATURES_RE = re.compile(r"(features\s*=\s*\[)([^\]]*)(\])")
 ASYM_RE = re.compile(r"age::x2[5]519|x2[5]519::Identity|crypto_box_s[e]al|seal[e]d_box|Seal[e]dBox"
                      r"|box\.SealAnon[y]mous")
@@ -121,6 +159,53 @@ OTHER_PARAMS_RE = re.compile(r"use\s+(?!argon2\b)\w+::(?:\{[^}]*\bParams\b|Param
 ARGON_KDF_RE = re.compile(r"hash_password_into|\bderive_?key|\bkdf\b|\bencrypt|\bdecrypt|\bcipher\b|\braw:\s*true"
                           r"|hash_raw|\braw\s*=\s*True", CI)
 ARGON_COST_RE = re.compile(r"(\b(?:memory" r"Cost\s*:|memory_" r"cost\s*=)\s*)(\d[\d_]*)(?=\s*(?:[,)};]|$|//|#))")
+# Réglage par défaut de la crate argon2 (19 Mio) : réécrit en paramètres explicites seulement pour un hachage de
+# mot de passe certain sur la ligne ; jamais pour une dérivation de clé.
+ARGON_DEFAULT_RE = re.compile(r"\bArgon2::" r"default\(\)")
+ARGON_HASH_RE = re.compile(r"\.hash_pass" r"word\(")
+ARGON_VERIFY_RE = re.compile(r"\.verify_pass" r"word\(")
+ARGON_EXPLICIT = ("Argon2::new(argon2::Algorithm::Argon2id, argon2::Version::V0x13, "
+                  "argon2::Params::new(65536, 2, 1, None).expect(\"paramètres Argon2 valides\"))")
+
+# --- RSA : seules les tailles d'une clé GÉNÉRÉE ici sont relevées (une clé chargée ou contrôlée n'est pas touchée).
+RSA_MIN = 3072
+RSA_GEN_RES = (   # (motif, contexte RSA exigé autour de la ligne)
+    (re.compile(r"\brsa" r":(\d{3,5})\b"), False),                                      # openssl -newkey
+    (re.compile(r"\brsa_keygen" r"_bits:(\d{3,5})\b"), False),                           # openssl -pkeyopt
+    (re.compile(r"\bgenr" r"sa\b[^\n#]*?(?<![\w.-])(\d{3,5})\b(?![\w.])"), False),       # openssl genrsa
+    (re.compile(r"\bRsaPrivate" r"Key::new\([^;]*?,\s*(\d{3,5})\s*\)"), False),         # Rust, crate rsa
+    (re.compile(r"\brsa\.Generate" r"Key\([^;]*?,\s*(\d{3,5})\s*\)"), False),           # Go
+    (re.compile(r"\bRSA\.gener" r"ate\(\s*(\d{3,5})\b"), False),                         # Python pycryptodome
+    (re.compile(r"(?:RSACryptoService" r"Provider|RSA\.Cre" r"ate)\(\s*(\d{3,5})\s*\)"), False),   # .NET
+    (re.compile(r"\bmodulus" r"Length\s*:\s*(\d{3,5})\b"), True),                        # Node
+    (re.compile(r"\bkey_" r"size\s*=\s*(\d{3,5})\b"), True),                              # Python cryptography
+    (re.compile(r"\bKey" r"Size\s*=(?!=)\s*(\d{3,5})\b"), True),                          # .NET
+    (re.compile(r"-t\s+rsa\b[^\n]*?\s-b\s+(\d{3,5})\b"), False),                         # ssh-keygen
+    (re.compile(r"-b\s+(\d{3,5})\b[^\n]*?\s-t\s+rsa\b"), False),
+)
+RSA_CTX_RE = re.compile(r"rsa", CI)
+# Chiffrement RSA PKCS#1 v1.5 ou brut : jamais réécrit (agent).
+RSA_ENC_RE = re.compile(r"\bPkcs1v15" r"Encrypt\b|\bpkcs1v15::" r"Encrypt|\b(?:Encrypt|Decrypt)" r"PKCS1v15\b"
+                        r"|RSA/(?:ECB|None)/(?:PKCS1|No)" r"Padding|\bCipher(?:\.|\s+import\s+)PKCS1" r"_v1_5\b")
+RSA_PAD_RE = re.compile(r"\bRSA_PKCS1" r"_PADDING\b|\bRSA_NO" r"_PADDING\b|\bpadding\.PKCS1" r"v15\(\)")
+ENC_CTX_RE = re.compile(r"encrypt|decrypt", CI)
+SIGN_CTX_RE = re.compile(r"\bsign|verify", CI)
+# JWT signé par l'application (jamais le code qui vérifie le jeton d'un fournisseur).
+JWT_ALGS = r"(RS" r"256|ES" r"256|Ed" r"DSA)"
+JWT_SIGN_RES = (
+    re.compile(r"\bHeader::new\(\s*(?:jsonwebtoken::)?Algorithm::" + JWT_ALGS + r"\b"),          # Rust : encode
+    re.compile(r"\bjwt\.encode\([^\n]*\balgorithm\s*=\s*['\"]" + JWT_ALGS + r"['\"]"),            # PyJWT
+    re.compile(r"\bjwt\.New(?:WithClaims)?\(\s*jwt\.SigningMethod" + JWT_ALGS + r"\b"),            # Go
+)
+JWT_OPT_RE = re.compile(r"\b(?:algorithm|alg)\s*:\s*['\"`]" + JWT_ALGS + r"['\"`]")             # JS : sign()
+JWT_SIGN_CTX_RE = re.compile(r"\.sign\(|\bsign\(|SignJWT|setProtectedHeader|createSign")
+JWT_VERIFY_RE = re.compile(r"verify|decode|Validation::|algorithms", CI)
+JWT_THIRD_RE = re.compile(r"github|apple|app[-_ ]?store|\bapns\b|google|firebase|\bfcm\b|okta|auth0|azure|entra"
+                          r"|microsoft|keycloak|cognito|salesforce|slack|docusign", CI)
+# Durée d'un certificat émis par rcgen (hors autorité, que `pq-long-ca` couvre).
+NOT_AFTER_RE = re.compile(r"\bnot_" r"after\b")
+YMD_RE = re.compile(r"date_time_" r"ymd\(\s*(\d{4})\s*,\s*(\d{1,2})\s*,\s*(\d{1,2})\s*\)")
+CERT_MAX_DAYS, CERT_DAYS = 398, 90
 
 # Réécritures P-256 reconnues (appel crypto ou constante) ; tout le reste est ambigu.
 P256_REWRITES = [
@@ -170,8 +255,8 @@ def _body(line):
 
 
 def _hit(rule, idx, line, new=None, kind="auto", insert=None, note=""):
-    return {"rule": rule, "idx": idx, "line": line, "new": new, "kind": kind if new is not None or kind == "kept"
-            else "manual", "insert": insert, "note": note}
+    return {"rule": rule, "idx": idx, "line": line, "new": new, "kind": kind if new is not None
+            or kind in ("kept", "watch") else "manual", "insert": insert, "note": note}
 
 
 def _continued(lines, i):
@@ -264,24 +349,18 @@ def analyze_lines(rel, ext, name, lines, compat=False):
             hits.append(_hit("pq-tls-classic", i, body,
                              NODE_ECDH_LIT_RE.sub(lambda mm: f"{mm.group(1)}{mm.group(2)}{HYBRID_LIST}{mm.group(2)}",
                                                   body, count=1) if m else None))
-        # --- TLS 1.2
-        tls12 = None
-        if ext == ".conf":
-            m = NGX_PROTO_RE.search(body)
-            if m and OLD_TLS_RE.search(m.group(2)):
-                tls12 = NGX_PROTO_RE.sub(lambda mm: f"{mm.group(1)}ssl_proto" "cols TLSv1.3;", body, count=1)
-        if ext == ".rs" and RS_TLS12_RE.search(body):
-            tls12 = None if body.lstrip().startswith("use ") else _rs_drop_tls12(body)
-            tls12 = tls12 or ""
-        if ext == ".go" and GO_MIN_RE.search(body):
-            tls12 = GO_MIN_RE.sub(lambda mm: mm.group(1) + "tls.VersionTLS13", body)
-        if ext in JS and NODE_MIN_RE.search(body):
-            tls12 = NODE_MIN_RE.sub(lambda mm: f"{mm.group(1)}{mm.group(2)}TLSv1.3{mm.group(2)}", body)
-        if tls12 is not None:
+        # --- versions de TLS : 1.0 / 1.1 (`crypto-tls-old`, jamais gardées) et 1.2 (`pq-tls12`)
+        tv = _tls_version(ext, body)
+        if tv and tv[0] == "old":
+            _, to13, to12 = tv
+            hits.append(_hit("crypto-tls-old", i, body, to12 if compat else to13))
+            if compat and to12:
+                hits.append(_hit("pq-tls12", i, body, kind="kept", note="gardé : --compat-tls12"))
+        elif tv:
             if compat:
                 hits.append(_hit("pq-tls12", i, body, kind="kept", note="gardé : --compat-tls12"))
             else:
-                hits.append(_hit("pq-tls12", i, body, tls12 or None))
+                hits.append(_hit("pq-tls12", i, body, tv[1]))
         # --- données au repos, signatures
         if ext in ({".rs", ".py", ".go"} | JS) and ASYM_RE.search(body) and not ctx.aead:
             hits.append(_hit("pq-asym-at-rest", i, body))
@@ -302,13 +381,121 @@ def analyze_lines(rel, ext, name, lines, compat=False):
             hit = _argon(ctx, i, body)
             if hit:
                 hits.append(hit)
+        # --- RSA, JWT, durée des certificats
+        hit = _rsa(ctx, i, body)
+        if hit:
+            hits.append(hit)
+        if RSA_ENC_RE.search(body):
+            hits.append(_hit("pq-rsa-encrypt", i, body))
+        elif RSA_PAD_RE.search(body):
+            window = "".join(lines[max(0, i - 3):i + 4])
+            if ENC_CTX_RE.search(window) or not SIGN_CTX_RE.search(window):
+                hits.append(_hit("pq-rsa-encrypt", i, body, note="" if ENC_CTX_RE.search(window)
+                                 else "remplissage RSA sans appel visible : chiffrement ou signature, à vérifier"))
+        hit = _jwt(ctx, i, body)
+        if hit:
+            hits.append(hit)
+        if ext == ".rs" and not ctx.ca and NOT_AFTER_RE.search(body):
+            hit = _cert_long(i, body)
+            if hit:
+                hits.append(hit)
     return hits
+
+
+def _tls_version(ext, body):
+    """(« old » ou « 12 », réécriture en TLS 1.3, réécriture en TLS 1.2) ; réécriture None = ligne pour l'agent."""
+    if ext == ".conf":
+        m = NGX_PROTO_RE.search(body)
+        if m and OLD_TLS_RE.search(m.group(2)):
+            to13 = NGX_PROTO_RE.sub(lambda mm: f"{mm.group(1)}ssl_proto" "cols TLSv1.3;", body, count=1)
+            if OLDER_TLS_RE.search(m.group(2)):
+                return "old", to13, NGX_PROTO_RE.sub(lambda mm: f"{mm.group(1)}ssl_proto" "cols TLSv1.2 TLSv1.3;",
+                                                     body, count=1)
+            return "12", to13, None
+    if ext == ".rs" and RS_TLS12_RE.search(body):
+        return "12", (None if body.lstrip().startswith("use ") else _rs_drop_tls12(body)) or None, None
+    if ext == ".rs" and RS_OSSL_MIN_RE.search(body):
+        old = RS_OSSL_MIN_RE.search(body).group(2) != "TLS1_2"
+        if RS_OSSL_MIN_RE.search(body).group(2) == "TLS1_3":
+            return None
+        sub = lambda v: RS_OSSL_MIN_RE.sub(lambda mm: mm.group(1) + v, body)  # noqa: E731
+        return ("old" if old else "12"), sub("TLS1_3"), sub("TLS1_2")
+    if ext == ".go" and GO_MIN_RE.search(body):
+        old = GO_MIN_RE.search(body).group(2) in "01"
+        sub = lambda v: GO_MIN_RE.sub(lambda mm: mm.group(1) + "tls.Version" + v, body)  # noqa: E731
+        return ("old" if old else "12"), sub("TLS13"), sub("TLS12")
+    if ext in JS and NODE_MIN_RE.search(body):
+        old = NODE_MIN_RE.search(body).group(3) in (None, ".0", ".1")
+        sub = lambda v: NODE_MIN_RE.sub(lambda mm: f"{mm.group(1)}{mm.group(2)}{v}{mm.group(2)}", body)  # noqa: E731
+        return ("old" if old else "12"), sub("TLSv1.3"), sub("TLSv1.2")
+    if ext == ".py":
+        m = PY_MIN_RE.search(body)
+        if m and m.group(2) != "TLSv1_3":
+            sub = lambda v: PY_MIN_RE.sub(lambda mm: mm.group(1) + v, body)  # noqa: E731
+            return ("12" if m.group(2) == "TLSv1_2" else "old"), sub("TLSv1_3"), sub("TLSv1_2")
+        m = PY_PROTO_RE.search(body)
+        if m:                                   # protocole fixe : pas de réécriture d'une ligne sûre
+            return ("12" if m.group(1) == "_2" else "old"), None, None
+    return None
+
+
+def _rsa(ctx, i, body):
+    """Clé RSA générée sous 3072 bits : réécrite en 3072, sauf dans un fichier lié à un protocole tiers (ambigu)."""
+    spans = set()
+    window = "".join(ctx.lines[max(0, i - 4):i + 2])
+    for rx, need_ctx in RSA_GEN_RES:
+        for m in rx.finditer(body):
+            n = int(m.group(1))
+            if n < 512 or n >= RSA_MIN or (need_ctx and not RSA_CTX_RE.search(window)):
+                continue
+            spans.add(m.span(1))
+    if not spans:
+        return None
+    rule = "pq-ca-p256" if ctx.ca else "pq-rsa-weak"
+    if ctx.interop:
+        return _hit(rule, i, body, note="fichier lié à un protocole tiers (JWT, WebAuthn…) : taille de clé à "
+                                        "vérifier avec chaque pair")
+    new = body
+    for a, b in sorted(spans, reverse=True):
+        new = new[:a] + str(RSA_MIN) + new[b:]
+    return _hit(rule, i, body, new)
+
+
+def _jwt(ctx, i, body):
+    """JWT signé ici en RS256 / ES256 / EdDSA : pour l'agent ; imposé par un tiers (GitHub…) : « suivi »."""
+    if JWT_VERIFY_RE.search(body):
+        return None
+    found = any(rx.search(body) for rx in JWT_SIGN_RES)
+    if not found and JWT_OPT_RE.search(body):
+        found = bool(JWT_SIGN_CTX_RE.search("".join(ctx.lines[max(0, i - 5):i + 6])))
+    if not found:
+        return None
+    if JWT_THIRD_RE.search("".join(ctx.lines[max(0, i - 10):i + 4])):
+        return _hit("pq-jwt-third", i, body, kind="watch", note="algorithme imposé par un tiers : suivi")
+    return _hit("pq-jwt-classic", i, body)
+
+
+def _cert_long(i, body):
+    """Certificat rcgen de plus de 398 jours : durée relative réécrite en 90 jours ; date fixe : pour l'agent."""
+    m = RS_DAYS_RE.search(body)
+    if m and int(m.group(2).replace("_", "")) > CERT_MAX_DAYS:
+        return _hit("crypto-cert-long", i, body, body[:m.start(2)] + str(CERT_DAYS) + body[m.end(2):])
+    m = YMD_RE.search(body)
+    if m:
+        try:
+            end = datetime.date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+        except ValueError:
+            return _hit("crypto-cert-long", i, body, note="date de fin illisible")
+        if (end - datetime.date.today()).days > CERT_MAX_DAYS:
+            return _hit("crypto-cert-long", i, body, note="date de fin fixe : durée à ramener à 90 jours au plus "
+                                                          "(émission et renouvellement automatiques)")
+    return None
 
 
 def _argon(ctx, i, body):
     """Argon2 sous 64 Mio : toutes les occurrences de la ligne ; seulement les appels qui sont bien Argon2 ;
     jamais de réécriture quand Argon2 dérive une clé de chiffrement (le changer rendrait les données illisibles)."""
-    spans, unsure = [], False
+    spans, unsure = [], None
     for m in ARGON_PARAMS_RE.finditer(body):
         prefix = m.group(1)
         if prefix and not prefix.lower().endswith("argon2::"):
@@ -316,23 +503,33 @@ def _argon(ctx, i, body):
         if int(m.group(3).replace("_", "")) >= 65536:
             continue
         if not prefix and not (ctx.argon_import and not ctx.other_params):
-            unsure = True                          # Params::new sans qualification : Argon2 probable, pas certain
+            # Params::new sans qualification : Argon2 probable, pas certain
+            unsure = "`Params::new` sans qualification : Argon2 probable, non attribuable avec certitude"
             continue
-        spans.append((m.start(3), m.end(3)))
+        spans.append((m.start(3), m.end(3), "65536"))
+    if ctx.ext == ".rs":
+        for m in ARGON_DEFAULT_RE.finditer(body):
+            if ARGON_VERIFY_RE.search(body) and not ARGON_HASH_RE.search(body):
+                continue                           # vérification : les paramètres viennent du hachage stocké
+            if ARGON_HASH_RE.search(body) and not ctx.kdf:
+                spans.append((m.start(), m.end(), ARGON_EXPLICIT))
+            else:
+                unsure = unsure or ("Argon2 utilisé comme dérivation de clé" if ctx.kdf else
+                                    "réglage par défaut d'Argon2 (19 Mio) : usage non certain sur cette ligne "
+                                    "(hachage de mot de passe ou dérivation de clé ?)")
     if unsure:
         # Jamais ignoré (un réglage faible non mesuré ne doit pas passer ✅) ; jamais réécrit : l'agent tranche.
-        return _hit("argon2-low-memory", i, body,
-                    note="`Params::new` sans qualification : Argon2 probable, non attribuable avec certitude")
+        return _hit("argon2-low-memory", i, body, note=unsure)
     for m in ARGON_COST_RE.finditer(body):
         if int(m.group(2).replace("_", "")) < 65536:
-            spans.append((m.start(2), m.end(2)))
+            spans.append((m.start(2), m.end(2), "65536"))
     if not spans:
         return None
     if ctx.kdf:
         return _hit("argon2-low-memory", i, body, note="Argon2 utilisé comme dérivation de clé")
     new = body
-    for a, b in sorted(spans, reverse=True):
-        new = new[:a] + "65536" + new[b:]
+    for a, b, repl in sorted(spans, reverse=True):
+        new = new[:a] + repl + new[b:]
     return _hit("argon2-low-memory", i, body, new)
 
 
@@ -427,8 +624,8 @@ def outside(root, p):
 
 
 def plan(root, walk, code_ext, compat=False):
-    """Parcourt la cible : (réécritures par fichier, constats manuels, gardés, serveur TLS ?, tiers, liens)."""
-    files, manual, kept, tls_server, third, links = {}, [], [], False, [], []
+    """Parcourt la cible : (réécritures par fichier, constats manuels, gardés, serveur TLS ?, tiers, liens, suivis)."""
+    files, manual, kept, tls_server, third, links, watch = {}, [], [], False, [], [], []
     root = Path(root)
     for p in walk(root):
         rel = p.relative_to(root).as_posix()
@@ -458,6 +655,8 @@ def plan(root, walk, code_ext, compat=False):
             entry = {"path": rel, "line": h["idx"] + 1, "rule": h["rule"], "before": h["line"].strip()}
             if h["kind"] == "kept":
                 kept.append({**entry, "note": h["note"]})
+            elif h["kind"] == "watch":
+                watch.append({**entry, "note": h["note"]})
             elif h["kind"] == "auto" and not unreadable:
                 auto.append(h)
             else:
@@ -465,7 +664,7 @@ def plan(root, walk, code_ext, compat=False):
                                else h["note"] or "ligne ambiguë : pas de réécriture mécanique sûre"})
         if auto:
             files[rel] = (p, lines, auto)
-    return files, manual, kept, tls_server, third, links
+    return files, manual, kept, tls_server, third, links, watch
 
 
 def apply_file(lines, hits):
@@ -645,9 +844,50 @@ ITEMS = {
         "une restauration complète réussie sur une machine vierge",
         "sans objet (ajout)"),
 }
+ITEMS.update({
+    "rsa-pq": (
+        "Clés RSA : 3072 bits en attendant, puis ML-DSA ou hybride",
+        ["Refaire en 3072 bits au moins les clés RSA déjà émises, puis les distribuer (la réécriture ne touche "
+         "que la génération : une clé existante n'est jamais modifiée)",
+         "Passer en ML-DSA, ou en hybride (classique + ML-DSA), dès que la bibliothèque du projet le permet ; noter "
+         "le choix dans `.agents/memory/decisions.md`",
+         "Si un pair externe impose une autre taille : revenir à la ligne d'origine (sauvegarde) et le noter dans "
+         "`decisions.md`"],
+        "un test génère une clé et vérifie sa taille (3072 bits au moins), et les tests avec chaque pair passent",
+        "restaurer la ligne depuis `docs/security/migration-pq/sauvegarde/`"),
+    "rsa-chiffrement": (
+        "Chiffrement RSA PKCS#1 v1.5 ou brut : le remplacer",
+        ["Échange avec un pair : ML-KEM hybride (X25519MLKEM768) à la place du chiffrement RSA",
+         "Même programme qui chiffre et déchiffre : AEAD symétrique 256 bits (XChaCha20-Poly1305 / AES-256-GCM), "
+         "octet de version",
+         "Migrer les données déjà chiffrées (déchiffrer avec l'ancienne clé, rechiffrer), puis retirer l'ancien "
+         "code"],
+        "un test chiffre puis déchiffre avec le nouveau format, un test relit une ancienne donnée et la réécrit, et "
+        "le scan ne signale plus `pq-rsa-encrypt`",
+        "restaurer le fichier depuis git ; garder l'ancienne clé le temps de migrer les données"),
+    "jwt-pq": (
+        "JWT émis par l'application : sortir de RS256 / ES256 / EdDSA",
+        ["Premier choix : sessions serveur, ou jetons opaques aléatoires de 256 bits gardés côté serveur (déjà "
+         "sûrs face au quantique)",
+         "Sinon, en attendant : RS384 avec une clé de 3072 bits au moins, ou ES384",
+         "Puis ML-DSA dès qu'un format JWT post-quantique est disponible dans la bibliothèque (noté dans "
+         "`decisions.md`)",
+         "Un JWT imposé par un tiers (ex. GitHub, RS256) n'est pas concerné : il reste « suivi »"],
+        "un test émet un jeton avec le nouveau format et refuse un jeton RS256 / ES256 / EdDSA ; le scan ne "
+        "signale plus `pq-jwt-classic`",
+        "restaurer le fichier depuis git ; les jetons déjà émis expirent d'eux-mêmes (durée courte)"),
+    "certificats-courts": (
+        "Certificats courts : 90 jours au plus, renouvelés automatiquement",
+        ["Renouvellement automatique (ACME ou tâche planifiée) bien avant la date de fin ; viser 47 jours",
+         "Nouvelle clé à chaque renouvellement (rotation des clés)",
+         "Alerte quand un certificat approche de sa date de fin"],
+        "un test émet un certificat et vérifie sa durée (90 jours au plus) ; un renouvellement à blanc réussit",
+        "restaurer la ligne depuis la sauvegarde (un certificat déjà émis reste valable jusqu'à sa date)"),
+})
 BACKEND_ITEMS = ("rotation-secrets", "verrouillage", "leurres", "sauvegardes-hors-ligne")
 RULE_ITEM = {"pq-asym-at-rest": "coffre-aead", "pq-sign-classic": "double-signature", "pq-ca-p256": "pki-courte",
-             "pq-long-ca": "pki-courte"}
+             "pq-long-ca": "pki-courte", "pq-rsa-weak": "rsa-pq", "pq-rsa-encrypt": "rsa-chiffrement",
+             "pq-jwt-classic": "jwt-pq", "crypto-cert-long": "certificats-courts"}
 ITEM_RE = re.compile(r"^- \[( |x|X)\] \*\*([a-z0-9][a-z0-9-]*)\*\*")
 
 
@@ -809,6 +1049,8 @@ def render_report(old, date, version, opts, rewrites, manual, kept, ids, ambiguo
               "`ml-dsa`, `chacha20poly1305`) sont ajoutées au projet par l'agent : vérifier la version courante et "
               "les failles (`cargo audit` / `npm audit`), puis noter le choix dans `.agents/memory/decisions.md`.", "",
               "## Hors de contrôle (suivi, non appliqué)", "",
+              *[f"- `{w['path']}:{w['line']}` [{w['rule']}] : suivi, imposé par un tiers — `{_cell(w['before'])}`"
+                for w in extra.get("watch", [])],
               "- JWT imposés par un tiers (ex. RS256 de GitHub).",
               "- Algorithmes des clés WebAuthn des utilisateurs.",
               "- Date à laquelle les autorités publiques émettront des certificats ML-DSA ou en arbre de Merkle (MTC) : "
@@ -848,7 +1090,7 @@ def migrate(target, opts, walk, code_ext, guard, version):
     if not root.is_dir():
         return 1, {"error": f"Dossier introuvable : {root}"}
     export = guard(root)
-    files, manual, kept, tls_server, third, links = plan(root, walk, code_ext, opts["compat"])
+    files, manual, kept, tls_server, third, links, watch = plan(root, walk, code_ext, opts["compat"])
     rewrites = []
     new_content = {}
     for rel, (p, lines, hits) in files.items():
@@ -860,7 +1102,8 @@ def migrate(target, opts, walk, code_ext, guard, version):
         if changes:
             new_content[rel] = (p, "".join(out))
     result = {"root": str(root), "rewrites": rewrites, "manual": manual, "kept": kept, "dry_run": opts["dry_run"],
-              "compat_tls12": opts["compat"], "export": export, "third_party": third, "links": links}
+              "compat_tls12": opts["compat"], "export": export, "third_party": third, "links": links,
+              "watch": watch}
     if export and not opts["dry_run"]:
         result["message"] = ("export de design brut détecté : la source n'est jamais modifiée. Migrer dans la copie "
                              "rangée (étape 5 de Kosmos), puis relancer `migrate-pq` sur cette copie. Rien n'a été "
@@ -897,7 +1140,7 @@ def migrate(target, opts, walk, code_ext, guard, version):
     old = report.read_text(encoding="utf-8") if report.is_file() else ""
     date = time.strftime("%Y-%m-%d")
     text, open_ids = render_report(old, date, version, opts, rewrites, manual, kept, ids, ambiguous, backend,
-                                   {"third": third, "links": links, "dated": dated})
+                                   {"third": third, "links": links, "dated": dated, "watch": watch})
     report.parent.mkdir(parents=True, exist_ok=True)
     report.write_text(text, encoding="utf-8", newline="\n")
     result["report"] = str(report)

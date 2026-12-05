@@ -169,8 +169,17 @@ python "$SKILL/scripts/security_check.py" requirements --intent <intention[,back
 - `foundations` : la base est-elle saine ? ✅ / ⚠️ / ❌ pour les bibliothèques CDN ou copiées anciennes, les dépendances et leurs scripts d'installation, le code caché ou obfusqué, les fichiers étrangers (`.php`, `.exe`…), les caractères Unicode invisibles (Trojan Source), les consignes cachées pour IA, les secrets et les motifs à ne pas reproduire au portage. Met à jour la ligne Fondations de l'acte de naissance et « Base vérifiée le … » dans `etat.md`. `--run-audits` lance `npm audit` / `cargo audit` / `osv-scanner` s'ils sont installés (demander avant : accès réseau), sinon ils sont listés à lancer ; `--strict` sort en erreur s'il reste un ❌. Chaque ❌ → `problemes.md` ; **aucune tâche backend tant qu'un ❌ est ouvert**.
 - `deps` (aussi lancé par `foundations`) : inventaire de **tout** ce que le projet utilise — paquets npm / PyPI / crates / Composer / Go / RubyGems / pub (manifestes et lockfiles), bibliothèques CDN, runtimes (PHP, Node, Python, Ruby, Go via `composer.json`, `engines`, `.nvmrc`, `Dockerfile`…), frameworks et API externes appelées dans le code. **Demander l'accord de l'utilisateur avant `--online`** (seuls des noms et versions de paquets publics sont envoyés à OSV.dev, aux registres et à endoflife.date). En ligne : failles connues par version (CVE, gravité, **ce qu'elles touchent** — fonctions, CWE — et **version corrigée**), dernière version stable, historique des failles, dépréciations, fin de support. Une faille **sans correctif** ou un paquet malveillant → ❌ : choisir l'alternative proposée ou isoler la partie touchée. Ensuite, pour chaque ligne de la section « À vérifier sur le web » de `dependances.md`, **chercher sur le web** (avis de sécurité officiels, changelog, historique — ex. failles PHP passées) et noter la conclusion dans `.agents/memory/decisions.md`. Hors ligne, tout est marqué « non vérifié » : ne jamais conclure qu'une dépendance est saine sans `--online` ou recherche web.
 - `scan` : candidats seulement (`candidate` / `needs_validation`, CWE + ASVS + correctif minimal), jamais de sévérité. Trier chaque entrée (faux positif / à corriger / maquette seulement) dans `docs/security/baseline.md`. Secrets toujours masqués.
-- `requirements` : checklist par stack + exigences déduites des écrans + endpoints à protéger, à intégrer au plan.
-- **Post-quantique, appliqué par défaut** : dès qu'un constat `pq-*` ou `argon2-low-memory` sort, lancer
+- `requirements` : avec un backend, commence par le **socle de sécurité**, une liste d'exécution en 6 blocs
+  (authentification, données, code et API, chaîne et infrastructure, journalisation, exploitation et conformité),
+  écrite dans `docs/security/exigences.md`. L'agent l'implémente à la **première tâche backend** (c'est elle), teste et
+  coche chaque point avec la preuve ; `foundations` met ❌ tant qu'un point reste ouvert ou coché sans preuve, et ❌ si
+  un backend n'a pas ce fichier. Les points qui dépendent du déploiement (WAF, segmentation, en-têtes servis,
+  sauvegardes, SSH) restent `needs_validation`. Suivent la checklist par stack, la section post-quantique et
+  cryptographie, les exigences déduites des écrans et les endpoints à protéger. Identifiants ASVS 5.0.0, l'ancien
+  entre parenthèses.
+- **Post-quantique et cryptographie, appliqués par défaut** : dès qu'un constat `pq-*`, `crypto-*` ou
+  `argon2-low-memory` sort (RSA < 3072, chiffrement RSA, JWT émis en RS256/ES256/EdDSA, TLS 1.0/1.1, certificats
+  longs…), lancer
   `python "$SKILL/scripts/security_check.py" migrate-pq "<cible>"` (écrit par défaut, sauvegarde d'abord ; sur un
   export brut, refus : migrer dans la copie rangée ; `--compat-tls12` seulement si l'utilisateur garde TLS 1.2).
   Puis exécuter **tout de suite** la liste d'exécution de `docs/security/migration-pq.md` : implémenter, tester,

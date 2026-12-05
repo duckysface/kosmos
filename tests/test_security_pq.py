@@ -525,5 +525,319 @@ class FoundationsTest(MigrateBase):
         self.assertIn("compat-tls12", " ".join(data["items"]["⚠️"]))
 
 
+
+# --- Tâche 8 : RSA, JWT, famille « crypto », socle de sécurité (fragments assemblés, voir l'en-tête)
+RSA_K = "rsa" + ":"
+RSA_PRIV = "RsaPrivate" + "Key::new"
+PKCS_ENC = "Pkcs1v15" + "Encrypt"
+PKCS_PAD = "RSA_PKCS1" + "_PADDING"
+ALG_RS = "RS" + "256"
+ALG_ES = "ES" + "256"
+MODLEN = "modulus" + "Length"
+ARGON_DEF = "Argon2::" + "default()"
+GO_TLS10 = "tls.Version" + "TLS10"
+PY_TLS11 = "ssl.TLSVersion." + "TLSv1_1"
+NOT_AFTER = "not_" + "after"
+SOCLE_BLOCKS = ("Authentification", "Données", "Code et API", "Chaîne et infrastructure", "Journalisation")
+
+
+class CryptoRulesTest(Base):
+    def test_rsa_weak(self):
+        self.assertTrue(self.has("pq-rsa-weak", "gen.sh", f"openssl req -newkey {RSA_K}2048 -nodes -keyout k.pem\n"))
+        self.assertTrue(self.has("pq-rsa-weak", "gen2.sh", f"openssl genpkey -algorithm RSA -newkey {RSA_K}1024\n"))
+        self.assertTrue(self.has("pq-rsa-weak", "src/key.rs", f"let k = {RSA_PRIV}(&mut rng, 2048)?;\n"))
+        self.assertTrue(self.has("pq-rsa-weak", "key.js",
+                                 f"generateKeyPair('rsa', {{ {MODLEN}: 2048 }}, cb);\n"))
+        self.assertTrue(self.has("pq-rsa-weak", "Key.cs", "var rsa = RSA.Create();\nrsa.Key" "Size = 2048;\n"))
+        self.assertFalse(self.has("pq-rsa-weak", "gen.sh", f"openssl req -newkey {RSA_K}3072 -nodes -keyout k.pem\n"))
+        self.assertFalse(self.has("pq-rsa-weak", "src/key.rs", f"let k = {RSA_PRIV}(&mut rng, 4096)?;\n"))
+        # une taille lue ou contrôlée (clé existante) n'est pas une génération
+        self.assertFalse(self.has("pq-rsa-weak", "src/check.rs", "if key.size() * 8 < 2048 { return Err(e); }\n"))
+
+    def test_rsa_ca_is_ca_rule(self):
+        ca = f"openssl req -x509 -newkey {RSA_K}2048 -days 365 -keyout ca.key -out ca.crt\n"
+        self.assertTrue(self.has("pq-ca-p256", "make-ca.sh", ca))
+        self.assertFalse(self.has("pq-rsa-weak", "make-ca2.sh", ca))
+
+    def test_rsa_encrypt(self):
+        self.assertTrue(self.has("pq-rsa-encrypt", "src/box.rs", f"let c = pk.encrypt(&mut rng, {PKCS_ENC}, &m)?;\n"))
+        self.assertTrue(self.has("pq-rsa-encrypt", "box.js",
+                                 f"crypto.publicEncrypt({{ key, padding: crypto.constants.{PKCS_PAD} }}, buf);\n"))
+        self.assertFalse(self.has("pq-rsa-encrypt", "src/box.rs",
+                                  "let c = pk.encrypt(&mut rng, Oaep::new::<Sha256>(), &m)?;\n"))
+
+    def test_jwt_classic_only_when_signed_by_the_app(self):
+        self.assertTrue(self.has("pq-jwt-classic", "auth.js",
+                                 f"const t = jwt.sign(claims, key, {{ algorithm: '{ALG_RS}', expiresIn: '10m' }});\n"))
+        self.assertTrue(self.has("pq-jwt-classic", "src/token.rs",
+                                 f"let t = encode(&Header::new(Algorithm::{ALG_ES}), &c, &k)?;\n"))
+        self.assertTrue(self.has("pq-jwt-classic", "opts.js",
+                                 f"const opts = {{ algorithm: '{ALG_ES}', expiresIn: '5m' }};\n"
+                                 "const t = jwt.sign(claims, key, opts);\n"))
+        self.assertTrue(self.has("pq-jwt-classic", "token.py",
+                                 'tok = jwt.encode(payload, key, algorithm="Ed' 'DSA")\n'))
+        gh = (f"// webhook GitHub : vérification du jeton\n"
+              f"const c = jwt.verify(token, githubKey, {{ algorithms: ['{ALG_RS}'] }});\n")
+        self.assertFalse(self.has("pq-jwt-classic", "github.js", gh))
+        self.assertFalse(self.has("pq-jwt-classic", "src/check.rs",
+                                  f"let v = Validation::new(Algorithm::{ALG_RS});\n"))
+
+    def test_jwt_imposed_by_a_third_party_is_followed_not_blocking(self):
+        app = (f"// jeton de l'application GitHub (RS256 imposé par GitHub)\n"
+               f"let t = encode(&Header::new(Algorithm::{ALG_RS}), &claims, &github_app_key)?;\n")
+        write(self.root, "src/github_app.rs", app)
+        found = {f["rule"]: f["status"] for f in SEC.collect(self.root) if f["path"] == "src/github_app.rs"}
+        self.assertNotIn("pq-jwt-classic", found)
+        self.assertEqual(found.get("pq-jwt-third"), "needs_validation")
+
+    def test_argon2_default_detected(self):
+        line = f"let h = {ARGON_DEF}.hash_password(pw.as_bytes(), &salt)?;\n"
+        self.assertTrue(self.has("argon2-low-memory", "src/auth.rs", f"use {ARGON}::Argon2;\n" + line))
+
+    def test_tls_old(self):
+        self.assertTrue(self.has("crypto-tls-old", "server.go", f"c := tls.Config{{{MINV}: {GO_TLS10}}}\n"))
+        self.assertTrue(self.has("crypto-tls-old", "srv.py", f"ctx.minimum_version = {PY_TLS11}\n"))
+        self.assertTrue(self.has("crypto-tls-old", "src/tls.rs",
+                                 "b.set_min_proto_version(Some(SslVersion::" "TLS1))?;\n"))
+        self.assertTrue(self.has("crypto-tls-old", "nginx.conf", f"{PROTOS} TLSv1 TLSv1.1 TLSv1.2;\n"))
+        self.assertFalse(self.has("crypto-tls-old", "nginx.conf", f"{PROTOS} TLSv1.2 TLSv1.3;\n"))
+        self.assertFalse(self.has("crypto-tls-old", "srv.py", "ctx.minimum_version = ssl.TLSVersion." "TLSv1_3\n"))
+
+    def test_rcgen_long_validity(self):
+        self.assertTrue(self.has("crypto-cert-long", "src/cert.rs",
+                                 f"p.{NOT_AFTER} = now + time::Duration::days(825);\n"))
+        self.assertFalse(self.has("crypto-cert-long", "src/cert.rs",
+                                  f"p.{NOT_AFTER} = now + time::Duration::days(90);\n"))
+        self.assertTrue(self.has("crypto-cert-long", "src/cert2.rs",
+                                 f"p.{NOT_AFTER} = rcgen::date_time_ymd(2099, 1, 1);\n"))
+
+    def test_kosmos_itself_has_no_crypto_candidate(self):
+        found = [f for f in SEC.collect(SKILL) if f["rule"].startswith("crypto-") or f["rule"] == "pq-jwt-third"]
+        self.assertEqual(found, [], found[:5])
+
+
+class CryptoMigrateTest(MigrateBase):
+    def test_rsa_rewritten_to_3072_and_agent_items(self):
+        write(self.root, "gen.sh", f"openssl req -newkey {RSA_K}2048 -nodes -keyout k.pem -out k.csr\n")
+        write(self.root, "src/key.rs", f"let k = {RSA_PRIV}(&mut rng, 2048)?;\n")
+        write(self.root, "key.js", f"generateKeyPair('rsa', {{ {MODLEN}: 2048 }}, cb);\n")
+        write(self.root, "make-ca.sh", f"openssl req -x509 -newkey {RSA_K}2048 -days 365 -keyout ca.key -out ca.crt\n")
+        write(self.root, "src/check.rs", "if key.size() * 8 < 2048 { return Err(e); }\n")
+        enc = f"let c = pk.encrypt(&mut rng, {PKCS_ENC}, &m)?;\n"
+        write(self.root, "src/box.rs", enc)
+        jw = f"const t = jwt.sign(claims, key, {{ algorithm: '{ALG_RS}' }});\n"
+        write(self.root, "auth.js", jw)
+        r, data = self.migrate()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn(f"{RSA_K}3072", self.read("gen.sh"))
+        self.assertIn(f"{RSA_PRIV}(&mut rng, 3072)", self.read("src/key.rs"))
+        self.assertIn(f"{MODLEN}: 3072", self.read("key.js"))
+        self.assertIn(f"{RSA_K}3072", self.read("make-ca.sh"))
+        self.assertEqual(self.read("src/check.rs"), "if key.size() * 8 < 2048 { return Err(e); }\n")
+        self.assertEqual(self.read("src/box.rs"), enc)               # jamais réécrit : agent
+        self.assertEqual(self.read("auth.js"), jw)
+        manual = {(m["path"], m["rule"]) for m in data["manual"]}
+        self.assertIn(("src/box.rs", "pq-rsa-encrypt"), manual)
+        self.assertIn(("auth.js", "pq-jwt-classic"), manual)
+        report = self.read("docs/security/migration-pq.md")
+        for iid in ("rsa-pq", "rsa-chiffrement", "jwt-pq", "pki-courte"):
+            self.assertIn(f"**{iid}**", report)
+        _, data2 = self.migrate()
+        self.assertEqual(data2["rewrites"], [])
+
+    def test_jwt_third_party_listed_as_followed(self):
+        app = (f"// jeton de l'application GitHub\n"
+               f"let t = encode(&Header::new(Algorithm::{ALG_RS}), &claims, &github_app_key)?;\n")
+        write(self.root, "src/github_app.rs", app)
+        _, data = self.migrate()
+        self.assertEqual(self.read("src/github_app.rs"), app)
+        self.assertNotIn("src/github_app.rs", {m["path"] for m in data["manual"]})
+        suivi = self.read("docs/security/migration-pq.md").split("## Hors de contrôle", 1)[1]
+        self.assertIn("src/github_app.rs:2", suivi)
+
+    def test_rsa_in_interop_file_is_ambiguous(self):
+        text = f"// clé de signature des JWT\nlet k = {RSA_PRIV}(&mut rng, 2048)?;\n"
+        write(self.root, "src/jwt_key.rs", text)
+        _, data = self.migrate()
+        self.assertEqual(self.read("src/jwt_key.rs"), text)
+        self.assertIn(("src/jwt_key.rs", "pq-rsa-weak"), {(m["path"], m["rule"]) for m in data["manual"]})
+
+    def test_argon2_default_rewritten_only_when_certain(self):
+        sure = f"use {ARGON}::Argon2;\nlet h = {ARGON_DEF}.hash_password(pw.as_bytes(), &salt)?;\n"
+        unsure = f"use {ARGON}::Argon2;\nlet a = {ARGON_DEF};\n"
+        kdf = (f"use {ARGON}::Argon2;\n{ARGON_DEF}.hash_password_into(pw, salt, &mut key)?;\n"
+               "let c = XChaCha20Poly1305::new(&key);\n")
+        write(self.root, "src/auth.rs", sure)
+        write(self.root, "src/maybe.rs", unsure)
+        write(self.root, "src/vault.rs", kdf)
+        _, data = self.migrate()
+        auth = self.read("src/auth.rs")
+        self.assertNotIn(ARGON_DEF, auth)
+        self.assertIn("65536", auth)
+        self.assertIn("Argon2id", auth)
+        self.assertEqual(self.read("src/maybe.rs"), unsure)
+        self.assertEqual(self.read("src/vault.rs"), kdf)
+        manual = {m["path"] for m in data["manual"] if m["rule"] == "argon2-low-memory"}
+        self.assertEqual(manual, {"src/maybe.rs", "src/vault.rs"})
+        _, data2 = self.migrate()
+        self.assertEqual(data2["rewrites"], [])
+
+    def test_tls_old_goes_to_13_and_compat_never_keeps_10(self):
+        write(self.root, "server.go", f"package main\nvar c = tls.Config{{{MINV}: {GO_TLS10}}}\n")
+        write(self.root, "srv.py", f"ctx.minimum_version = {PY_TLS11}\n")
+        self.migrate()
+        self.assertIn("tls.VersionTLS13", self.read("server.go"))
+        self.assertIn("ssl.TLSVersion.TLSv1_3", self.read("srv.py"))
+        other = self.tmp / "compat"
+        write(other, "server.go", f"package main\nvar c = tls.Config{{{MINV}: {GO_TLS10}}}\n")
+        self.migrate("--compat-tls12", root=other)
+        self.assertIn("tls.VersionTLS12", (other / "server.go").read_text(encoding="utf-8"))
+
+    def test_rsa_ca_with_long_lifetime_both_rewritten(self):
+        write(self.root, "make-ca.sh", f"openssl req -x509 -newkey {RSA_K}2048 -days 36" "50 -keyout ca.key -out ca.crt\n")
+        self.migrate()
+        sh = self.read("make-ca.sh")
+        self.assertIn(f"{RSA_K}3072", sh)
+        self.assertIn("-days 365 ", sh)
+        self.assertIn("migration-pq.md", sh)
+
+    def test_rcgen_validity_shortened(self):
+        write(self.root, "src/cert.rs", f"p.{NOT_AFTER} = now + time::Duration::days(825);\n")
+        _, data = self.migrate()
+        self.assertIn("Duration::days(90)", self.read("src/cert.rs"))
+        self.assertIn("**certificats-courts**", self.read("docs/security/migration-pq.md"))
+
+
+class SocleRequirementsTest(Base):
+    def requirements(self, intent):
+        out = self.tmp / f"exigences-{intent}.md"
+        r = run([SECURITY, "requirements", "--intent", intent, "--out", out])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return out.read_text(encoding="utf-8")
+
+    def test_dashboard_has_the_five_blocks_and_tls13(self):
+        text = self.requirements("dashboard")
+        for block in SOCLE_BLOCKS:
+            self.assertIn(f"### {block}", text)
+        self.assertIn("TLS 1.3", text)
+        self.assertNotIn("TLS 1.2+", text)
+        self.assertIn("liste d'exécution", text.lower())
+        self.assertIn("**auth-mfa**", text)
+        self.assertIn("Preuve", text)
+        self.assertIn("needs_validation", text)          # WAF, en-têtes servis, segmentation
+
+    def test_backend_has_operations_and_72h(self):
+        text = self.requirements("backend")
+        self.assertIn("Exploitation et conformité", text)
+        self.assertIn("72 h", text)
+        self.assertIn("ssh-mldsa44-ed25519", text)
+        self.assertIn("RSA", text)                          # famille crypto
+        self.assertIn("90 jours", text)
+
+    def test_no_duplicate_items(self):
+        text = self.requirements("dashboard")
+        items = [x.split("—")[0].strip() for x in text.splitlines() if x.startswith("- [ ] ")]
+        self.assertEqual(len(items), len(set(items)), [x for x in items if items.count(x) > 1])
+        self.assertEqual(text.count("Argon2id"), 1)
+        self.assertEqual(text.count("72 h"), 1)
+
+    def test_asvs_5_ids_with_old_id_in_parentheses(self):
+        text = self.requirements("dashboard")
+        self.assertIn("ASVS 5.0.0", text)
+        self.assertIn("V11.4.2 (4.0.3 : V2.4.1)", text)
+        for folder in ("scripts", "references"):
+            for f in (SKILL / folder).iterdir():
+                if f.suffix not in (".py", ".md"):
+                    continue
+                body = f.read_text(encoding="utf-8")
+                for i in [i for i in range(len(body)) if body.startswith("4.0.3", i)]:
+                    self.assertEqual(body[i - 1:i], "(", f"{f.name} : « 4.0.3 » seul près de « {body[i-30:i+20]} »")
+
+    def test_rerun_keeps_ticked_items_and_their_proof(self):
+        out = self.tmp / "exigences.md"
+        run([SECURITY, "requirements", "--intent", "backend", "--out", out])
+        text = out.read_text(encoding="utf-8")
+        block = text.split("- [ ] **auth-mfa**", 1)[1].split("\n- [ ] ", 1)[0]
+        done = block.replace("à remplir par l'agent", "cargo test mfa → 3 tests ok")
+        out.write_text(text.replace("- [ ] **auth-mfa**" + block, "- [x] **auth-mfa**" + done), encoding="utf-8")
+        run([SECURITY, "requirements", "--intent", "backend", "--out", out])
+        again = out.read_text(encoding="utf-8")
+        self.assertIn("- [x] **auth-mfa**", again)
+        self.assertIn("cargo test mfa → 3 tests ok", again)
+        self.assertIn("- [ ] **auth-sessions**", again)
+
+    def test_no_socle_for_pure_mobile(self):
+        r = run([SECURITY, "requirements", "--intent", "ios"])
+        self.assertNotIn("Socle de sécurité", r.stdout)
+
+
+class SocleFoundationsTest(MigrateBase):
+    def backend(self):
+        write(self.root, "Cargo.toml", '[package]\nname = "api"\n\n[dependencies]\naxum = "0.8"\n')
+        write(self.root, "Cargo.lock", "# lock\n")
+
+    def foundations(self):
+        r = run([SECURITY, "foundations", self.root, "--json"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return json.loads(r.stdout)
+
+    def exigences(self):
+        r = run([SECURITY, "requirements", "--intent", "backend", "--out",
+                 self.root / "docs" / "security" / "exigences.md"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return self.root / "docs" / "security" / "exigences.md"
+
+    def test_backend_without_socle_is_blocking(self):
+        self.backend()
+        block = " ".join(self.foundations()["items"]["❌"])
+        self.assertIn("socle", block.lower())
+        self.assertIn("requirements", block)
+
+    def test_open_item_blocks_and_checked_with_proof_clears(self):
+        self.backend()
+        path = self.exigences()
+        data = self.foundations()
+        block = " ".join(data["items"]["❌"])
+        self.assertIn("auth-mfa", block)
+        self.assertNotIn("chaine-waf", block)                     # dépend du déploiement : jamais ❌, jamais ✅
+        self.assertNotIn("socle", " ".join(data["items"]["✅"]).lower())
+        text = path.read_text(encoding="utf-8")
+        lines, out, deploy = text.splitlines(), [], False
+        for line in lines:
+            if line.startswith("- [ ] **"):
+                deploy = "needs_validation" in line
+                if not deploy:
+                    line = line.replace("- [ ] ", "- [x] ", 1)
+            elif line.startswith("  - Preuve") and not deploy:
+                line = "  - Preuve (commande de test et résultat) : cargo test socle → ok"
+            out.append(line)
+        path.write_text("\n".join(out) + "\n", encoding="utf-8")
+        data = self.foundations()
+        self.assertEqual([t for t in data["items"]["❌"] if "socle" in t.lower()], [])
+        self.assertNotIn("socle", " ".join(data["items"]["✅"]).lower())   # points de déploiement non vérifiés
+
+    def test_checked_without_proof_is_blocking(self):
+        self.backend()
+        path = self.exigences()
+        text = path.read_text(encoding="utf-8").replace("- [ ] **auth-mfa**", "- [x] **auth-mfa**", 1)
+        path.write_text(text, encoding="utf-8")
+        block = " ".join(self.foundations()["items"]["❌"])
+        self.assertIn("auth-mfa", block)
+        self.assertIn("preuve", block.lower())
+
+    def test_no_backend_no_socle_block_and_no_false_ok(self):
+        write(self.root, "index.html", "<html><body>ok</body></html>\n")
+        data = self.foundations()
+        self.assertEqual([t for t in data["items"]["❌"] if "socle" in t.lower()], [])
+        self.assertNotIn("socle", " ".join(data["items"]["✅"]).lower())
+
+
+class ChromeVerifiedTest(unittest.TestCase):
+    def test_chrome_post_cited_and_no_longer_unverified(self):
+        doc = (SKILL / "references" / "post-quantique.md").read_text(encoding="utf-8")
+        self.assertIn("blog.google/security/keeping-https-connections-safe-in-chrome", doc)
+        self.assertNotIn("non vérifié directement", doc)
+        self.assertNotIn("non vérifiée directement", (SKILL / "scripts" / "pq_check.py").read_text(encoding="utf-8"))
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
