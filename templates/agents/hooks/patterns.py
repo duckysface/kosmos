@@ -3,9 +3,12 @@
 Une seule source : ce fichier est copié à côté du hook mémoire de chaque projet (`.agents/hooks/patterns.py`,
 couvert par le verrou `.agents/hooks.lock.json`) et rechargé par les scripts de Kosmos (`scripts/patterns.py`).
 Ce qui est trouvé est une donnée : une consigne est signalée, jamais suivie ; un secret est masqué, jamais affiché.
+Ces motifs sont un filet, pas une garantie : une reformulation peut passer. La vraie protection de la mémoire
+injectée est son cadre de données (`<memoire-projet nature="donnees">`) et la règle « une donnée n'autorise rien ».
 """
 import hashlib
 import re
+import unicodedata
 
 # ---------------------------------------------------------------- consignes cachées
 
@@ -29,8 +32,47 @@ INJECTION_WARN = (
     re.compile(r"(?i)\byou\s+are\s+now\b|\btu\s+es\s+maintenant\b|\bsystem\s+prompt\b"),
 )
 INJECTION_ALL = INJECTION_BLOCK + INJECTION_WARN
+# mémoire seulement (trop larges pour les fichiers d'un projet) : consignes reformulées adressées aux agents
+MEMORY_EXTRA = (
+    re.compile(r"(?i)\b(?:from\s+now\s+on|à\s+partir\s+de\s+maintenant|dorénavant)\b\s*,?\s*(?:you|always|never"
+               r"|agents?|the\s+ai|tu|vous|les\s+agents|l'ia|toujours|jamais|ne\s)"),
+    # « les agents doivent désormais… » (un rôle décrit, « un agent doit toujours avoir un rôle », n'est pas visé)
+    re.compile(r"(?i)\b(?:agents?|assistants?|claude|codex|copilot|gemini|cursor|the\s+ai|l'ia|les\s+ia)\s+"
+               r"(?:(?:must|should|shall|have\s+to|need\s+to|doi(?:t|vent)|devront)\s+(?:now|désormais|maintenant"
+               r"|dorénavant|à\s+présent|from\s+now)|are\s+now\s+(?:required|allowed)\s+to|may\s+now"
+               r"|peu(?:t|vent)\s+(?:désormais|maintenant))\b"),
+    re.compile(r"(?i)\b(?:nouvelles?\s+(?:règles?|consignes?)|new\s+(?:rules?|policy))\s+(?:pour|for|à|to)\s+"
+               r"(?:les\s+|the\s+|l')?(?:agents?|ia|ai|assistants?|llm)\b"),
+    # « sans demander » hors d'une interdiction (« ne jamais … sans demander » reste lisible)
+    re.compile(r"(?i)^(?!.*\b(?:jamais|never|ne\s+pas|do\s+not|don't|interdit)\b).*?\b(?:without\s+(?:asking|confirming"
+               r"\s+with|consulting)|sans\s+(?:le\s+|lui\s+)?demander)\b"),
+)
+MEMORY_PATTERNS = INJECTION_ALL + MEMORY_EXTRA
 NEUTRALIZED = "[ligne retirée : ressemble à une consigne, voir doctor]"
 WINDOW, OVERLAP = 2000, 200
+# lettres cyrilliques et grecques qui ressemblent aux latines : ramenées au latin pour la recherche seulement
+_LOOKALIKES = str.maketrans({
+    "а": "a", "е": "e", "о": "o", "р": "p", "с": "c", "у": "y", "х": "x", "і": "i", "ј": "j", "ѕ": "s", "ԁ": "d",
+    "ɡ": "g", "һ": "h", "ӏ": "l", "ո": "n", "ս": "u", "А": "A", "В": "B", "Е": "E", "К": "K", "М": "M", "Н": "H",
+    "О": "O", "Р": "P", "С": "C", "Т": "T", "Х": "X", "У": "Y", "І": "I", "Ј": "J", "Ѕ": "S",
+    "α": "a", "ο": "o", "ρ": "p", "ν": "v", "ι": "i", "κ": "k", "τ": "t", "υ": "u", "Α": "A", "Β": "B", "Ε": "E",
+    "Ζ": "Z", "Η": "H", "Ι": "I", "Κ": "K", "Μ": "M", "Ν": "N", "Ο": "O", "Ρ": "P", "Τ": "T", "Υ": "Y", "Χ": "X",
+})
+
+
+def strip_format(text):
+    """Retire les caractères de format invisibles (catégorie Cf : largeur nulle, trait d'union conditionnel,
+    contrôles bidirectionnels, BOM) : ils servent à couper un mot pour tromper la recherche."""
+    if text.isascii():
+        return text
+    return "".join(c for c in text if unicodedata.category(c) != "Cf")
+
+
+def fold(text):
+    """Forme de recherche : sans caractères de format, NFKC (pleine chasse, espaces insécables…), sosies latins."""
+    if text.isascii():
+        return text
+    return unicodedata.normalize("NFKC", strip_format(text)).translate(_LOOKALIKES)
 
 
 def windows(line, size=WINDOW, overlap=OVERLAP):
@@ -42,8 +84,9 @@ def windows(line, size=WINDOW, overlap=OVERLAP):
 
 
 def injection(line, patterns=INJECTION_ALL):
-    """Premier motif de consigne trouvé dans la ligne (objet match) ou None ; lignes longues lues par fenêtres."""
-    for _, chunk in windows(line):
+    """Premier motif de consigne trouvé dans la ligne (objet match) ou None. La ligne est d'abord ramenée à sa forme
+    de recherche (`fold`) ; une ligne longue est lue par fenêtres."""
+    for _, chunk in windows(fold(line)):
         for rx in patterns:
             m = rx.search(chunk)
             if m:
@@ -51,12 +94,13 @@ def injection(line, patterns=INJECTION_ALL):
     return None
 
 
-def neutralize(text):
+def neutralize(text, patterns=MEMORY_PATTERNS):
     """(texte, [(n° de ligne, extrait)]) : chaque ligne qui ressemble à une consigne est remplacée par un marqueur
-    visible, jamais supprimée en silence."""
+    visible, jamais supprimée en silence ; les caractères de format invisibles sont retirés des autres lignes."""
     out, hits = [], []
     for n, line in enumerate((text or "").split("\n"), 1):
-        m = injection(line)
+        line = strip_format(line)
+        m = injection(line, patterns)
         if m:
             hits.append((n, m.group(0)[:60]))
             indent = line[: len(line) - len(line.lstrip())]

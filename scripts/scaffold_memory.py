@@ -480,17 +480,18 @@ def merge_hooks(path, data, events, entry_for):
 
 def claude_entry(py):
     exe = f'"{py}"' if " " in py else py
-    cmd = f'{exe} "$CLAUDE_PROJECT_DIR/{HOOK_REL}" --agent claude'
+    # -I : ni le dossier du hook en tête de sys.path (un .agents/hooks/json.py y serait importé), ni PYTHON*
+    cmd = f'{exe} -I "$CLAUDE_PROJECT_DIR/{HOOK_REL}" --agent claude'
     return lambda ev: {"type": "command", "command": cmd, "timeout": 10 if ev in ("PreToolUse", "PostToolUse") else 30}
 
 
 def codex_entry(ev):
     # Codex lance les hooks dans le dossier de la session et ne fournit pas la racine du projet :
-    # git la donne. Ces chaînes ne doivent pas changer d'une version à l'autre, sinon Codex redemande la confiance.
+    # git la donne. Codex redemande la confiance quand ces chaînes changent (passage à `-I` en 3.1.0).
     return {
         "type": "command",
-        "command": f'python3 "$(git rev-parse --show-toplevel)/{HOOK_REL}" --agent codex',
-        "commandWindows": f"python {HOOK_REL} --agent codex",
+        "command": f'python3 -I "$(git rev-parse --show-toplevel)/{HOOK_REL}" --agent codex',
+        "commandWindows": f"python -I {HOOK_REL} --agent codex",
         "timeout": 10 if ev == "PostToolUse" else 30,
     }
 
@@ -612,7 +613,7 @@ def mirror_skills(project):
 
 
 def run_hook(project, py_exe, args, stdin=None):
-    return subprocess.run([py_exe, str(project / HOOK_REL), *args], input=stdin,
+    return subprocess.run([py_exe, "-I", str(project / HOOK_REL), *args], input=stdin,
                           capture_output=True, cwd=project, timeout=120)
 
 

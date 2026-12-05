@@ -48,13 +48,20 @@ HOOKS_LOCK_REL = ".agents/hooks.lock.json"
 MEMORY_REL = ".agents/memory"
 REFRESH = "`kosmos memory refresh-hook .`"
 # formes exactes écrites par scaffold_memory.py (Claude Code, Codex) : un hook qui « contient » memory_hook.py
-# ne suffit pas
+# ne suffit pas. `-I` (3.1.0) : le dossier du hook n'est pas mis en tête de sys.path, PYTHON* est ignoré.
 HOOK_CMD_RES = (
+    re.compile(r'^(?:"[^"]+"|\S+) -I "\$CLAUDE_PROJECT_DIR/\.agents/hooks/memory_hook\.py" --agent [a-z]+$'),
+    re.compile(r'^python3 -I "\$\(git rev-parse --show-toplevel\)/\.agents/hooks/memory_hook\.py" --agent codex$'),
+    re.compile(r"^python -I \.agents/hooks/memory_hook\.py --agent codex$"),
+)
+# formes d'avant 3.1.0 (sans -I) : reconnues, mais à remplacer
+OLD_HOOK_CMD_RES = (
     re.compile(r'^(?:"[^"]+"|\S+) "\$CLAUDE_PROJECT_DIR/\.agents/hooks/memory_hook\.py" --agent [a-z]+$'),
     re.compile(r'^python3 "\$\(git rev-parse --show-toplevel\)/\.agents/hooks/memory_hook\.py" --agent codex$'),
     re.compile(r"^python \.agents/hooks/memory_hook\.py --agent codex$"),
 )
 PY_EXE_RE = re.compile(r"(?i)^(?:python[\d.]*|py)(?:\.exe)?$")
+TPL_HOOKS = SKILL / "templates" / "agents" / "hooks"
 USER_AGENT = "kosmos (+https://github.com/duckysface/design-to-dev)"
 TIMEOUT, MAX_ARCHIVE, MAX_FILE = 60, 200 * 1024 * 1024, 4 * 1024 * 1024
 LOCK_REL = ".claude/security-kit.lock.json"
@@ -594,6 +601,7 @@ def scan_memory(root):
         pseudo.append((_Pseudo(rel), data.decode("utf-8", "replace")))
     f.check_unicode(rep, pseudo, None)
     f.check_injection(rep, pseudo, None)
+    f.check_memory_extra(rep, pseudo, None)
     return [(level, "memoire", text) for level in (BLOCK, WARN) for _, text in rep.items[level]]
 
 
@@ -629,15 +637,31 @@ def file_digest(path):
     return hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
 
 
+def kosmos_version():
+    try:
+        return json.loads((SKILL / "package.json").read_text(encoding="utf-8")).get("version", "dev")
+    except (OSError, ValueError, AttributeError):
+        return "dev"
+
+
+def template_digest(rel):
+    """Empreinte du modèle installé avec Kosmos pour un fichier de .agents/hooks/ (None si Kosmos n'en a pas)."""
+    name = rel[len(HOOKS_DIR) + 1:]
+    p = TPL_HOOKS / name
+    return file_digest(p) if "/" not in name and p.is_file() else None
+
+
 def hook_integrity(root):
-    """Empreintes de .agents/hooks/ comparées au verrou .agents/hooks.lock.json (écrit par scaffold_memory) :
-    ❌ si une empreinte diffère, si un fichier manque, ou si le verrou manque alors que le hook est déclaré."""
+    """Fichiers de .agents/hooks/ comparés au modèle de Kosmos installé, pas seulement au verrou du dépôt : le
+    verrou se modifie dans la même demande de fusion que le hook. ❌ si un fichier diffère du modèle, manque, ou
+    s'ajoute (le dossier du hook peut être lu au démarrage de Python) ; le verrou absent ou divergent est signalé."""
     hooks = root / HOOKS_DIR
     present = sorted(p.relative_to(root).as_posix() for p in hooks.rglob("*")
                      if p.is_file() and "__pycache__" not in p.parts) if hooks.is_dir() else []
     declared = any("memory_hook.py" in cmd for _, _, cmd in hook_commands(root))
     if not declared and not present:
         return []
+    version = kosmos_version()
     lock_path = root / HOOKS_LOCK_REL
     try:
         files = json.loads(lock_path.read_text(encoding="utf-8"))["files"] if lock_path.is_file() else None
@@ -653,30 +677,78 @@ def hook_integrity(root):
     if HOOK_REL not in files and (root / HOOK_REL).exists():
         items.append((BLOCK, "hook", f"`{HOOK_REL}` absent du verrou `{HOOKS_LOCK_REL}` — le relire, puis {REFRESH}"))
     for rel, want in sorted(files.items()):
-        p = root / rel
         if not isinstance(rel, str) or not safe_rel(rel) or not rel.startswith(HOOKS_DIR + "/"):
             items.append((BLOCK, "hook", f"`{HOOKS_LOCK_REL}` : chemin inattendu « {rel} » — {REFRESH}"))
-        elif not p.is_file():
+            continue
+        p = root / rel
+        tpl = template_digest(rel)
+        if not p.is_file():
             items.append((BLOCK, "hook", f"`{rel}` manquant (listé dans `{HOOKS_LOCK_REL}`) — {REFRESH}"))
-        elif file_digest(p) != want:
-            items.append((BLOCK, "hook", f"`{rel}` modifié depuis l'installation (empreinte différente de "
-                                         f"`{HOOKS_LOCK_REL}`) : il s'exécute à chaque action d'agent — comparer avec "
-                                         f"le modèle de Kosmos, puis {REFRESH} si la modification est voulue"))
+            continue
+        got = file_digest(p)
+        if tpl is None:
+            items.append((BLOCK, "hook", f"`{rel}` : fichier inconnu de Kosmos {version} (listé dans le verrou, qui "
+                                         f"est modifiable dans le dépôt) — le relire, puis {REFRESH}"))
+        elif got == tpl and want == tpl:
+            items.append((OK, "hook", f"`{rel}` : identique au modèle de Kosmos {version} (verrou conforme)"))
+        elif got == tpl:
+            items.append((WARN, "hook", f"`{rel}` : identique au modèle de Kosmos {version}, mais `{HOOKS_LOCK_REL}` "
+                                        f"porte une autre empreinte (verrou d'une autre version) — {REFRESH}"))
+        elif got == want:
+            items.append((BLOCK, "hook", f"`{rel}` : conforme au verrou mais différent du modèle de Kosmos {version} "
+                                         f"(le verrou est modifiable dans le dépôt) : il s'exécute à chaque action "
+                                         f"d'agent — le comparer au modèle, puis {REFRESH}"))
         else:
-            items.append((OK, "hook", f"`{rel}` : empreinte conforme au verrou `{HOOKS_LOCK_REL}`"))
+            items.append((BLOCK, "hook", f"`{rel}` modifié depuis l'installation (différent du modèle de Kosmos "
+                                         f"{version} et de `{HOOKS_LOCK_REL}`) : il s'exécute à chaque action d'agent "
+                                         f"— le comparer au modèle, puis {REFRESH}"))
     for rel in present:
         if rel not in files:
-            items.append((WARN, "hook", f"`{rel}` : fichier de `{HOOKS_DIR}/` non couvert par le verrou — vérifier "
-                                        "qu'aucun hook ne le lance"))
+            items.append((BLOCK, "hook", f"`{rel}` : fichier en trop dans `{HOOKS_DIR}/` (non couvert par le verrou) : "
+                                         "Python peut l'importer au lancement du hook — le supprimer après l'avoir "
+                                         f"relu, puis {REFRESH}"))
     return items
 
 
-def expected_hook(cmd):
-    """Vrai si la commande est exactement l'une de celles qu'écrit scaffold_memory (interpréteur Python compris)."""
-    if not any(rx.match(cmd.strip()) for rx in HOOK_CMD_RES):
+def _inside(path, root):
+    norm = lambda x: str(x).replace("\\", "/").rstrip("/").lower()
+    try:
+        r = norm(Path(root).resolve())
+    except OSError:
+        r = norm(root)
+    q = norm(path)
+    return q == r or q.startswith(r + "/")
+
+
+def hook_interpreter_ok(exe, root):
+    """Interpréteur accepté : `python`, `python3`, `py`… nu (cherché dans le PATH), ou chemin absolu hors du projet.
+    Refusé : chemin relatif, `./`, variable ($CLAUDE_PROJECT_DIR, %VAR%), substitution, chemin dans le projet."""
+    if any(c in exe for c in "$%`;&|<>"):
         return False
-    exe = cmd.strip().split('"')[1] if cmd.strip().startswith('"') else cmd.strip().split()[0]
-    return bool(PY_EXE_RE.match(Path(exe.replace("\\", "/")).name))
+    if "/" not in exe and "\\" not in exe:
+        return bool(PY_EXE_RE.match(exe))
+    if not (exe.startswith("/") or re.match(r"^[A-Za-z]:[\\/]", exe)) or ".." in re.split(r"[\\/]", exe):
+        return False
+    if not PY_EXE_RE.match(re.split(r"[\\/]", exe)[-1]):
+        return False
+    return root is None or not _inside(exe, root)
+
+
+def hook_form(cmd, root=None):
+    """'ok' : forme exacte écrite par scaffold_memory, interpréteur sûr ; 'ancienne' : forme d'avant 3.1.0 (sans
+    -I), interpréteur sûr ; None : autre commande."""
+    c = cmd.strip()
+    form = "ok" if any(rx.match(c) for rx in HOOK_CMD_RES) else \
+        "ancienne" if any(rx.match(c) for rx in OLD_HOOK_CMD_RES) else None
+    if form is None:
+        return None
+    exe = c.split('"')[1] if c.startswith('"') else c.split()[0]
+    return form if hook_interpreter_ok(exe, root) else None
+
+
+def expected_hook(cmd, root=None):
+    """Vrai si la commande est exactement l'une de celles qu'écrit scaffold_memory (interpréteur Python compris)."""
+    return hook_form(cmd, root) == "ok"
 
 
 def settings_checks(root, intact=False):
@@ -709,13 +781,20 @@ def settings_checks(root, intact=False):
                     level = WARN if re.search(r"(?i)\b(curl|wget|iwr|irm|invoke-webrequest|nc|ncat)\b|\|\s*(ba)?sh\b|"
                                               r"base64\s+-d", cmd) else OK
                     note = " — vérifier ce qu'il lance"
-                    if level == OK and not expected_hook(cmd):
+                    form = hook_form(cmd, root)
+                    if level == OK and form == "ancienne":
+                        level, note = WARN, (" — ancienne commande (sans `-I`, le dossier du hook passe en tête des "
+                                             "imports Python) : relancer `kosmos init .` pour la remplacer")
+                    elif level == OK and form != "ok":
                         level = WARN
                     elif level == OK and not intact:
                         level, note = WARN, " — hook mémoire dont l'empreinte n'est pas vérifiée (voir « hook »)"
                     out.append((level, "hooks", f"`{rel}` : hook {event} « {cmd[:90]} »" + ("" if level == OK else note)))
                     win = h.get("commandWindows") if isinstance(h, dict) else None
-                    if isinstance(win, str) and win and not expected_hook(win):
+                    if isinstance(win, str) and win and hook_form(win, root) == "ancienne":
+                        out.append((WARN, "hooks", f"`{rel}` : hook {event} (Windows) « {win[:90]} » — ancienne "
+                                                   "commande (sans `-I`) : relancer `kosmos init .`"))
+                    elif isinstance(win, str) and win and not expected_hook(win, root):
                         out.append((WARN, "hooks", f"`{rel}` : hook {event} (Windows) « {win[:90]} » — vérifier "
                                                    "ce qu'il lance"))
     return out

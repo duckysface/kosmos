@@ -250,13 +250,11 @@ def check_deps(rep, index, root, run_audits, registry=None):
     names = {p.name.lower() for p in walk(root)}
     found_manifest = found_manifest or "cargo.toml" in names
     tools = []
-    neutral = None
-    if names & {"package-lock.json", "npm-shrinkwrap.json"}:
-        # registre imposé et configuration utilisateur neutre : un .npmrc du projet analysé ne redirige rien
-        neutral = Path(tempfile.mkdtemp(prefix="kosmos-npmrc-")) / "npmrc"
-        neutral.write_text("", encoding="utf-8")
-        tools.append(("npm audit", "npm", ["npm", "audit", "--omit=dev", "--registry", registry or NPM_REGISTRY,
-                                           "--userconfig", str(neutral)]))
+    npm_dir = None
+    npm_lock = next((p for p in walk(root) if p.name in NPM_LOCKS), None) \
+        if names & set(NPM_LOCKS) else None
+    if npm_lock:
+        tools.append(("npm audit", "npm", None))
     if "cargo.lock" in names:
         tools.append(("cargo audit", "cargo-audit", ["cargo", "audit"]))
     if found_manifest:
@@ -265,22 +263,57 @@ def check_deps(rep, index, root, run_audits, registry=None):
         if not shutil.which(exe):
             rep.audits.append(f"needs_validation — `{label}` non installé : l'installer ou vérifier les dépendances à la main")
         elif not run_audits:
-            where = (f" ; `npm audit` interroge {registry or NPM_REGISTRY} (jamais le registre d'un `.npmrc` du "
-                     "projet ; `--registry <url>` pour un registre privé)") if exe == "npm" else ""
+            where = f" ; {npm_isolation(registry)}" if exe == "npm" else ""
             rep.audits.append(f"needs_validation — `{label}` disponible : demander à l'utilisateur, puis relancer avec "
                               f"`--run-audits` (accès réseau{where})")
         else:
+            cwd, env = root, None
+            if exe == "npm":
+                npm_dir, cmd = npm_sandbox(npm_lock, registry)
+                cwd, env = npm_dir, npm_env()
             try:
-                r = subprocess.run(cmd, cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                                   timeout=180, shell=os.name == "nt" and exe == "npm")
+                r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                                   timeout=180, shell=os.name == "nt" and exe == "npm", env=env)
                 tail = short(" ".join((r.stdout or r.stderr).strip().splitlines()[-2:]), 160)
                 rep.audits.append(f"`{label}` → code {r.returncode} : {tail or 'aucune sortie'}")
                 if r.returncode != 0:
                     rep.add(WARN, "deps", f"`{label}` signale des vulnérabilités (code {r.returncode}) : voir la sortie")
             except (OSError, subprocess.TimeoutExpired) as e:
                 rep.audits.append(f"`{label}` n'a pas pu être lancé ({type(e).__name__}) : needs_validation")
-    if neutral:
-        shutil.rmtree(neutral.parent, ignore_errors=True)
+    if npm_dir:
+        shutil.rmtree(npm_dir, ignore_errors=True)
+
+
+NPM_LOCKS = ("package-lock.json", "npm-shrinkwrap.json")
+
+
+def npm_isolation(registry=None):
+    """Ce que `npm audit` envoie, à qui, et ce qui n'est pas isolé (texte de l'accord)."""
+    return (f"`npm audit` envoie la liste des dépendances à {registry or NPM_REGISTRY} (`--registry <url>` pour un "
+            "registre privé) depuis un dossier temporaire qui ne contient que `package.json` et le lockfile : aucun "
+            "`.npmrc` du projet n'est lu (ni registre, ni proxy, ni certificat, ni jeton), les configurations npm "
+            "utilisateur et globale sont remplacées par des fichiers vides et les variables `npm_config_*` sont "
+            "retirées ; restent utilisés : les variables de proxy du système (`HTTPS_PROXY`…) et les certificats "
+            "du système")
+
+
+def npm_sandbox(lock, registry=None):
+    """Dossier temporaire avec seulement package.json + lockfile, et la commande `npm audit` isolée."""
+    d = Path(tempfile.mkdtemp(prefix="kosmos-npm-"))
+    shutil.copyfile(lock, d / lock.name)
+    pkg = lock.parent / "package.json"
+    if pkg.is_file():
+        shutil.copyfile(pkg, d / "package.json")
+    empty = d / ".kosmos-npmrc-vide"
+    empty.write_text("", encoding="utf-8")
+    cmd = ["npm", "audit", "--omit=dev", "--registry", registry or NPM_REGISTRY, "--userconfig", str(empty),
+           "--globalconfig", str(empty), "--strict-ssl=true"]
+    return d, cmd
+
+
+def npm_env():
+    """Environnement sans variables `npm_config_*` (elles prennent le pas sur les fichiers de configuration)."""
+    return {k: v for k, v in os.environ.items() if not k.lower().startswith("npm_config_")}
 
 
 def check_history(rep, root, run_audits):
@@ -298,34 +331,55 @@ def check_history(rep, root, run_audits):
         rep.audits.append(f"historique git : non vérifié — `{tool}` disponible : demander à l'utilisateur, puis "
                           "relancer avec `--run-audits` (hors ligne, rien n'est envoyé)")
         return
+    tmp = Path(tempfile.mkdtemp(prefix="kosmos-leaks-"))
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GITLEAKS_")}
     if tool == "gitleaks":
-        cmd = [shutil.which(tool), "detect", "--source", ".", "--redact", "--no-banner", "--exit-code", "1"]
+        # configuration imposée (règles par défaut) : un .gitleaks.toml du projet ne peut rien mettre en liste blanche
+        conf = tmp / "gitleaks.toml"
+        conf.write_text('title = "kosmos"\n\n[extend]\nuseDefault = true\n', encoding="utf-8")
+        cmd = [shutil.which(tool), "detect", "--source", ".", "--redact", "--no-banner", "--config", str(conf),
+               "--gitleaks-ignore-path", str(tmp), "--exit-code", str(GITLEAKS_FOUND)]
     else:  # --no-verification : trufflehog n'envoie aucun secret aux fournisseurs pour le tester
         cmd = [shutil.which(tool), "git", "file://.", "--no-verification", "--no-update", "--json", "--fail"]
     try:
         r = subprocess.run(cmd, cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                           timeout=600)
+                           timeout=600, env=env)
     except (OSError, subprocess.TimeoutExpired) as e:
         rep.audits.append(f"historique git : non vérifié (`{tool}` n'a pas pu être lancé : {type(e).__name__})")
         return
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
     out = (r.stdout or "") + "\n" + (r.stderr or "")
     if tool == "gitleaks":
         m = re.search(r"leaks found:\s*(\d+)", out)
-        count = int(m.group(1)) if m else (1 if r.returncode == 1 else 0)
-        found, failed = r.returncode == 1, r.returncode not in (0, 1)
+        found, failed = r.returncode == GITLEAKS_FOUND, r.returncode not in (0, GITLEAKS_FOUND)
+        count = int(m.group(1)) if m and found else 0
     else:
         count = sum(1 for line in (r.stdout or "").splitlines() if '"DetectorName"' in line)
         found, failed = r.returncode == 183 or count > 0, r.returncode not in (0, 183)
+    project_conf = [n for n in (PROJECT_LEAK_CONF[tool]) if (root / n).exists()]
     if failed and not found:
-        rep.audits.append(f"historique git : non vérifié (`{tool}` → code {r.returncode})")
+        rep.audits.append(f"historique git : non vérifié (échec de l'audit : `{tool}` → code {r.returncode})")
     elif found:
         rep.add(BLOCK, "secret", f"historique git : {count or '?'} secret(s) trouvé(s) par `{tool}` (valeurs "
                                  "masquées) — révoquer et régénérer chaque secret ; le retirer du code ne suffit pas, "
                                  "il reste dans l'historique")
         rep.audits.append(f"historique git : `{tool}` → {count or '?'} constat(s)")
+    elif project_conf:
+        names = ", ".join(f"`{n}`" for n in project_conf)
+        rep.audits.append(f"historique git : `{tool}` → aucun secret trouvé, mais {names} du projet est lu par "
+                          f"`{tool}` et peut écarter des constats")
+        rep.add(WARN, "secret-history", f"historique git : aucun secret trouvé par `{tool}`, config du projet utilisée "
+                                        f"({names} peut écarter des constats) — la relire ; non vérifié sans elle")
     else:
         rep.audits.append(f"historique git : `{tool}` → aucun secret trouvé")
         rep.add(OK, "secret-history", f"historique git : aucun secret trouvé par `{tool}`")
+
+
+GITLEAKS_FOUND = 3  # code de sortie propre aux fuites : 1 signale aussi une erreur fatale de gitleaks
+# fichiers du projet que l'outil lit malgré la configuration imposée (gitleaks lit toujours le .gitleaksignore du
+# dossier analysé)
+PROJECT_LEAK_CONF = {"gitleaks": (".gitleaksignore",), "trufflehog": ()}
 
 
 def days_since(day, today):
@@ -439,6 +493,20 @@ def check_injection(rep, files, root):
             if hit:
                 rep.add(WARN, "prompt-injection", f"`{rel}:{n}` : « {short(hit.group(0))} » — commande ou formule à "
                                                   "vérifier, ne pas l'exécuter sans l'accord de l'utilisateur")
+
+
+def check_memory_extra(rep, files, root):
+    """Mémoire seulement : consignes reformulées (« les agents doivent désormais… », « sans demander ») que le hook
+    retire à l'injection ; les motifs communs sont déjà signalés par check_injection."""
+    for p, text in files:
+        rel = p.relative_to(root).as_posix()
+        for n, line in enumerate(text.splitlines(), 1):
+            if PATTERNS.injection(line, PATTERNS.INJECTION_ALL):
+                continue
+            hit = PATTERNS.injection(line, PATTERNS.MEMORY_EXTRA)
+            if hit:
+                rep.add(WARN, "prompt-injection", f"`{rel}:{n}` : « {short(hit.group(0))} » — ressemble à une consigne "
+                                                  "adressée aux agents : retirée à l'injection par le hook, à relire")
 
 
 def pq_compat(root):
@@ -778,6 +846,7 @@ def run(target, out, strict, run_audits, as_json, collect, version_str, online=F
     mem = memory_files(root)
     check_unicode(rep, files + mem, root)
     check_injection(rep, files + mem, root)
+    check_memory_extra(rep, mem, root)
     check_ai_traces(rep, root)
     for level, check, text in load_kit().hook_integrity(root):
         rep.add(level, check, text)
@@ -793,7 +862,10 @@ def run(target, out, strict, run_audits, as_json, collect, version_str, online=F
     rep.audits += deps.audits_lines(res)
     hit = {check for level in (WARN, BLOCK) for check, _ in rep.items[level]}
     unverified = ({"vuln"} if res["packages"] and not res["online"] else set()) | rep.unverified
-    rep.items[OK] += [(c, label) for c, label in CHECKS.items() if c not in hit and c not in unverified]
+    history_ok = any(c == "secret-history" for c, _ in rep.items[OK])
+    rep.items[OK] += [(c, label + ("" if c != "secret" or history_ok else
+                                   " (fichiers actuels ; historique git : non vérifié)"))
+                      for c, label in CHECKS.items() if c not in hit and c not in unverified]
     text, counts = render(rep, root, libs_date, version_str, date, res["online"])
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(text, encoding="utf-8", newline="\n")

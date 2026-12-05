@@ -637,7 +637,8 @@ def main():
     f.add_argument("folder")
     f.add_argument("--out")
     f.add_argument("--strict", action="store_true", help="code 1 s'il reste un ❌")
-    f.add_argument("--run-audits", action="store_true", help="lancer npm/cargo audit, osv-scanner (accord utilisateur)")
+    f.add_argument("--run-audits", action="store_true",
+                   help="lancer npm/cargo audit, osv-scanner, gitleaks/trufflehog (accord utilisateur)")
     f.add_argument("--online", action="store_true",
                    help="vérifier failles, versions stables et support en ligne (OSV.dev, registres, endoflife.date)")
     f.add_argument("--json", action="store_true")

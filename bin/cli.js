@@ -58,6 +58,8 @@ Outils (lecture seule, sans agent) :
   kosmos dedupe <dossier> [--out f.json]     analyse les doublons et propose des fusions sûres
   kosmos foundations <dossier> [--strict] [--online] [--write]   fondations ✅/⚠️/❌ → docs/security/fondations.md
                                                        (export brut : rapport hors de la source, sauf --out/--write)
+        [--run-audits] [--registry <url>]   npm/cargo audit, osv-scanner, historique git (accord requis) ;
+                                             --registry : registre de « npm audit » (défaut registry.npmjs.org)
   kosmos deps <dossier> [--online]   failles connues, versions stables, fin de support → docs/security/dependances.md
   kosmos security-kit list [<dossier>]        skills de sécurité proposées (versions épinglées)
   kosmos security-kit install <dossier> [--yes]   copie dans .claude/skills après scan (accord requis)
