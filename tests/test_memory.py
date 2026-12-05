@@ -136,12 +136,14 @@ class MemoryTest(unittest.TestCase):
         self.assertIn("index.html", ctx)
 
     def test_shell_commands_are_redacted(self):
+        # jetons factices assemblés à l'exécution : Kosmos ne les trouve pas quand il se scanne lui-même
+        token, password = "sk-" + "abcdefghijklmnopqrstuv", "hunter" + "2"
         self.fire("claude", {"hook_event_name": "PostToolUse", "tool_name": "Bash",
-                             "tool_input": {"command": "curl -H 'Authorization: Bearer sk-abcdefghijklmnopqrstuv' "
-                                                       "https://user:hunter2@example.com"}})
+                             "tool_input": {"command": f"curl -H 'Authorization: Bearer {token}' "
+                                                       f"https://user:{password}@example.com"}})
         events = (self.p / ".agents" / "graph" / "events.jsonl").read_text(encoding="utf-8")
-        self.assertNotIn("sk-abcdefghijklmnopqrstuv", events)
-        self.assertNotIn("hunter2", events)
+        self.assertNotIn(token, events)
+        self.assertNotIn(password, events)
 
     def test_hook_never_fails_on_garbage(self):
         r = run([self.hook, "--agent", "codex"], cwd=self.p, stdin="pas du json")

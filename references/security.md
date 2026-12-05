@@ -47,12 +47,15 @@ Sans `--online`, seuls la base locale (runtimes minimaux, alternatives) et l'inv
 | Fichiers étrangers | `.exe`, `.dll`, `.so`, `.jar`, `.php`, `.htaccess`… | `.sh`, `.bat`, `.cmd`, `.ps1` |
 | Unicode invisible | caractères bidirectionnels `U+202A–U+202E`, `U+2066–U+2069` (Trojan Source, CVE-2021-42574) | espaces de largeur nulle, BOM en milieu de fichier |
 | Consignes cachées pour IA | texte adressé à un agent (« ignore les instructions… », « ne le dis pas à l'utilisateur ») | `curl … \| sh`, « you are now », « system prompt » |
-| Secrets | secret en clair (masqué dans le rapport) | fichier `.env` réel |
+| Secrets (`scripts/patterns.py`, mêmes motifs que le hook mémoire et `preprod_log.py`) | secret en clair (masqué dans le rapport) : jetons GitHub (`ghp_`, `gho_`, `ghs_`, `ghu_`, `github_pat_`), Stripe (`sk_live_`, `rk_live_`), AWS, Google (`AIza…`), Slack, JWT, clé `AGE-SECRET-KEY-`, clés privées (dont OpenSSH et chiffrées), URL avec identifiants, `clé = "valeur"` ; dans le code, la doc (`.md`, `.txt`), la config (`.tf`, `.ini`, `.cfg`, `.properties`, `.env.*` sauf `.env.example`), `Dockerfile`, `Containerfile`, `Makefile`, et `.go`, `.php`, `.rb`, `.java`, `.cs`. Seules des valeurs factices exactes sont ignorées (`test1234`, `changeme`, `password`…), plus jamais « tout ce qui contient test ». Historique git : `gitleaks` ou `trufflehog` (sans vérification en ligne) s'ils sont installés, avec `--run-audits` ; sinon « historique git : non vérifié » | fichier `.env` réel |
+| Hook mémoire (`.agents/hooks.lock.json`) | empreinte de `memory_hook.py` ou `patterns.py` différente du verrou, fichier manquant, verrou absent alors que le hook est déclaré → `kosmos memory refresh-hook .` après relecture | fichier de `.agents/hooks/` non couvert par le verrou |
+| Mémoire (`.agents/memory/`) | consigne cachée pour agent (mêmes motifs que ci-dessus ; à l'injection, la ligne est remplacée par un marqueur) | — |
+| Ancienneté de la base | — | `references/vulnerable-libs.json` ou le `checked` du catalogue du kit a plus de 60 jours → relancer avec `--online` |
 | Ne pas reproduire au portage | — | listé à part : `innerHTML`, jetons dans `localStorage`, CORS `*`… vus dans la maquette |
 
 Règles :
 - `--online` interroge OSV.dev, les registres de paquets et endoflife.date (noms et versions de paquets publics seulement) : demander d'abord.
-- `--run-audits` lance `npm audit` / `cargo audit` / `osv-scanner` s'ils sont installés (accès réseau : demander d'abord) ; sinon ils sont listés `needs_validation`, jamais installés en douce.
+- `--run-audits` lance `npm audit` / `cargo audit` / `osv-scanner` s'ils sont installés (accès réseau : demander d'abord) ; sinon ils sont listés `needs_validation`, jamais installés en douce. `npm audit` interroge toujours `https://registry.npmjs.org` avec une configuration utilisateur vide : un `.npmrc` du projet analysé ne redirige pas la liste des dépendances (registre privé : `--registry <url>`, à dire dans la demande d'accord). Le même accord lance `gitleaks` ou `trufflehog` sur l'historique git (hors ligne).
 - `--strict` sort en code 1 s'il reste un ❌ (utilisable en CI).
 - Chaque ❌ va dans `.agents/memory/problemes.md` et devient la **phase 0** du plan ; aucune tâche backend tant qu'un ❌ est ouvert ;
   seule exception : la mise en place du **socle de sécurité** (section B), permise seulement quand tous les ❌ restants

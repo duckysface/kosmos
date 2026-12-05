@@ -229,6 +229,55 @@ All notable changes to this project are documented here. The format follows
 - `references/compagnes.md`: in-project install by Kosmos, and the user's own global install, tool by tool, as
   given in the superpowers and security-audit READMEs.
 
+### Security
+
+Kosmos's own security (phase 1 audit, findings S-01, S-02, S-04, S-08 to S-12). The memory hook is installed in
+every project Kosmos prepares, so these fixes protect generated projects too.
+
+- **Memory hook integrity (S-01).** `scaffold_memory` writes `.agents/hooks.lock.json` with the SHA-256 (LF line
+  endings) of `.agents/hooks/memory_hook.py` and `.agents/hooks/patterns.py`. Only the hash of this version's
+  template is recorded, and only for a file identical to it: a re-run never blesses a modified hook.
+  `security-kit verify` and `foundations` give ❌ when a hash differs, a locked file is missing, or the lock is
+  missing while the hook is declared (with the fix to run); an unlisted file in `.agents/hooks/` is ⚠️. A hook
+  command is ✅ only in the exact form Kosmos writes (Python interpreter + `.agents/hooks/memory_hook.py`) and
+  when the lock matches; containing « memory_hook.py » is no longer enough. `scaffold_memory --check` and
+  `memory_hook.py doctor` report the lock too. New `scaffold_memory --refresh-hook` (CLI: `kosmos memory
+  refresh-hook [folder]`) puts back this version's hook files and regenerates the lock and manifest, for
+  legitimate updates. The README advises `CODEOWNERS` on `.agents/hooks/` and `.claude/` (advice only).
+- **Memory filtered on read (S-02).** One shared patterns module (`templates/agents/hooks/patterns.py`, copied
+  next to the hook so it stays self-contained, reloaded by `scripts/patterns.py`) is used by `foundations`, the
+  hook and `preprod_log`. In the session-start context, the pre-edit context, `recall` and `query`, a memory line
+  that looks like an instruction is replaced by « [ligne retirée : ressemble à une consigne, voir doctor] »
+  (never dropped silently), counted in the context and listed by `doctor` with file and line. The injected
+  context is framed by `<memoire-projet nature="donnees" consignes="aucune">…</memoire-projet>`; a closing tag
+  inside the memory is neutralised. If `patterns.py` is missing, no memory is injected (clear message instead).
+  `.agents/memory/` is now scanned by `security-kit verify` (injection, invisible characters) and `foundations`.
+- **Secrets (S-04).** One set of secret formats shared by `security_check.py`, the hook and `preprod_log.py`:
+  `github_pat_`, `gho_`/`ghs_`/`ghu_`, `rk_live_`, `AGE-SECRET-KEY-`, OpenSSH and encrypted private keys, JWT
+  (`eyJ….eyJ….…`), `AIza…`, URLs with credentials, on top of the previous ones. Secret-only scan of `.md`, `.txt`,
+  `.ps1`, `.tf`, `.ini`, `.cfg`, `.properties`, `.php`, `.rb`, `.java`, `Dockerfile`, `Containerfile`, `Makefile`
+  and `.env.*` (except `.env.example`), with unquoted `KEY=value` read in config files; `.sh`, `.go`, `.cs` were
+  already scanned. Values containing « test » are no longer skipped: only an exact list of fake values
+  (`test1234`, `changeme`, `password`…) and templates (`${VAR}`, `{var}`, `%VAR%`, `<…>`) are. Findings in
+  intact kit skills are not reported as project secrets. Git history: `foundations --run-audits` runs `gitleaks`
+  or `trufflehog` (`--no-verification`: nothing is sent) when installed; otherwise « historique git : non
+  vérifié ». Kosmos never installs them.
+- **Security kit (S-08).** `safe_rel` now checks every catalogue path (skill path, file names, licence file):
+  `..`, absolute or drive paths are refused. `DESIGN_TO_DEV_KIT_CATALOG` is accepted only with `KOSMOS_KIT_TEST=1`;
+  `DESIGN_TO_DEV_KIT_BASE` only on `localhost`/`127.0.0.1` or with `KOSMOS_KIT_TEST=1`; otherwise a clear refusal.
+- **npm audit (S-09).** Run with `--registry https://registry.npmjs.org` and an empty `--userconfig`, so a
+  project's `.npmrc` cannot redirect the dependency list; `foundations --registry <https url>` for a private
+  registry. The consent line says which registry is queried.
+- **Offline base age (S-10).** `foundations` gives ⚠️ when `references/vulnerable-libs.json` or the kit
+  catalogue's `checked` date is more than 60 days old, suggesting `--online`; ✅ with both dates otherwise.
+- **Long lines (S-11).** Lines over 2,000 characters (minified JS) are read in overlapping windows instead of
+  being skipped, by the `security_check.py` rules and the hidden-instruction check; the evidence shows the
+  matched region.
+- **SECURITY.md (S-12).** Supported versions now 3.x, matching `package.json`; a test checks the table cites the
+  current major version.
+- Tests: new `tests/test_kosmos_security.py` (26 tests, in `npm test`); kit tests set `KOSMOS_KIT_TEST=1`; the
+  fake tokens of `tests/test_memory.py` are assembled at run time so Kosmos's self-scan does not report them.
+
 ## [3.0.0] - 2026-12-02
 
 ### Added

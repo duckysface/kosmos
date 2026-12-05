@@ -2,7 +2,7 @@
 """Tests : Kosmos installe les skills compagnes (superpowers, security-audit) dans le projet.
 
 Aucun accès réseau : un faux codeload.github.com local sert les archives (variable DESIGN_TO_DEV_KIT_BASE)
-et un catalogue de test remplace le vrai (DESIGN_TO_DEV_KIT_CATALOG). HOME, USERPROFILE, CLAUDE_CONFIG_DIR
+et un catalogue de test remplace le vrai (DESIGN_TO_DEV_KIT_CATALOG, accepté seulement avec KOSMOS_KIT_TEST=1). HOME, USERPROFILE, CLAUDE_CONFIG_DIR
 et CODEX_HOME sont temporaires : les vrais dossiers de l'utilisateur ne sont jamais lus ni écrits.
 
     python tests/test_companions.py
@@ -85,7 +85,7 @@ class CompanionsTest(unittest.TestCase):
         self.addCleanup(self.server.shutdown)
         self.env = {**{k: v for k, v in os.environ.items() if "proxy" not in k.lower()},
                     "DESIGN_TO_DEV_KIT_BASE": f"http://127.0.0.1:{self.server.server_address[1]}",
-                    "DESIGN_TO_DEV_KIT_CATALOG": str(self.catalog),
+                    "DESIGN_TO_DEV_KIT_CATALOG": str(self.catalog), "KOSMOS_KIT_TEST": "1",
                     "HOME": str(self.home), "USERPROFILE": str(self.home),
                     "CLAUDE_CONFIG_DIR": str(self.cfg), "CODEX_HOME": str(self.tmp / "codex")}
 
@@ -279,7 +279,7 @@ class CompanionsTest(unittest.TestCase):
                 raise OSError("renommage refusé (simulé)")
             return real_rename(path, dest)
 
-        env = {k: self.env[k] for k in ("DESIGN_TO_DEV_KIT_BASE", "DESIGN_TO_DEV_KIT_CATALOG")}
+        env = {k: self.env[k] for k in ("DESIGN_TO_DEV_KIT_BASE", "DESIGN_TO_DEV_KIT_CATALOG", "KOSMOS_KIT_TEST")}
         for patch in (mock.patch.object(Path, "write_bytes", bad_write), mock.patch.object(Path, "rename", bad_rename)):
             with mock.patch.dict(os.environ, env), patch:
                 catalog = kit.load_catalog()

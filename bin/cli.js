@@ -48,6 +48,8 @@ Usage :
   kosmos run <dossier>        installe si besoin puis lance le workflow dans Claude Code ou Codex
   kosmos init [dossier]       mémoire multi-agents seule (projet neuf ou déjà commencé)
   kosmos doctor               vérifie Python, les installations et les skills compagnes
+  kosmos memory refresh-hook [dossier]   remet le hook mémoire de cette version et régénère son verrou
+                              (.agents/hooks.lock.json) — après relecture d'une modification légitime
   kosmos path                 affiche le dossier de la skill installée ($SKILL)
 
 Outils (lecture seule, sans agent) :
@@ -275,6 +277,17 @@ function init(opts) {
   process.exit(r.status ?? 1);
 }
 
+// `kosmos memory refresh-hook [dossier]` : relais de `scaffold_memory.py <dossier> --refresh-hook`.
+function memory(opts) {
+  if (opts._[1] !== "refresh-hook") fail("Usage : kosmos memory refresh-hook [dossier]");
+  const py = findPython();
+  if (!py) fail("Python 3.9+ est nécessaire.");
+  const project = path.resolve(opts._[2] || ".");
+  const r = spawnSync(py, [path.join(PKG_ROOT, "scripts", "scaffold_memory.py"), project, "--refresh-hook"],
+    { stdio: "inherit" });
+  process.exit(r.status ?? 1);
+}
+
 // Commandes qui passent leurs arguments tels quels à un script Python de la skill.
 const PY_TOOLS = {
   scan: ["detect_project.py", "scan"],
@@ -391,6 +404,7 @@ async function main() {
   if (cmd === "uninstall" || cmd === "remove") return uninstall(opts);
   if (cmd === "init") return init(opts);
   if (cmd === "doctor") return doctor();
+  if (cmd === "memory") return memory(opts);
   if (cmd === "run") return run(opts);
   if (cmd === "path") {
     const dir = installedDir();

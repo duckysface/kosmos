@@ -6,8 +6,11 @@ usage: scaffold_memory.py <projet> --name "<Nom>" [--agents claude,codex,cursor,
                           [--inventory <design-inventory.json>] [--next-step "<action>"] [--no-detect]
        scaffold_memory.py <projet> --check     vérifie l'installation sans rien écrire
        scaffold_memory.py <projet> --update    met à jour le hook et les blocs gérés
+       scaffold_memory.py <projet> --refresh-hook   remet le hook de cette version et régénère son verrou
 
 Mémoire commune : .agents/memory/ (texte), .agents/graph/ (graphe), .agents/hooks/memory_hook.py.
+Le hook et ses motifs (.agents/hooks/patterns.py) sont verrouillés par leur empreinte SHA-256 dans
+.agents/hooks.lock.json : `security-kit verify` et `foundations` mettent ❌ si elle diffère.
 Chaque agent est branché dessus : AGENTS.md (Codex, Cursor, Copilot…), CLAUDE.md et .claude/settings.json,
 .codex/hooks.json, GEMINI.md, .cursor/rules/, .github/copilot-instructions.md.
 
@@ -39,6 +42,9 @@ for _s in (sys.stdout, sys.stderr):
 SKILL = Path(__file__).resolve().parent.parent
 TPL = SKILL / "templates" / "agents"
 HOOK_REL = ".agents/hooks/memory_hook.py"
+PATTERNS_REL = ".agents/hooks/patterns.py"
+HOOK_FILES = (HOOK_REL, PATTERNS_REL)  # copiés depuis templates/agents/hooks/, couverts par le verrou
+HOOKS_LOCK_REL = ".agents/hooks.lock.json"
 HOOK_MARKS = ("memory_hook.py", "graph_hook.py")  # nos hooks (graph_hook.py : v1) ; les autres restent intacts
 AGENT_CHOICES = ("claude", "codex", "cursor", "gemini", "copilot")
 START, END = "<!-- design-to-dev:memoire:start -->", "<!-- design-to-dev:memoire:end -->"
@@ -66,6 +72,38 @@ def sha(data):
     return hashlib.sha256(data if isinstance(data, bytes) else data.encode("utf-8")).hexdigest()
 
 
+def tpl_text(rel):
+    return (TPL / "hooks" / Path(rel).name).read_text(encoding="utf-8")
+
+
+def text_digest(text):
+    """Même empreinte que patterns.digest : SHA-256, fins de ligne en LF."""
+    return sha(text.encode("utf-8").replace(b"\r\n", b"\n"))
+
+
+def write_hooks_lock(project, version, stamp):
+    """Verrou des scripts de .agents/hooks/ : n'enregistre que l'empreinte du MODÈLE de cette version, et seulement
+    pour un fichier identique au modèle. Un hook modifié n'est jamais « béni » par une nouvelle exécution : son
+    ancienne entrée reste et la vérification le signale (❌) jusqu'à `--refresh-hook`."""
+    path = project / HOOKS_LOCK_REL
+    try:
+        old = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    except ValueError:
+        old = {}
+    files = dict(old.get("files", {})) if isinstance(old.get("files"), dict) else {}
+    for rel in HOOK_FILES:
+        p = project / rel
+        want = text_digest(tpl_text(rel))
+        if p.is_file() and text_digest(p.read_bytes().decode("utf-8", "replace")) == want:
+            files[rel] = want
+    if files == old.get("files"):
+        return False
+    data = {"kosmos": version, "updated": stamp, "algorithme": "sha256 (fins de ligne en LF)", "files": files}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+    return True
+
+
 def write_new(path, text):
     if path.exists():
         skipped.append(path)
@@ -91,12 +129,44 @@ def write_changed(path, text):
 
 # ---------------------------------------------------------------- détection (etat.md pré-rempli)
 
-def load_detect():
+def load_script(name):
     # chargé par chemin : `python -I` ne met pas le dossier du script dans sys.path
-    spec = importlib.util.spec_from_file_location("detect_project", SKILL / "scripts" / "detect_project.py")
+    spec = importlib.util.spec_from_file_location(f"kosmos_{name}", SKILL / "scripts" / f"{name}.py")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
+
+
+def load_detect():
+    return load_script("detect_project")
+
+
+def refresh_hook(project, version):
+    """Mise à jour légitime : remet le hook et ses motifs de cette version de Kosmos, régénère le verrou et le
+    manifeste. Ne touche ni à la mémoire, ni aux réglages des agents."""
+    if not (project / ".agents").is_dir():
+        sys.exit(f"Pas de dossier .agents/ dans {project} : lancer d'abord `kosmos init`.")
+    stamp = time.strftime("%Y-%m-%d %H:%M")
+    for rel in HOOK_FILES:
+        p = project / rel
+        before = p.read_bytes() if p.is_file() else None
+        text = tpl_text(rel)
+        if before is not None and text_digest(before.decode("utf-8", "replace")) != text_digest(text):
+            print(f"  remplacé : {rel} (différait du modèle, empreinte {sha(before)[:12]}…)")
+        write_changed(p, text)
+        if rel == HOOK_REL:
+            p.chmod(0o755)
+    lock = project / HOOKS_LOCK_REL
+    lock.unlink(missing_ok=True)
+    write_hooks_lock(project, version, stamp)
+    mf = manifest_path(project)
+    if mf.is_file():
+        m = json.loads(mf.read_text(encoding="utf-8"))
+        m.setdefault("files", {}).update({rel: sha((project / rel).read_bytes()) for rel in HOOK_FILES})
+        m["updated"] = stamp
+        mf.write_text(json.dumps(m, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(f"ok — hook remis à la version {version}, verrou régénéré : {HOOKS_LOCK_REL}")
+    return 0
 
 
 def detect(project, inventory, no_detect):
@@ -590,13 +660,17 @@ def check(project):
             problems.append(f"modifié depuis l'installation : {rel}")
     # Compare en texte normalisé (LF) : le hook installé est toujours écrit en LF, alors que le
     # modèle peut être checké out en CRLF selon le core.autocrlf de la machine.
-    tpl = sha((TPL / "hooks" / "memory_hook.py").read_text(encoding="utf-8"))
-    if m.get("files", {}).get(HOOK_REL) not in (None, tpl):
-        problems.append(f"une version plus récente de {HOOK_REL} est disponible (--update)")
+    for rel in HOOK_FILES:
+        if m.get("files", {}).get(rel) not in (None, sha(tpl_text(rel))):
+            problems.append(f"une version plus récente de {rel} est disponible (--update)")
     for rel in m.get("blocks", []):
         text = (project / rel).read_text(encoding="utf-8-sig") if (project / rel).exists() else ""
         if START not in text:
             problems.append(f"bloc mémoire absent de {rel}")
+    kit = load_script("security_kit")
+    for level, _, text in kit.hook_integrity(project):
+        if level != "✅":
+            problems.append(f"verrou du hook : {text.strip('`')}")
     infos = []
     if (project / HOOK_REL).exists():
         r = run_hook(project, sys.executable, ["doctor"])
@@ -622,6 +696,14 @@ def check(project):
 
 # ---------------------------------------------------------------- main
 
+def skill_version():
+    if (SKILL / ".version").exists():
+        return (SKILL / ".version").read_text().strip()
+    if (SKILL / "package.json").exists():
+        return json.loads((SKILL / "package.json").read_text(encoding="utf-8")).get("version", "dev")
+    return "dev"
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("project")
@@ -633,6 +715,8 @@ def main():
                     help="interpréteur écrit dans les hooks Claude Code et AGENTS.md")
     ap.add_argument("--check", action="store_true", help="vérifie l'installation sans rien écrire")
     ap.add_argument("--update", action="store_true", help="remplace le hook s'il n'a pas été modifié à la main")
+    ap.add_argument("--refresh-hook", action="store_true",
+                    help="remet le hook et ses motifs de cette version, régénère .agents/hooks.lock.json")
     ap.add_argument("--inventory", help="design-inventory.json de detect_project.py (sinon analyse du projet)")
     ap.add_argument("--next-step", help="prochaine étape exacte écrite dans etat.md (remplace celle détectée)")
     ap.add_argument("--no-detect", action="store_true", help="ne pas analyser le projet : etat.md reste à compléter")
@@ -645,6 +729,8 @@ def main():
         sys.exit(f"Dossier introuvable : {project}")
     if a.check:
         sys.exit(check(project))
+    if a.refresh_hook:
+        sys.exit(refresh_hook(project, skill_version()))
     agents = [x.strip().lower() for x in a.agents.split(",") if x.strip()]
     unknown = [x for x in agents if x not in AGENT_CHOICES]
     if unknown:
@@ -660,12 +746,7 @@ def main():
     codex_hooks = read_json(project / ".codex" / "hooks.json") if "codex" in agents else None
     old_manifest = json.loads(manifest_path(project).read_text(encoding="utf-8")) if manifest_path(project).exists() else {}
 
-    if (SKILL / ".version").exists():
-        version = (SKILL / ".version").read_text().strip()
-    elif (SKILL / "package.json").exists():
-        version = json.loads((SKILL / "package.json").read_text(encoding="utf-8")).get("version", "dev")
-    else:
-        version = "dev"
+    version = skill_version()
 
     # 1. mémoire texte
     mem = project / ".agents" / "memory"
@@ -692,17 +773,25 @@ def main():
     if (project / ".claude" / "hooks" / "graph_hook.py").exists():
         notes.append(".claude/hooks/graph_hook.py (v1) n'est plus appelé par les hooks : il peut être supprimé")
 
-    # 2. hook commun
-    hook = project / HOOK_REL
-    tpl_hook = (TPL / "hooks" / "memory_hook.py").read_text(encoding="utf-8")
-    if hook.exists() and a.update:
-        installed = old_manifest.get("files", {}).get(HOOK_REL)
-        if installed and sha(hook.read_bytes()) != installed:
-            notes.append(f"{HOOK_REL} a été modifié à la main : non remplacé (comparer avec le modèle de la skill)")
-        else:
-            write_changed(hook, tpl_hook)
-    elif write_new(hook, tpl_hook):
-        hook.chmod(0o755)
+    # 2. hook commun et ses motifs (copiés à côté : le hook reste autonome), puis leur verrou
+    for rel in HOOK_FILES:
+        path, tpl = project / rel, tpl_text(rel)
+        if path.exists() and a.update:
+            installed = old_manifest.get("files", {}).get(rel)
+            if installed and sha(path.read_bytes()) != installed:
+                notes.append(f"{rel} a été modifié à la main : non remplacé (comparer avec le modèle de la skill, "
+                             "puis `kosmos memory refresh-hook .` si la version de Kosmos doit être remise)")
+            else:
+                write_changed(path, tpl)
+        elif write_new(path, tpl) and rel == HOOK_REL:  # jamais par-dessus un hook existant
+            path.chmod(0o755)
+    write_hooks_lock(project, version, stamp)
+    differ = [rel for rel in HOOK_FILES
+              if text_digest((project / rel).read_bytes().decode("utf-8", "replace")) != text_digest(tpl_text(rel))]
+    if differ:
+        notes.append(f"{', '.join(differ)} diffère(nt) du modèle de cette version : non verrouillé(s) d'office "
+                     f"({HOOKS_LOCK_REL}) — `kosmos security-kit verify .` dit si l'empreinte correspond ; après "
+                     "relecture, `kosmos memory refresh-hook .` remet la version de Kosmos")
     (project / ".agents" / "graph").mkdir(parents=True, exist_ok=True)
 
     # 3. branchements par agent
@@ -742,7 +831,7 @@ def main():
     idx = run_hook(project, py_exe, ["index"])
     tests = self_test(project, py_exe)
 
-    tracked = [HOOK_REL, ".agents/memory/PROTOCOLE.md", ".agents/memory/GRAPHE.md"]
+    tracked = [HOOK_REL, PATTERNS_REL, ".agents/memory/PROTOCOLE.md", ".agents/memory/GRAPHE.md"]
     manifest = {"version": version, "agents": agents, "installed": old_manifest.get("installed", stamp),
                 "updated": stamp, "blocks": blocks,
                 "files": {r: sha((project / r).read_bytes()) for r in tracked if (project / r).exists()}}

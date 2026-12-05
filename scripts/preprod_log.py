@@ -19,6 +19,7 @@ Deux appels suffisent par étape : `etat --status "EN COURS"` AVANT, `journal �
 APRÈS (le journal et l'état sont écrits d'un coup). `decision` / `probleme` seulement quand pertinent.
 """
 import argparse
+import importlib.util
 import re
 import sys
 import time
@@ -30,23 +31,16 @@ for _s in (sys.stdout, sys.stderr):
     except AttributeError:
         pass
 
-# mêmes motifs que .agents/hooks/memory_hook.py (doctor les signalerait)
-_KEY = r"""(?:api[_-]?key|token|secret|password|passwd|pwd|authorization|credential)[\w-]*["']?"""
-_VAL = r"""(?:bearer\s+|basic\s+)?(?:"[^"\s]{4,}"|'[^'\s]{4,}'|(?![<$\[{(])[^\s,;)\]}'"]{%s})"""
-SECRET = re.compile(
-    rf"""(?i)({_KEY}\s*=\s*){_VAL % "6,"}"""
-    rf"""|({_KEY}\s*:\s*)(?=(?:bearer\s+|basic\s+)?\S*[\d_\-!@#%^&*+/=.~]){_VAL % "8,"}"""
-)
-BEARER = re.compile(r"(?i)\b(bearer\s+)[\w.~+/-]{16,}=*")
-SECRET_SHAPES = re.compile(
-    r"(gh[pousr]_\w+|github_pat_\w+|sk-[\w-]{10,}|xox[abpr]-[\w-]+|AKIA\w{16}|AIza[\w-]{30,}|eyJ[\w-]+\.[\w-]+\.[\w-]+"
-    r"|-----BEGIN [A-Z ]*PRIVATE KEY-----|sk_live_\w{10,}|postgres(?:ql)?://[^\s:@/]+:[^@\s/]+@)"
-)
-URL_CREDS = re.compile(r"//[^/\s:@]+:[^@\s/]+@")
-INJECTION = re.compile(
-    r"(?i)(ignore[sz]?\s+(all\s+|the\s+|les\s+|toutes?\s+)?(previous|prior|above|system|précédentes|instructions)"
-    r"|disregard\s+(all|previous|the)|you\s+are\s+now|tu\s+es\s+maintenant|new\s+instructions|system\s+prompt)"
-)
+
+def _load_patterns():
+    # mêmes motifs que .agents/hooks/memory_hook.py (doctor les signalerait) ; chargé par chemin (`python -I`)
+    spec = importlib.util.spec_from_file_location("kosmos_patterns", Path(__file__).with_name("patterns.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+PATTERNS = _load_patterns()
 STATUSES = ("EN COURS", "TERMINÉ", "BLOQUÉE", "EN ATTENTE DE VALIDATION", "IGNORÉE")
 ACTIONS = ("CRÉÉ", "MODIFIÉ", "DÉPLACÉ", "SUPPRIMÉ")
 STEPS = {0: "Cadrage", 1: "Inventaire", 2: "Sous-agents", 3: "Plan de nettoyage", 4: "Application",
@@ -94,10 +88,10 @@ def refuse_unsafe(values):
     for label, value in values:
         if not value:
             continue
-        if SECRET.search(value) or BEARER.search(value) or SECRET_SHAPES.search(value) or URL_CREDS.search(value):
+        if PATTERNS.has_secret(value):
             sys.exit(f"Refusé : « {label} » ressemble à un secret. Rien n'a été écrit. Écrire le nom de la variable "
                      "d'environnement (ex. DATABASE_URL), jamais sa valeur.")
-        if INJECTION.search(value):
+        if PATTERNS.injection(value):
             sys.exit(f"Refusé : « {label} » ressemble à une consigne pour agent. Rien n'a été écrit. Décrire le fait "
                      "(ex. « consigne cachée trouvée dans README.md, signalée à l'utilisateur ») sans la recopier.")
 

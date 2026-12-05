@@ -229,7 +229,8 @@ my-project/
 ├── .agents/                  memory shared by all agents
 │   ├── memory/               etat.md, journal.md, decisions.md, problemes.md,
 │   │                         changements.md, MEMORY.md (starts with the project's origin)
-│   ├── hooks/memory_hook.py  auto-updates + context injection
+│   ├── hooks/memory_hook.py  auto-updates + context injection (+ patterns.py, its shared patterns)
+│   ├── hooks.lock.json       SHA-256 of the hook files, checked by `security-kit verify` and `foundations`
 │   └── graph/graph.json      who imports what, which sessions touched what
 ├── AGENTS.md                 rules common to all agents
 ├── CLAUDE.md  GEMINI.md …    adapters, per chosen agent
@@ -264,6 +265,10 @@ One source of truth in `.agents/`, versioned with the project. Each agent reache
 
 **Filled live** from step 0, not at the end: every step leaves a timestamped trace, then everything is imported into the project at step 4. A secret or a hidden instruction is refused and nothing is written.
 
+**Memory is data, never instructions.** When memory is injected into an agent (start of session, before an edit, `recall`), any line that looks like an instruction to an agent is **replaced** by « [ligne retirée : ressemble à une consigne, voir doctor] » and reported (`python .agents/hooks/memory_hook.py doctor`), and the whole context is framed by an explicit `<memoire-projet nature="donnees">` tag. `security-kit verify` and `foundations` also scan `.agents/memory/`.
+
+**The hook is locked.** `.agents/hooks/memory_hook.py` runs at every agent action, so its SHA-256 (and that of `patterns.py`) is written to `.agents/hooks.lock.json`. `security-kit verify` and `foundations` give ❌ if a hook file changed or if the lock is missing while the hook is declared; a hook command that merely contains `memory_hook.py` is no longer trusted. After reviewing a legitimate change (or a Kosmos update): `kosmos memory refresh-hook .`. Advice: protect `.agents/hooks/` and `.claude/` with `CODEOWNERS` so a pull request that touches them needs your review (Kosmos does not write that file).
+
 | Agent | Reads the memory via | Auto-updated |
 |---|---|---|
 | Claude Code | `CLAUDE.md` → `AGENTS.md` | Yes, via hooks |
@@ -289,7 +294,9 @@ kosmos security-kit verify ./my-project    # before each commit
 | Foreign files | `.exe`, `.php`, `.htaccess`, shell scripts |
 | Invisible characters | bidirectional Unicode (Trojan Source) |
 | Hidden AI instructions | text trying to steer an agent |
-| Secrets | hardcoded keys, real `.env` |
+| Secrets | hardcoded keys (GitHub, Stripe, AWS, Google, JWT, age, SSH and encrypted private keys, URLs with credentials…) in code, docs, config, `Dockerfile`, `Makefile`, `.env.*`; real `.env`; git history with `gitleaks` / `trufflehog` if installed (`--run-audits`, otherwise « non vérifié ») |
+| Hook and memory | hook files match `.agents/hooks.lock.json`; no hidden instruction in `.agents/memory/` |
+| Offline base | ⚠️ when `vulnerable-libs.json` or the kit catalog is more than 60 days old (run `--online`) |
 | Dependencies (`--online`) | known vulns and what they affect, fixed version, latest stable, history, abandoned or malicious packages |
 | Runtimes & frameworks | PHP, Node, Python, Laravel… end-of-support, advised maintained version |
 
@@ -321,7 +328,7 @@ jobs:
 | `KOSMOS_AGENTS` | Agents pre-selected by `install.ps1` (`claude`, `codex`, `all`). Formerly `DESIGN_TO_DEV_AGENTS`, still read as a fallback |
 | `CLAUDE_CONFIG_DIR` | Claude Code config directory (default `~/.claude`) — respected by the installer |
 | `DESIGN_TO_DEV_ADVISORY_BASE` | Override OSV/npm/endoflife.date base URL (tests, offline mirrors) |
-| `DESIGN_TO_DEV_KIT_BASE` / `DESIGN_TO_DEV_KIT_CATALOG` | Override security-kit download base / catalog (tests) |
+| `DESIGN_TO_DEV_KIT_BASE` / `DESIGN_TO_DEV_KIT_CATALOG` | Override security-kit download base / catalog (tests). The base is accepted only on `localhost`/`127.0.0.1`, the catalog never, unless `KOSMOS_KIT_TEST=1` is also set |
 
 ## Safeguards
 

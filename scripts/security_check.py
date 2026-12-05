@@ -7,7 +7,8 @@ sévérité n'est attribuée ici : seule une vérification humaine ou un audit c
 (skill security-audit) confirme une vulnérabilité.
 
   security_check.py scan <dossier> [--json] [--out findings.json]
-  security_check.py foundations <cible> [--out docs/security/fondations.md] [--strict] [--run-audits] [--online] [--json]
+  security_check.py foundations <cible> [--out docs/security/fondations.md] [--strict] [--run-audits] [--online]
+                                [--registry <url>] [--json]
   security_check.py deps <cible> [--online] [--out docs/security/dependances.md] [--strict] [--json]
   security_check.py requirements --intent dashboard[,backend] [--inventory design-inventory.json] [--out exigences.md] [--folder <cible>]
   security_check.py migrate-pq <cible> [--dry-run] [--compat-tls12] [--json]
@@ -44,7 +45,16 @@ def _load(name, filename):
 
 
 PQ = _load("kosmos_pq_check", "pq_check.py")
+PATTERNS = _load("kosmos_patterns", "patterns.py")  # secrets : mêmes formats que le hook mémoire et preprod_log
 CODE_EXT |= PQ.EXTRA_EXT
+# fichiers lus seulement pour les secrets (les règles de code n'y ont pas de sens : docs, config, autres langages)
+SECRET_EXT = {".md", ".txt", ".sh", ".ps1", ".tf", ".tfvars", ".ini", ".cfg", ".conf", ".properties", ".go", ".php",
+              ".rb", ".java", ".cs", ".env", ".yaml", ".yml", ".toml", ".json", ".xml"}
+# clé=valeur sans guillemets reconnue dans ces fichiers de configuration (Dockerfile, .env.*, .ini…)
+BARE_EXT = {".env", ".ini", ".cfg", ".conf", ".properties", ".sh", ".ps1", ".tfvars", ".yaml", ".yml", ".toml",
+            ".dockerfile", ".makefile"}
+NAMED = {"dockerfile": ".dockerfile", "containerfile": ".dockerfile", "makefile": ".makefile",
+         "gnumakefile": ".makefile"}
 WEB = ("vitrine", "dashboard", "backend")
 
 # (id, titre, regex, extensions ou None, CWE, ASVS, correctif minimal)
@@ -102,10 +112,7 @@ RULES = [
 ]
 RULES = [(i, t, re.compile(r), e, c, a, f) for i, t, r, e, c, a, f in RULES]
 
-SECRET_RE = re.compile(
-    r"""(?i)(?P<k>api[_-]?key|secret|passw(or)?d|pwd|token|private[_-]?key|client[_-]?secret|database_url|dsn)\s*["']?\s*[:=]\s*["'](?P<v>[^"'\s$<{]{8,})["']"""
-    r"""|(?P<v2>sk_live_[0-9A-Za-z]{10,}|sk-[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{30,}|AKIA[0-9A-Z]{16}|xox[bp]-[0-9A-Za-z-]{10,}|-----BEGIN (RSA |EC )?PRIVATE KEY-----)""")
-PLACEHOLDER_RE = re.compile(r"(?i)(example|changeme|your[_-]|xxx|placeholder|dummy|test|<|\*{3}|process\.env|import\.meta\.env|env\()")
+PLACEHOLDER_RE = PATTERNS.PLACEHOLDER_RE  # + liste exacte de valeurs factices (PATTERNS.FAKE_VALUES)
 
 
 def walk(root):
@@ -135,6 +142,27 @@ def finding(rule, title, rel, line, cwe, asvs, fix, status="candidate", evidence
             "fix": fix, "evidence": evidence[:160]}
 
 
+def search_line(rx, line):
+    """Premier constat d'une ligne ; une ligne longue (JS minifié) est lue par fenêtres qui se chevauchent."""
+    for start, chunk in PATTERNS.windows(line):
+        m = rx.search(chunk)
+        if m:
+            return line.strip() if len(line) <= PATTERNS.WINDOW else \
+                "…" + chunk[max(0, m.start() - 60): m.end() + 60].strip() + "…"
+    return None
+
+
+def secrets_in(rel, text, ext):
+    out = []
+    for n, line in enumerate(text.splitlines(), 1):
+        for key, value in PATTERNS.find_secrets(line, bare=ext in BARE_EXT):
+            out.append(finding("hardcoded-secret", "Secret probable dans le code", rel, n, "CWE-798",
+                               "V13.3.1 (4.0.3 : V2.10.4)",
+                               "Déplacer dans une variable d'environnement ; révoquer et régénérer la valeur exposée.",
+                               evidence=f"{key} = {mask(value)}"))
+    return out
+
+
 def scan_file(rel, text, ext):
     out = []
     lines = text.splitlines()
@@ -142,23 +170,26 @@ def scan_file(rel, text, ext):
         if exts and ext not in exts:
             continue
         for n, line in enumerate(lines, 1):
-            if len(line) > 2000:
-                continue
-            if rx.search(line):
-                out.append(finding(rid, title, rel, n, cwe, asvs, fix, evidence=line.strip()))
-    for n, line in enumerate(lines, 1):
-        for m in SECRET_RE.finditer(line):
-            value = m.group("v") or m.group("v2")
-            if not value or PLACEHOLDER_RE.search(value):
-                continue
-            out.append(finding("hardcoded-secret", "Secret probable dans le code", rel, n, "CWE-798", "V13.3.1 (4.0.3 : V2.10.4)",
-                               "Déplacer dans une variable d'environnement ; révoquer et régénérer la valeur exposée.",
-                               evidence=f"{m.group('k') or 'clé'} = {mask(value)}"))
+            evidence = search_line(rx, line)
+            if evidence is not None:
+                out.append(finding(rid, title, rel, n, cwe, asvs, fix, evidence=evidence))
+    out += secrets_in(rel, text, ext)
     for rid, n, evidence in PQ.scan_text(rel, text, ext, Path(rel).name):
         title, cwe, asvs, fix = PQ.RULE_INFO[rid]
         out.append(finding(rid, title, rel, n, cwe, asvs, fix, evidence=evidence,
                            status="needs_validation" if rid in PQ.WATCH_RULES else "candidate"))
     return out
+
+
+def file_ext(name):
+    """Extension utile : `.env.local` → .env, `Dockerfile` / `prod.Dockerfile` → .dockerfile, `Makefile` → .makefile."""
+    low = name.lower()
+    if low.startswith(".env"):
+        return ".env"
+    for key, ext in NAMED.items():
+        if low == key or low.startswith(key + ".") or low.endswith("." + key):
+            return ext
+    return Path(low).suffix
 
 
 def collect(root):
@@ -170,11 +201,15 @@ def collect(root):
         if PQ.skipped(rel):  # sauvegardes de la migration post-quantique
             continue
         names.add(p.name.lower())
-        ext = p.suffix.lower() if p.suffix else (".env" if p.name.startswith(".env") else "")
+        ext = file_ext(p.name)
         if p.name.startswith(".env") and p.name not in (".env.example", ".env.sample", ".env.template"):
             findings.append(finding("env-file", "Fichier .env réel présent", rel, 0, "CWE-538", "V13.4.6 (4.0.3 : V14.3.3)",
                                     "Ne jamais committer .env : l'ajouter au .gitignore, fournir .env.example sans valeurs."))
+        if p.name == ".env.example":  # modèle sans valeurs, par convention
+            continue
         if ext not in CODE_EXT:
+            if ext in SECRET_EXT or ext in BARE_EXT:
+                findings += secrets_in(rel, read(p), ext)
             continue
         text = read(p)
         if ext in (".html", ".htm") and re.search(r"<(html|body)\b", text, re.I):
@@ -606,6 +641,8 @@ def main():
     f.add_argument("--online", action="store_true",
                    help="vérifier failles, versions stables et support en ligne (OSV.dev, registres, endoflife.date)")
     f.add_argument("--json", action="store_true")
+    f.add_argument("--registry", help="registre npm pour `npm audit` (défaut : https://registry.npmjs.org ; le "
+                                      ".npmrc du projet analysé est ignoré)")
     f.add_argument("--write", action="store_true",
                    help="écrire le rapport même dans un export de design (déconseillé : la source "
                         "n'est jamais modifiée par défaut)")
@@ -633,13 +670,20 @@ def main():
         return scan(args.folder, args.json, args.out)
     if args.cmd == "foundations":
         return load_foundations().run(args.folder, args.out, args.strict, args.run_audits, args.json, collect,
-                                      skill_version(), args.online, force_write=args.write)
+                                      skill_version(), args.online, force_write=args.write,
+                                      registry=check_registry(args.registry))
     if args.cmd == "deps":
         return load_foundations().run_deps(args.folder, args.out, args.online, args.json, args.strict,
                                            skill_version(), force_write=args.write)
     if args.cmd == "migrate-pq":
         return migrate_pq(args.folder, args.dry_run, args.compat_tls12, args.json)
     return requirements(args.intent, args.inventory, args.out, args.folder)
+
+
+def check_registry(url):
+    if url and not re.match(r"^https://[\w.-]+(?::\d+)?(?:/[\w./-]*)?$", url):
+        sys.exit(f"--registry : URL https attendue (reçu « {url} »)")
+    return url
 
 
 def migrate_pq(folder, dry_run, compat, as_json):

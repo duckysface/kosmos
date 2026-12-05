@@ -459,7 +459,7 @@ class SecurityKitTest(Base):
         self.addCleanup(server.shutdown)
         self.env = {**{k: v for k, v in NO_PROFILE.items() if "proxy" not in k.lower()},
                     "DESIGN_TO_DEV_KIT_BASE": f"http://127.0.0.1:{server.server_address[1]}",
-                    "DESIGN_TO_DEV_KIT_CATALOG": str(self.catalog)}
+                    "DESIGN_TO_DEV_KIT_CATALOG": str(self.catalog), "KOSMOS_KIT_TEST": "1"}
 
     def kit(self, *args):
         r = subprocess.run([PY, "-I", str(KIT), *map(str, args)], capture_output=True, text=True, encoding="utf-8",

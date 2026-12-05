@@ -37,10 +37,24 @@ for _s in (sys.stdout, sys.stderr):
 
 SKILL = Path(__file__).resolve().parent.parent
 CATALOG_FILE = SKILL / "references" / "security-kit.json"
-CATALOG_ENV = "DESIGN_TO_DEV_KIT_CATALOG"  # tests : catalogue de substitution
-BASE_ENV = "DESIGN_TO_DEV_KIT_BASE"        # tests : remplace codeload.github.com par un serveur local
+CATALOG_ENV = "DESIGN_TO_DEV_KIT_CATALOG"  # tests : catalogue de substitution (seulement avec KOSMOS_KIT_TEST=1)
+BASE_ENV = "DESIGN_TO_DEV_KIT_BASE"        # tests : serveur local (localhost) ou, avec KOSMOS_KIT_TEST=1, autre hôte
+TEST_ENV = "KOSMOS_KIT_TEST"
 CODELOAD = "https://codeload.github.com"
 LOCAL = {"127.0.0.1", "localhost", "::1"}
+HOOK_REL = ".agents/hooks/memory_hook.py"
+HOOKS_DIR = ".agents/hooks"
+HOOKS_LOCK_REL = ".agents/hooks.lock.json"
+MEMORY_REL = ".agents/memory"
+REFRESH = "`kosmos memory refresh-hook .`"
+# formes exactes écrites par scaffold_memory.py (Claude Code, Codex) : un hook qui « contient » memory_hook.py
+# ne suffit pas
+HOOK_CMD_RES = (
+    re.compile(r'^(?:"[^"]+"|\S+) "\$CLAUDE_PROJECT_DIR/\.agents/hooks/memory_hook\.py" --agent [a-z]+$'),
+    re.compile(r'^python3 "\$\(git rev-parse --show-toplevel\)/\.agents/hooks/memory_hook\.py" --agent codex$'),
+    re.compile(r"^python \.agents/hooks/memory_hook\.py --agent codex$"),
+)
+PY_EXE_RE = re.compile(r"(?i)^(?:python[\d.]*|py)(?:\.exe)?$")
 USER_AGENT = "kosmos (+https://github.com/duckysface/design-to-dev)"
 TIMEOUT, MAX_ARCHIVE, MAX_FILE = 60, 200 * 1024 * 1024, 4 * 1024 * 1024
 LOCK_REL = ".claude/security-kit.lock.json"
@@ -82,12 +96,27 @@ def load_foundations():
     return mod
 
 
+def test_mode():
+    return os.environ.get(TEST_ENV) == "1"
+
+
 def load_catalog():
-    path = Path(os.environ.get(CATALOG_ENV) or CATALOG_FILE)
+    override = os.environ.get(CATALOG_ENV)
+    if override and not test_mode():
+        raise SystemExit(f"{CATALOG_ENV} refusé : un catalogue de substitution remplace les empreintes vérifiées. "
+                         f"Réservé aux tests ({TEST_ENV}=1).")
+    path = Path(override or CATALOG_FILE)
     data = json.loads(path.read_text(encoding="utf-8"))
+    for key, src in data["sources"].items():
+        if not safe_rel(src.get("license_file", "LICENSE")):
+            raise SystemExit(f"Catalogue invalide : chemin dangereux « {src.get('license_file')} » (source {key})")
     for s in data["skills"]:
         if not NAME_RE.match(s["name"]) or s["source"] not in data["sources"]:
             raise SystemExit(f"Catalogue invalide : {s.get('name')}")
+        bad = [r for r in [s["path"], *s["files"]] if not isinstance(r, str) or not safe_rel(r)]
+        if bad:
+            raise SystemExit(f"Catalogue invalide : chemin dangereux « {bad[0]} » (skill {s['name']}) — "
+                             "ni `..`, ni chemin absolu")
     return data
 
 
@@ -96,8 +125,10 @@ def sha256(data):
 
 
 def safe_rel(rel):
+    """Chemin relatif simple : ni absolu (y compris `C:`), ni `..`, ni `\\`."""
     p = Path(rel)
-    return not p.is_absolute() and ".." not in p.parts and rel == p.as_posix() and not rel.startswith("/")
+    return (bool(rel) and not p.is_absolute() and not p.drive and ".." not in rel.split("/") and "\\" not in rel
+            and rel == p.as_posix() and not rel.startswith("/"))
 
 
 # ---------------------------------------------------------------- sélection
@@ -147,9 +178,12 @@ def base_url():
     if not base:
         return CODELOAD
     u = urllib.parse.urlparse(base)
-    if u.scheme == "https" or (u.scheme == "http" and u.hostname in LOCAL):
+    if u.scheme not in ("http", "https") or (u.scheme == "http" and u.hostname not in LOCAL):
+        raise SystemExit(f"{BASE_ENV} doit être en https (ou http sur localhost)")
+    if u.hostname in LOCAL or test_mode():
         return base.rstrip("/")
-    raise SystemExit(f"{BASE_ENV} doit être en https (ou http sur localhost)")
+    raise SystemExit(f"{BASE_ENV} refusé : seul un hôte localhost est accepté, ou tout hôte avec {TEST_ENV}=1 "
+                     "(tests). Sans ces variables, le kit télécharge depuis codeload.github.com.")
 
 
 class Limited(io.RawIOBase):
@@ -534,12 +568,120 @@ def verify(root, catalog):
                                                      text.startswith("`.agents/hooks/")):
             continue
         items.append((level, check, text))
-    items += settings_checks(root)
+    items += scan_memory(root)
+    integrity = hook_integrity(root)
+    items += integrity
+    intact = any(lv == OK for lv, _, _ in integrity) and not any(lv == BLOCK for lv, _, _ in integrity)
+    items += settings_checks(root, intact=intact)
     return lock, items, trusted
 
 
-def settings_checks(root):
-    """Hooks et permissions déclarés dans les réglages du projet : ce qui s'exécute sans demander."""
+def memory_files(root):
+    """Fichiers texte de la mémoire partagée (.agents/memory/), injectée dans chaque session d'agent."""
+    base = root / MEMORY_REL
+    if not base.is_dir():
+        return {}
+    return {p.relative_to(root).as_posix(): p.read_bytes() for p in sorted(base.rglob("*.md"))
+            if p.is_file() and p.stat().st_size <= MAX_FILE}
+
+
+def scan_memory(root):
+    """Consignes cachées et caractères invisibles dans la mémoire (pas les contrôles propres aux skills)."""
+    f = load_foundations()
+    rep = f.Report()
+    pseudo = []
+    for rel, data in memory_files(root).items():
+        pseudo.append((_Pseudo(rel), data.decode("utf-8", "replace")))
+    f.check_unicode(rep, pseudo, None)
+    f.check_injection(rep, pseudo, None)
+    return [(level, "memoire", text) for level in (BLOCK, WARN) for _, text in rep.items[level]]
+
+
+class _Pseudo:  # chemin factice : les contrôles des fondations n'utilisent que relative_to().as_posix() et suffix
+    def __init__(self, rel):
+        self.rel, self.suffix = rel, Path(rel).suffix
+
+    def relative_to(self, _):
+        return Path(self.rel)
+
+
+def hook_commands(root):
+    """[(fichier, événement, commande)] des hooks déclarés dans les réglages du projet."""
+    out = []
+    for rel in (".claude/settings.json", ".claude/settings.local.json", ".codex/hooks.json"):
+        p = root / rel
+        try:
+            data = json.loads(p.read_text(encoding="utf-8-sig")) if p.is_file() else {}
+        except (OSError, ValueError):
+            continue
+        hooks = data.get("hooks", {}) if isinstance(data, dict) else {}
+        for event, entries in (hooks.items() if isinstance(hooks, dict) else []):
+            for entry in entries if isinstance(entries, list) else []:
+                for h in (entry.get("hooks", []) if isinstance(entry, dict) else []):
+                    if isinstance(h, dict):
+                        for key in ("command", "commandWindows"):
+                            if isinstance(h.get(key), str) and h[key]:
+                                out.append((rel, event, h[key]))
+    return out
+
+
+def file_digest(path):
+    return hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+
+
+def hook_integrity(root):
+    """Empreintes de .agents/hooks/ comparées au verrou .agents/hooks.lock.json (écrit par scaffold_memory) :
+    ❌ si une empreinte diffère, si un fichier manque, ou si le verrou manque alors que le hook est déclaré."""
+    hooks = root / HOOKS_DIR
+    present = sorted(p.relative_to(root).as_posix() for p in hooks.rglob("*")
+                     if p.is_file() and "__pycache__" not in p.parts) if hooks.is_dir() else []
+    declared = any("memory_hook.py" in cmd for _, _, cmd in hook_commands(root))
+    if not declared and not present:
+        return []
+    lock_path = root / HOOKS_LOCK_REL
+    try:
+        files = json.loads(lock_path.read_text(encoding="utf-8"))["files"] if lock_path.is_file() else None
+        if files is not None and not isinstance(files, dict):
+            raise ValueError
+    except (OSError, ValueError, KeyError, TypeError):
+        return [(BLOCK, "hook", f"`{HOOKS_LOCK_REL}` illisible : empreinte du hook mémoire non vérifiable — relire "
+                                f"`{HOOK_REL}`, puis {REFRESH}")]
+    if files is None:
+        return [(BLOCK, "hook", f"`{HOOKS_LOCK_REL}` absent alors que le hook mémoire est déclaré : `{HOOK_REL}` "
+                                f"s'exécute à chaque action d'agent sans empreinte vérifiable — le relire, puis {REFRESH}")]
+    items = []
+    if HOOK_REL not in files and (root / HOOK_REL).exists():
+        items.append((BLOCK, "hook", f"`{HOOK_REL}` absent du verrou `{HOOKS_LOCK_REL}` — le relire, puis {REFRESH}"))
+    for rel, want in sorted(files.items()):
+        p = root / rel
+        if not isinstance(rel, str) or not safe_rel(rel) or not rel.startswith(HOOKS_DIR + "/"):
+            items.append((BLOCK, "hook", f"`{HOOKS_LOCK_REL}` : chemin inattendu « {rel} » — {REFRESH}"))
+        elif not p.is_file():
+            items.append((BLOCK, "hook", f"`{rel}` manquant (listé dans `{HOOKS_LOCK_REL}`) — {REFRESH}"))
+        elif file_digest(p) != want:
+            items.append((BLOCK, "hook", f"`{rel}` modifié depuis l'installation (empreinte différente de "
+                                         f"`{HOOKS_LOCK_REL}`) : il s'exécute à chaque action d'agent — comparer avec "
+                                         f"le modèle de Kosmos, puis {REFRESH} si la modification est voulue"))
+        else:
+            items.append((OK, "hook", f"`{rel}` : empreinte conforme au verrou `{HOOKS_LOCK_REL}`"))
+    for rel in present:
+        if rel not in files:
+            items.append((WARN, "hook", f"`{rel}` : fichier de `{HOOKS_DIR}/` non couvert par le verrou — vérifier "
+                                        "qu'aucun hook ne le lance"))
+    return items
+
+
+def expected_hook(cmd):
+    """Vrai si la commande est exactement l'une de celles qu'écrit scaffold_memory (interpréteur Python compris)."""
+    if not any(rx.match(cmd.strip()) for rx in HOOK_CMD_RES):
+        return False
+    exe = cmd.strip().split('"')[1] if cmd.strip().startswith('"') else cmd.strip().split()[0]
+    return bool(PY_EXE_RE.match(Path(exe.replace("\\", "/")).name))
+
+
+def settings_checks(root, intact=False):
+    """Hooks et permissions déclarés dans les réglages du projet : ce qui s'exécute sans demander. Un hook mémoire
+    n'est ✅ que sous sa forme exacte ET si son empreinte est conforme au verrou (`intact`)."""
     out = []
     for rel in (".claude/settings.json", ".claude/settings.local.json", ".codex/hooks.json"):
         p = root / rel
@@ -566,10 +708,15 @@ def settings_checks(root):
                         continue
                     level = WARN if re.search(r"(?i)\b(curl|wget|iwr|irm|invoke-webrequest|nc|ncat)\b|\|\s*(ba)?sh\b|"
                                               r"base64\s+-d", cmd) else OK
-                    if level == OK and "memory_hook.py" not in cmd:
+                    note = " — vérifier ce qu'il lance"
+                    if level == OK and not expected_hook(cmd):
                         level = WARN
-                    out.append((level, "hooks", f"`{rel}` : hook {event} « {cmd[:90]} »"
-                                + ("" if level == OK else " — vérifier ce qu'il lance")))
+                    elif level == OK and not intact:
+                        level, note = WARN, " — hook mémoire dont l'empreinte n'est pas vérifiée (voir « hook »)"
+                    out.append((level, "hooks", f"`{rel}` : hook {event} « {cmd[:90]} »" + ("" if level == OK else note)))
+                    win = h.get("commandWindows") if isinstance(h, dict) else None
+                    if isinstance(win, str) and win and not expected_hook(win):
+                        out.append((WARN, "hooks", f"`{rel}` : hook {event} (Windows) « {win[:90]} »{note}"))
     return out
 
 
@@ -578,8 +725,9 @@ def render_verify(lock, items, date):
     lines = [f"# Kit de sécurité et configuration des agents — {date}", "",
              f"{n[OK]} ✅ · {n[WARN]} ⚠️ · {n[BLOCK]} ❌ — skills du kit : {len(lock['skills'])}", "",
              "Contrôles : empreintes des skills du kit, consignes cachées et caractères invisibles dans `.claude/`, "
-             "`.agents/skills/`, `.codex/` et les fichiers d'instructions, commandes exécutées au chargement d'une "
-             "skill, hooks et permissions des réglages.", "",
+             "`.agents/skills/`, `.codex/`, la mémoire `.agents/memory/` et les fichiers d'instructions, commandes "
+             "exécutées au chargement d'une skill, empreinte du hook mémoire (`.agents/hooks.lock.json`), hooks et "
+             "permissions des réglages.", "",
              "| | Contrôle | Détail |", "|---|---|---|"]
     order = {BLOCK: 0, WARN: 1, OK: 2}
     for level, check, text in sorted(items, key=lambda x: order[x[0]]):

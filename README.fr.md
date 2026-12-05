@@ -229,7 +229,8 @@ mon-projet/
 ├── .agents/                  mémoire partagée par tous les agents
 │   ├── memory/               etat.md, journal.md, decisions.md, problemes.md,
 │   │                         changements.md, MEMORY.md (commence par l'origine du projet)
-│   ├── hooks/memory_hook.py  mises à jour automatiques + injection de contexte
+│   ├── hooks/memory_hook.py  mises à jour automatiques + injection de contexte (+ patterns.py, ses motifs)
+│   ├── hooks.lock.json       empreintes SHA-256 du hook, vérifiées par `security-kit verify` et `foundations`
 │   └── graph/graph.json      qui importe qui, quelles sessions ont touché quoi
 ├── AGENTS.md                 règles communes à tous les agents
 ├── CLAUDE.md  GEMINI.md …    adaptateurs, selon les agents choisis
@@ -264,6 +265,10 @@ Une seule source de vérité dans `.agents/`, versionnée avec le projet. Chaque
 
 **Remplie en direct** dès l'étape 0, pas à la fin : chaque étape laisse une trace horodatée, puis tout est importé dans le projet à l'étape 4. Un secret ou une consigne cachée est refusé et rien n'est écrit.
 
+**La mémoire est une donnée, jamais une consigne.** Quand elle est injectée dans un agent (début de session, avant une modification, `recall`), chaque ligne qui ressemble à une consigne pour agent est **remplacée** par « [ligne retirée : ressemble à une consigne, voir doctor] » et signalée (`python .agents/hooks/memory_hook.py doctor`), et tout le contexte est encadré par une balise explicite `<memoire-projet nature="donnees">`. `security-kit verify` et `foundations` scannent aussi `.agents/memory/`.
+
+**Le hook est verrouillé.** `.agents/hooks/memory_hook.py` s'exécute à chaque action d'agent : son empreinte SHA-256 (et celle de `patterns.py`) est écrite dans `.agents/hooks.lock.json`. `security-kit verify` et `foundations` mettent ❌ si un fichier du hook a changé ou si le verrou manque alors que le hook est déclaré ; une commande qui contient seulement « memory_hook.py » ne suffit plus. Après relecture d'une modification voulue (ou une mise à jour de Kosmos) : `kosmos memory refresh-hook .`. Conseil : protéger `.agents/hooks/` et `.claude/` par un fichier `CODEOWNERS`, pour qu'une pull request qui les touche passe par ta relecture (Kosmos n'écrit pas ce fichier).
+
 | Agent | Lit la mémoire via | Mise à jour automatique |
 |---|---|---|
 | Claude Code | `CLAUDE.md` → `AGENTS.md` | Oui, par hooks |
@@ -289,7 +294,9 @@ kosmos security-kit verify ./mon-projet    # avant chaque commit
 | Fichiers étrangers | `.exe`, `.php`, `.htaccess`, scripts shell |
 | Caractères invisibles | Unicode bidirectionnel (Trojan Source) |
 | Consignes cachées pour IA | texte qui tente de piloter un agent |
-| Secrets | clés en dur, vrai `.env` |
+| Secrets | clés en dur (GitHub, Stripe, AWS, Google, JWT, age, clés privées SSH et chiffrées, URL avec identifiants…) dans le code, la doc, la config, `Dockerfile`, `Makefile`, `.env.*` ; vrai `.env` ; historique git avec `gitleaks` / `trufflehog` s'ils sont installés (`--run-audits`, sinon « non vérifié ») |
+| Hook et mémoire | fichiers du hook conformes à `.agents/hooks.lock.json` ; aucune consigne cachée dans `.agents/memory/` |
+| Base hors ligne | ⚠️ si `vulnerable-libs.json` ou le catalogue du kit a plus de 60 jours (relancer avec `--online`) |
 | Dépendances (`--online`) | failles connues et ce qu'elles touchent, version corrigée, dernière version stable, historique, paquets abandonnés ou malveillants |
 | Runtimes et frameworks | PHP, Node, Python, Laravel… en fin de support, version maintenue conseillée |
 
@@ -321,7 +328,7 @@ jobs:
 | `KOSMOS_AGENTS` | Agents présélectionnés par `install.ps1` (`claude`, `codex`, `all`). Ancien nom `DESIGN_TO_DEV_AGENTS`, toujours lu en repli |
 | `CLAUDE_CONFIG_DIR` | Dossier de config de Claude Code (défaut `~/.claude`) — respecté par l'installateur |
 | `DESIGN_TO_DEV_ADVISORY_BASE` | URL de base alternative pour OSV/npm/endoflife.date (tests, miroirs hors ligne) |
-| `DESIGN_TO_DEV_KIT_BASE` / `DESIGN_TO_DEV_KIT_CATALOG` | Base de téléchargement / catalogue alternatifs du kit de sécurité (tests) |
+| `DESIGN_TO_DEV_KIT_BASE` / `DESIGN_TO_DEV_KIT_CATALOG` | Base de téléchargement / catalogue alternatifs du kit de sécurité (tests). La base n'est acceptée que sur `localhost`/`127.0.0.1`, le catalogue jamais, sauf avec `KOSMOS_KIT_TEST=1` |
 
 ## Garde-fous
 

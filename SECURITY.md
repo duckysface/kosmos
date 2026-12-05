@@ -6,8 +6,10 @@ Seule la dernière version publiée sur npm reçoit des correctifs de sécurité
 
 | Version | Suivie |
 |---|---|
-| 2.5.x | ✅ |
-| < 2.5 | ❌ (mets à jour : `kosmos install`) |
+| 3.x | ✅ |
+| < 3.0 | ❌ (mets à jour : `kosmos install`) |
+
+Cette table suit la version majeure de `package.json` (un test le vérifie).
 
 ## Signaler une faille
 
