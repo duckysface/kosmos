@@ -716,7 +716,8 @@ def settings_checks(root, intact=False):
                     out.append((level, "hooks", f"`{rel}` : hook {event} « {cmd[:90]} »" + ("" if level == OK else note)))
                     win = h.get("commandWindows") if isinstance(h, dict) else None
                     if isinstance(win, str) and win and not expected_hook(win):
-                        out.append((WARN, "hooks", f"`{rel}` : hook {event} (Windows) « {win[:90]} »{note}"))
+                        out.append((WARN, "hooks", f"`{rel}` : hook {event} (Windows) « {win[:90]} » — vérifier "
+                                                   "ce qu'il lance"))
     return out
 
 

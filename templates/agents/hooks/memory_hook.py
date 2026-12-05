@@ -50,7 +50,7 @@ def _load_patterns():
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
         return mod
-    except (OSError, SyntaxError, ImportError, AttributeError):
+    except Exception:  # motifs illisibles : aucune mémoire injectée (échec fermé), jamais de plantage
         return None
 
 
@@ -62,6 +62,8 @@ def pat():
     if not _PATTERNS:
         _PATTERNS.append(_load_patterns())
     return _PATTERNS[0]
+
+
 NO_PATTERNS = ("[Mémoire du projet non injectée : .agents/hooks/patterns.py manque ou est illisible, la mémoire "
                "ne peut pas être filtrée. Relancer `kosmos memory refresh-hook .`]")
 IMPORT_RE = re.compile(
