@@ -386,9 +386,21 @@ def check_files(root):
 
 # --- garde-fous calculés --------------------------------------------------------------------------------------
 
-_BLOCK_RX = re.compile(r"([^{}]+)\{([^{}]*)\}")
+_BODY_RX = re.compile(r"\{([^{}]*)\}")
 _COMMENT = re.compile(r"/\*.*?\*/", re.S)
 _CSS_EXT = {".css", ".scss", ".sass", ".less", ".html", ".htm", ".vue", ".svelte", ".astro"}
+
+
+def _blocks(text):
+    """Blocs `sélecteur { corps }` sans accolade imbriquée -> (sélecteur, début du corps, corps). Le sélecteur va de
+    la dernière accolade (ou du bloc précédent) jusqu'à `{`. Temps linéaire : une expression qui capture aussi le
+    sélecteur revenait en arrière sur chaque position d'un long texte sans accolade (HTML de 150 Ko : 2 min)."""
+    prev = 0
+    for m in _BODY_RX.finditer(text):
+        start = max(text.rfind("}", prev, m.start()), text.rfind("{", prev, m.start()), prev - 1) + 1
+        prev = m.end()
+        if start < m.start():
+            yield text[start:m.start()], m.start(1), m.group(1)
 
 
 def _blank_comments(text):
@@ -508,11 +520,11 @@ def _css_rules(root):
             continue
         clean = _blank_comments(text)
         dark = dark or _DARK.search(clean) is not None
-        for m in _BLOCK_RX.finditer(_style_only(clean, ext)):
-            sels = [s for s in (_norm_selector(p) for p in _split_top(m.group(1)))
+        for selector, body_start, body in _blocks(_style_only(clean, ext)):
+            sels = [s for s in (_norm_selector(p) for p in _split_top(selector))
                     if s and not s.startswith("@") and not re.fullmatch(r"from|to|[\d.]+%", s)]
             if sels:
-                rules.append((rel, text, m.start(2), m.group(2), sels))
+                rules.append((rel, text, body_start, body, sels))
     return rules, dark
 
 
@@ -712,21 +724,78 @@ def _compound_ok(node, c):
             and all(k in node.attrs and (v is None or node.attrs[k] == v) for k, v in attrs))
 
 
-def _matches(node, parts, k=None):
-    k = len(parts) - 1 if k is None else k
-    comb, c = parts[k]
-    if not _compound_ok(node, c):
-        return False
-    if k == 0:
-        return True
-    p = node.parent
-    if comb == ">":
-        return p is not None and _matches(p, parts, k - 1)
-    while p is not None:
-        if _matches(p, parts, k - 1):
-            return True
-        p = p.parent
-    return False
+def _keys(node):
+    return frozenset(["#" + node.id] if node.id else []) | {"." + c for c in node.classes} | {node.tag}
+
+
+def _keys_of(compound):
+    tag, id_, classes, _attrs = compound
+    return frozenset(["#" + id_] if id_ else []) | {"." + c for c in classes} | ({tag} if tag else set())
+
+
+class _Dom:
+    """Éléments du balisage indexés par id, classe et balise : un sélecteur ne teste que les éléments qui portent sa
+    partie la plus à droite et dont les ancêtres portent les id, classes et balises de ses autres parties ; chaque
+    correspondance (élément, sélecteur, rang) est mémorisée."""
+
+    def __init__(self, nodes):
+        self.nodes, self.by_id, self.by_class, self.by_tag, self.memo = nodes, {}, {}, {}, {}
+        self.kept = []                           # sélecteurs déjà vus, gardés en vie : leur id() reste unique
+        self.above = {}                          # id(élément) -> clés (#id, .classe, balise) de ses ancêtres
+        for n in nodes:                          # ordre du document : le parent est vu avant ses enfants
+            p = n.parent
+            self.above[id(n)] = (self.above[id(p)] | _keys(p)) if p is not None else frozenset()
+            if n.id:
+                self.by_id.setdefault(n.id, []).append(n)
+            for c in n.classes:
+                self.by_class.setdefault(c, []).append(n)
+            self.by_tag.setdefault(n.tag, []).append(n)
+
+    def candidates(self, parts):
+        tag, id_, classes, _attrs = parts[-1][1]
+        if id_:
+            return self.by_id.get(id_, ())
+        if classes:
+            return min((self.by_class.get(c, ()) for c in classes), key=len)
+        if tag:
+            return self.by_tag.get(tag, ())
+        return self.nodes
+
+    def matches(self, node, parts, k=None):
+        k = len(parts) - 1 if k is None else k
+        key = (id(node), id(parts), k)
+        if key not in self.memo:
+            comb, c = parts[k]
+            ok = _compound_ok(node, c)
+            if ok and k > 0:
+                p = node.parent
+                if comb == ">":
+                    ok = p is not None and self.matches(p, parts, k - 1)
+                else:
+                    ok = False
+                    while p is not None and not ok:
+                        ok, p = self.matches(p, parts, k - 1), p.parent
+            self.memo[key] = ok
+        return self.memo[key]
+
+    def select(self, parts):
+        self.kept.append(parts)
+        need = frozenset().union(*(_keys_of(c) for _comb, c in parts[:-1]))
+        return [n for n in self.candidates(parts) if need <= self.above[id(n)] and self.matches(n, parts)]
+
+    def by_node(self, entries):
+        """{id(élément): [entrées dont le sélecteur le vise]}, dans l'ordre des entrées."""
+        out = {}
+        for e in entries:
+            for n in self.select(e[2]):
+                out.setdefault(id(n), []).append(e)
+        return out
+
+
+def _inline(node, decl):
+    """Dernière valeur de `decl` dans l'attribut style="" d'un élément ; None s'il n'y en a pas."""
+    found = decl.findall(node.attrs.get("style", ""))
+    return found[-1] if found else None
 
 
 def _html_selector(sel):
@@ -808,51 +877,74 @@ def pair_report(root, defined):
         """Clé de cascade : spécificité, puis rang de chargement du fichier (inconnu : avant), puis position."""
         return (r[0], rank.get(rules[r[1]][0], -1), r[1])
 
-    bg_rules = _decl_rules(rules, defined, _BG_DECL) if nodes else []
-    fg_rules = _decl_rules(rules, defined, _FG_DECL, "state") if nodes else []
-    pos_rules = _decl_rules(rules, defined, _POS_DECL) if nodes else []
-    geo_rules = _decl_rules(rules, defined, _GEO_DECL) if nodes else []
-    cover_rules = [r for r in (_decl_rules(rules, defined, _BG_DECL, "pseudo") if nodes else [])
-                   if _bg_kind(r[3], defined)[0] != "none" and _covering(rules[r[1]][3])
-                   and any(p.lower() in _OVERLAY_POS for p in _POS_DECL.findall(rules[r[1]][3]))]
-    pos_of = {}
+    def winner(hits, same):
+        """Valeur qui gagne parmi les règles qui visent un élément ; "?" si une règle incertaine s'en mêle, ou si deux
+        valeurs différentes à égalité de spécificité viennent de fichiers dont l'ordre n'est pas connu."""
+        if not hits:
+            return None
+        if any(r[4] for r in hits):
+            return "?"
+        best = max(hits, key=cascade)
+        for r in hits:
+            if r is not best and r[0] == best[0] and after(best[1], r[1]) is None and not same(r[3], best[3]):
+                return "?"
+        return best[3]
+
+    dom = _Dom(nodes)
+    if nodes:
+        bg_at = dom.by_node(_decl_rules(rules, defined, _BG_DECL))
+        fg_at = dom.by_node(_decl_rules(rules, defined, _FG_DECL, "state"))
+        pos_at = dom.by_node(_decl_rules(rules, defined, _POS_DECL))
+        geo_at = dom.by_node(_decl_rules(rules, defined, _GEO_DECL))
+        cover_at = dom.by_node([r for r in _decl_rules(rules, defined, _BG_DECL, "pseudo")
+                                if _bg_kind(r[3], defined)[0] != "none" and _covering(rules[r[1]][3])
+                                and any(p.lower() in _OVERLAY_POS for p in _POS_DECL.findall(rules[r[1]][3]))])
+    else:
+        bg_at = fg_at = pos_at = geo_at = cover_at = {}
+    same_bg = lambda a, b: _resolve_value(a, defined).lower() == _resolve_value(b, defined).lower()  # noqa: E731
+    same_pos = lambda a, b: a.strip().lower() == b.strip().lower()  # noqa: E731
+    pos_of, cover_of, node_bg = {}, {}, {}
 
     def positioned(node):
-        """Calque qui couvre son parent : position absolute ou fixed, étendu sur toute sa boîte."""
+        """Calque qui couvre son parent : position absolute ou fixed, étendu sur toute sa boîte (style="" compris).
+        None : la position dépend d'un ordre de fichiers inconnu."""
         key = id(node)
         if key not in pos_of:
-            hits = [r for r in pos_rules if _matches(node, r[2])]
-            pos_of[key] = bool(hits) and (max(hits, key=cascade)[3].lower() in _OVERLAY_POS
-                                          and _covering(";".join(rules[r[1]][3] for r in geo_rules
-                                                                 if _matches(node, r[2]))))
+            inline = _inline(node, _POS_DECL)
+            pos = inline if inline is not None else winner(pos_at.get(key, []), same_pos)
+            if pos == "?":
+                pos_of[key] = None
+            else:
+                geo = ";".join(rules[r[1]][3] for r in geo_at.get(key, [])) + ";" + node.attrs.get("style", "")
+                pos_of[key] = pos is not None and pos.strip().lower() in _OVERLAY_POS and _covering(geo)
         return pos_of[key]
 
     def covered(node, skip):
-        """Un calque posé par-dessus le fond de `node` : enfant positionné (absolute, fixed) qui est un média ou a un
-        fond, ou ::before / ::after positionné avec un fond (photo de héros, voile en dégradé…)."""
-        if any(_matches(node, r[2]) for r in cover_rules):
-            return True
-        return any(c is not skip and positioned(c) and (c.tag in _MEDIA or html_bg(c) is not None)
-                   for c in node.children)
-
-    node_bg = {}
+        """Un calque posé par-dessus le fond de `node` (ou peut-être posé) : enfant positionné (absolute, fixed) qui
+        est un média ou a un fond, ou ::before / ::after positionné avec un fond (photo de héros, voile…)."""
+        key = (id(node), id(skip))
+        if key not in cover_of:
+            cover_of[key] = id(node) in cover_at or any(
+                c is not skip and positioned(c) is not False and (c.tag in _MEDIA or html_bg(c) is not None)
+                for c in node.children)
+        return cover_of[key]
 
     def html_bg(node):
-        """Fond posé sur un élément du balisage par la règle la plus spécifique (puis la dernière) ; "?" : incertain."""
+        """Fond posé sur un élément : style="" d'abord, sinon la règle qui gagne la cascade ; "?" : incertain."""
         key = id(node)
         if key not in node_bg:
-            hits = [r for r in bg_rules if _matches(node, r[2])]
-            if any(r[4] for r in hits):
-                node_bg[key] = "?"
+            inline = _inline(node, _BG_DECL)
+            if inline is not None:
+                node_bg[key] = "?" if _bg_kind(inline, defined)[0] == "unresolved" else inline
             else:
-                node_bg[key] = max(hits, key=cascade)[3] if hits else None
+                node_bg[key] = winner(bg_at.get(key, []), same_bg)
         return node_bg[key]
 
     def from_html(node, element):
         """Niveaux de fond d'un élément du balisage, de lui-même à la racine ; None si un niveau est incertain."""
         levels, page, n, below = [], False, node, None
         while n is not None:
-            v = element if n is node and element is not None else html_bg(n)
+            v = element if n is node and element is not None and _inline(n, _BG_DECL) is None else html_bg(n)
             if v == "?" or covered(n, below):
                 return None                     # fond incertain ou recouvert d'un calque : non mesurable
             if v is not None:
@@ -900,7 +992,7 @@ def pair_report(root, defined):
             else:
                 # Le sélecteur ne dit pas sur quoi le texte est posé : le balisage tranche.
                 parts = _html_selector(sel) if nodes else None
-                targets = [n for n in nodes if _matches(n, parts)] if parts else []
+                targets = dom.select(parts) if parts else []
                 spec = _specificity(parts) if parts else (0, 0, 0)
                 spec = (spec[0], spec[1] + len(_STATE.findall(sel)), spec[2])
                 shown = False
@@ -910,11 +1002,13 @@ def pair_report(root, defined):
                     # Une autre règle qui pose `color` sur cet élément peut l'emporter : plus spécifique, ou aussi
                     # spécifique et plus loin dans la cascade (même fichier, ou fichier chargé après). Si l'ordre
                     # des deux fichiers n'est pas connu, la couleur affichée est incertaine.
+                    if _inline(node, _FG_DECL) is not None:
+                        continue                # style="color:…" remplace toute règle de feuille
                     over, tie = False, False
-                    for r in fg_rules:
+                    for r in fg_at.get(id(node), []):
                         if r[1] == i or (r[0][1] != _specificity(r[2])[1] and not _STATE.search(sel)):
                             continue
-                        if r[0] < spec or not _matches(node, r[2]):
+                        if r[0] < spec:
                             continue
                         later = True if r[0] > spec else after(r[1], i)
                         if later:
@@ -1061,12 +1155,12 @@ def _focus_outline_findings(files, defined):
     out = []
     for rel, _ext, text in files:
         clean = _blank_comments(text)
-        for m in _BLOCK_RX.finditer(clean):
-            if not _FOCUS_VISIBLE.search(m.group(1)):
+        for selector, start, body in _blocks(clean):
+            if not _FOCUS_VISIBLE.search(selector):
                 continue
             # seulement `outline: var(--x)` seul : avec un style écrit à côté (`var(--w) solid`), la valeur est valide
             for d in re.finditer(r"(?<![\w-])outline\s*:\s*var\(\s*(--[\w-]+)\s*(?:,[^;}]*)?\)"
-                                 r"\s*(?:!important\s*)?(?=[;}]|$)", m.group(2)):
+                                 r"\s*(?:!important\s*)?(?=[;}]|$)", body):
                 value = resolve_var(d.group(1), defined)
                 if value is None or _OUTLINE_STYLE.search(value):
                     continue
@@ -1076,7 +1170,7 @@ def _focus_outline_findings(files, defined):
                                    "Focus invisible : outline: var(%s) alors que %s vaut %s ; l'outline tombe à none. "
                                    "Écrire box-shadow: var(%s) (avec outline: 2px solid transparent)."
                                    % (d.group(1), d.group(1), kind, d.group(1)),
-                                   "%s:%d" % (rel, _line_of(text, m.start(2) + d.start())), _KOSMOS))
+                                   "%s:%d" % (rel, _line_of(text, start + d.start())), _KOSMOS))
     return out
 
 

@@ -9,6 +9,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -386,6 +387,112 @@ class TestDesignCheck(unittest.TestCase):
         write(d / "index.html", '<body>\n<div class="dark"><span class="label label-light">x</span></div>\n</body>\n')
         self.assertEqual(self.g01(d), [])                            # ordre inconnu : non vérifié, pas ❌
         self.assertEqual(self.report(d)["unresolved"], 2)            # .label et .label-light
+
+    def files(self, name, files):
+        d = self.misc.parent / ("cascade-" + name)
+        for rel, text in files.items():
+            write(d / rel, text)
+        return d
+
+    def test_html_background_tie_unknown_order(self):
+        # Même spécificité dans deux feuilles non liées : l'ordre de lecture des fichiers ne doit rien décider.
+        html = '<body><div class="card"><p class="t">x</p></div></body>\n'
+        for name, a, b in (("dark-first", "#111", "#fff"), ("light-first", "#fff", "#111")):
+            d = self.files("tie-" + name, {"a.css": ".card { background: %s; }\n" % a,
+                                          "b.css": ".card { background: %s; }\n.t { color: #eee; }\n" % b,
+                                          "index.html": html})
+            self.assertEqual(self.g01(d), [], name)
+            self.assertEqual(self.report(d)["unresolved"], 1, name)
+        linked = '<head><link rel="stylesheet" href="%s"><link rel="stylesheet" href="%s"></head>\n' + html
+        dark_last = self.files("tie-linked-dark", {"a.css": ".card { background: #fff; }\n",
+                                                   "b.css": ".card { background: #111; }\n.t { color: #eee; }\n",
+                                                   "index.html": linked % ("a.css", "b.css")})
+        self.assertEqual(self.g01(dark_last), [])                       # b.css chargé après : #111 gagne
+        self.assertEqual(self.report(dark_last)["measured"], 1)
+        light_last = self.files("tie-linked-light", {"a.css": ".card { background: #fff; }\n",
+                                                     "b.css": ".card { background: #111; }\n.t { color: #eee; }\n",
+                                                     "index.html": linked % ("b.css", "a.css")})
+        self.assertEqual(len(self.g01(light_last)), 1)                  # a.css chargé après : #fff gagne
+
+    def test_html_position_tie_unknown_order(self):
+        html = '<body><div class="hero"><div class="ov"></div><p class="t">x</p></div></body>\n'
+        files = {"a.css": ".ov { position: absolute; inset: 0; background: #000; }\n",
+                 "b.css": ".ov { position: static; }\n.hero { background: #fff; }\n.t { color: #222; }\n"}
+        d = self.files("pos-tie", dict(files, **{"index.html": html}))
+        self.assertEqual(self.report(d)["unresolved"], 1)               # calque ou pas : ordre inconnu
+        known = self.files("pos-linked", dict(files, **{"index.html": '<link rel="stylesheet" href="a.css">'
+                                                        '<link rel="stylesheet" href="b.css">\n' + html}))
+        r = self.report(known)
+        self.assertEqual((r["measured"], r["unresolved"]), (1, 0))      # static gagne : pas de calque
+
+    def test_html_inline_background(self):
+        css = "body { background: #fff; }\n.t { color: #eee; }\n"
+        d = self.site("inline-bg", css, '<body><div style="background:#111"><p class="t">x</p></div></body>\n')
+        self.assertEqual(self.g01(d), [])
+        self.assertEqual(self.report(d)["measured"], 1)
+        img = self.site("inline-img", css,
+                        '<body><div style="background: url(a.jpg) center"><p class="t">x</p></div></body>\n')
+        self.assertEqual(self.g01(img), [])
+        self.assertEqual(self.report(img)["unresolved"], 1)
+        light = self.site("inline-light", css,
+                          '<body><div class="x" style="background-color: #fafafa"><p class="t">x</p></div></body>\n')
+        self.assertEqual(len(self.g01(light)), 1)                       # vraie mesure sur le fond en ligne
+
+    def test_html_inline_text_colour(self):
+        css = "body { background: #111; }\n.t { color: #222; }\n"
+        d = self.site("inline-fg", css, '<body><p class="t" style="color: #fff">x</p></body>\n')
+        self.assertEqual(self.g01(d), [])                               # la couleur en ligne remplace .t
+        self.assertEqual(self.report(d)["measured"], 0)
+        both = self.site("inline-fg-both", css,
+                         '<body><p class="t" style="color: #fff">x</p><p class="t">y</p></body>\n')
+        self.assertEqual(len(self.g01(both)), 1)                        # le second élément montre bien .t
+
+    def test_html_large_page_is_fast(self):
+        css = ["body { background: #fff; }\n"]
+        for k in range(250):
+            css.append(".s%d .c%d p { color: #%06x; }\n" % (k % 20, k, (k * 2654435) % 0xFFFFFF))
+            css.append(".b%d { background: #%06x; }\n" % (k, (k * 40503) % 0xFFFFFF))
+        html = ["<body>\n"]
+        for s in range(20):
+            html.append('<section class="s%d">\n' % s)
+            for k in range(125):
+                html.append('<div class="c%d b%d"><div><p>t</p><span>u</span></div></div>\n'
+                            % ((s * 125 + k) % 250, (s * 7 + k) % 250))
+            html.append("</section>\n")
+        d = self.files("large", {"a.css": "".join(css), "index.html": "".join(html) + "</body>\n"})
+        started = time.perf_counter()
+        r = self.report(d)
+        self.assertLess(time.perf_counter() - started, 5.0)
+        self.assertGreater(r["measured"] + r["unresolved"], 0)
+        # L'index et les mémos ne changent pas le résultat : même chose qu'en testant chaque élément sans cache.
+        import design_check
+        dom = design_check._Dom
+
+        def brute(self, node, parts, k=None):
+            k = len(parts) - 1 if k is None else k
+            comb, c = parts[k]
+            if not design_check._compound_ok(node, c):
+                return False
+            if k == 0:
+                return True
+            p = node.parent
+            if comb == ">":
+                return p is not None and brute(self, p, parts, k - 1)
+            while p is not None:
+                if brute(self, p, parts, k - 1):
+                    return True
+                p = p.parent
+            return False
+
+        small = self.files("large-small", {"a.css": "".join(css[:121]),
+                                           "index.html": "".join(html[:200]) + "</section></body>\n"})
+        fast = self.report(small)
+        with mock.patch.object(dom, "matches", brute), \
+                mock.patch.object(dom, "select", lambda self, parts: [n for n in self.nodes if brute(self, n, parts)]):
+            slow = self.report(small)
+        self.assertEqual({k: v for k, v in fast.items() if k != "findings"},
+                         {k: v for k, v in slow.items() if k != "findings"})
+        self.assertEqual([f.message for f in fast["findings"]], [f.message for f in slow["findings"]])
 
     # --- mesures à travers var(), durées en tokens, faux positifs -----------------------------------------------
 

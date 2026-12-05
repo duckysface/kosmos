@@ -137,7 +137,10 @@ every project Kosmos prepares, so these fixes protect generated projects too.
   else is not matched) are walked up to the nearest opaque background, with transparency composited. Each element
   is checked and the worst one is reported with its HTML `file:line`. An element whose colour is overridden by a
   stronger rule is skipped; equal specificity across files uses the `<link>`/`@import` order, unknown order is
-  « non vérifié ». A background that is uncertain (image, gradient, unsupported selector form) or covered by a
+  « non vérifié » (for colours, backgrounds and positioned layers alike). Inline `style="background…"` on an
+  ancestor is used (unreadable value: « non vérifié »); an inline `color` on the element replaces the rule. Nodes
+  are indexed by id/class/tag and matches are memoised, and CSS blocks are now split in linear time (a 150 KB HTML
+  page with no `<style>` used to take two minutes in the block regex). A background that is uncertain (image, gradient, unsupported selector form) or covered by a
   positioned layer (absolute/fixed photo or `::before` scrim with `inset: 0`) is « non vérifié ». Without a matched
   element, text on the same side as the page (light on light, dark on dark) is « non vérifié » instead of ❌;
   elements with `disabled` or `aria-disabled="true"` are exempt.
