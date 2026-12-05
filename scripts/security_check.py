@@ -109,8 +109,11 @@ PLACEHOLDER_RE = re.compile(r"(?i)(example|changeme|your[_-]|xxx|placeholder|dum
 
 
 def walk(root):
-    for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        # ni lien ni jonction Windows : rien n'est lu (ni écrit par migrate-pq) hors de la cible
+        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS
+                             and not os.path.islink(os.path.join(dirpath, d))
+                             and not PQ._is_junction(os.path.join(dirpath, d)))
         for name in sorted(filenames):
             yield Path(dirpath) / name
 

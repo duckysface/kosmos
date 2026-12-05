@@ -143,7 +143,13 @@ All notable changes to this project are documented here. The format follows
   rewritten: they join the report's execution list (AEAD vault, Ed25519 + ML-DSA-65 dual signature, short-lived
   private PKI, secret rotation, key-exchange logging, lockdown mode, honeytokens, offline backups), which the agent
   implements, tests and ticks with proof at step 6. A second run reports « rien à migrer »; ticked items keep their
-  proof. Kosmos itself adds no dependency.
+  proof. Kosmos itself adds no dependency. Never rewritten: P-256 in a file that mentions a protocol requiring
+  it (JWT/ES256, JOSE, COSE, WebAuthn, passkeys, FIDO, Web Push/VAPID, APNs, FCM), P-256 verification constants,
+  non-Argon2 `Params::new` (e.g. `scrypt::Params`), Argon2 used as a key-derivation function, third-party files
+  (`.claude/`, `.agents/`, `vendor/`, `third_party/`…, listed as « non migré (tiers) » and ⚠️ in `foundations`),
+  and anything reached through a symlink or Windows junction. A file rewritten again on a later run is first
+  copied to a dated `sauvegarde-<timestamp>/` folder (the first backup stays the original). In `.bat`/`.cmd`
+  files the rotation comment goes on its own `REM` line; a UTF-8 BOM on the first line is kept.
 - **`foundations`**: every non-migrated `pq-*` or `argon2-low-memory` finding is ❌ with the migration command;
   TLS 1.2 kept with `--compat-tls12` is ⚠️; `pq-deploy` goes to a new « À vérifier sur le déploiement » section.
   Migration backups are not scanned.

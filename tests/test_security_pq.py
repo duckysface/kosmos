@@ -361,6 +361,120 @@ class MigrateTest(MigrateBase):
         self.assertIn(f"{ECDH} {PRIME};", (self.root / "nginx.conf").read_text(encoding="utf-8"))
 
 
+class ReviewFixesTest(MigrateBase):
+    """Régressions de la revue (tour 1)."""
+
+    def test_1_p256_interop_and_verification_untouched(self):
+        verify = "ECDSA_" + "P256_SHA256_ASN1"
+        webauthn = f"// WebAuthn : passkeys ES256\nlet alg = &ring::signature::{verify};\n"
+        vapid = "package push\n// VAPID (web push)\nk, _ := ecdh." "P2" "56().GenerateKey(rand.Reader)\n"
+        plain = f"let alg = &ring::signature::{verify};\n"
+        write(self.root, "src/passkey.rs", webauthn)
+        write(self.root, "push/vapid.go", vapid)
+        write(self.root, "src/verify.rs", plain)
+        _, data = self.migrate()
+        self.assertEqual(self.read("src/passkey.rs"), webauthn)
+        self.assertEqual(self.read("push/vapid.go"), vapid)
+        self.assertEqual(self.read("src/verify.rs"), plain)          # constante de vérification : ambiguë
+        self.assertTrue({"src/passkey.rs", "push/vapid.go", "src/verify.rs"} <= {m["path"] for m in data["manual"]})
+
+    def test_2_argon2_only_qualified_call_and_never_kdf(self):
+        line = (f"let s = scrypt::{PARAMS}(15, 8, 1, 32)?; let a = {ARGON}::{PARAMS}(19456, 2, 1, None)?;\n")
+        write(self.root, "src/hash.rs", f"use {ARGON};\nuse scrypt;\n" + line)
+        kdf = f"use {ARGON}::{{Argon2, Params}};\nlet p = {PARAMS}(19456, 2, 1, None)?;\n" \
+              "a.hash_password_into(pw, salt, &mut key)?; let c = XChaCha20Poly1305::new(&key);\n"
+        write(self.root, "src/vault.rs", kdf)
+        _, data = self.migrate()
+        hashed = self.read("src/hash.rs")
+        self.assertIn(f"scrypt::{PARAMS}(15, 8, 1, 32)", hashed)
+        self.assertIn(f"{ARGON}::{PARAMS}(65536, 2, 1, None)", hashed)
+        self.assertEqual(self.read("src/vault.rs"), kdf)              # Argon2 en KDF : jamais réécrit
+        self.assertIn("src/vault.rs", {m["path"] for m in data["manual"]})
+        self.assertIn("argon2-low-memory", self.rules())              # reste ❌ tant que l'agent ne l'a pas traité
+
+    def _outside(self):
+        out = self.tmp / "outside"
+        write(out, "shared.conf", f"{ECDH} {PRIME};\n")
+        return out
+
+    def test_3a_symlinked_file_is_not_followed(self):
+        out = self._outside()
+        try:
+            os.symlink(out / "shared.conf", self.root / "linked.conf")
+        except (OSError, NotImplementedError) as e:
+            self.skipTest(f"lien symbolique impossible ici : {e}")
+        self.migrate()
+        self.assertEqual((out / "shared.conf").read_text(encoding="utf-8"), f"{ECDH} {PRIME};\n")
+        self.assertFalse((self.root / "docs" / "security" / "migration-pq" / "sauvegarde" / "linked.conf").exists())
+
+    def test_3c_outside_guard_flags_links(self):
+        # Sans privilège de lien symbolique : on simule le drapeau pour vérifier la garde elle-même.
+        from unittest import mock
+        write(self.root, "a.conf", "x\n")
+        write(self.root, "sub/b.conf", "x\n")
+        pq = SEC.PQ
+        with mock.patch.object(pq.Path, "is_symlink", lambda p: p.name in ("a.conf", "sub")):
+            self.assertTrue(pq.outside(self.root, self.root / "a.conf"))
+            self.assertTrue(pq.outside(self.root, self.root / "sub" / "b.conf"))   # dossier parent = lien
+        self.assertFalse(pq.outside(self.root, self.root / "a.conf"))
+
+    def test_3b_junction_is_not_followed(self):
+        if os.name != "nt":
+            self.skipTest("jonction : Windows seulement")
+        out = self._outside()
+        r = subprocess.run(["cmd", "/c", "mklink", "/J", str(self.root / "linked"), str(out)], capture_output=True)
+        if r.returncode != 0:
+            self.skipTest("mklink /J indisponible")
+        self.migrate()
+        self.assertEqual((out / "shared.conf").read_text(encoding="utf-8"), f"{ECDH} {PRIME};\n")
+
+    def test_4_third_party_files_are_not_rewritten(self):
+        kit = f"openssl ecparam -name {PRIME} -genkey -out ca.key\n"
+        write(self.root, ".claude/skills/kit/gen.sh", kit)
+        write(self.root, ".agents/hooks/x.conf", f"{ECDH} {PRIME};\n")
+        write(self.root, "third_party/lib/tls.conf", f"{ECDH} {PRIME};\n")
+        write(self.root, "nginx.conf", f"{ECDH} {PRIME};\n")
+        _, data = self.migrate()
+        self.assertEqual(self.read(".claude/skills/kit/gen.sh"), kit)
+        self.assertEqual(self.read(".agents/hooks/x.conf"), f"{ECDH} {PRIME};\n")
+        self.assertEqual(self.read("third_party/lib/tls.conf"), f"{ECDH} {PRIME};\n")
+        self.assertIn(HYB, self.read("nginx.conf"))
+        self.assertIn(".claude/skills/kit/gen.sh", {t["path"] for t in data["third_party"]})
+        self.assertIn("non migré (tiers)", self.read("docs/security/migration-pq.md"))
+        r = run([SECURITY, "foundations", self.root, "--json"])
+        found = json.loads(r.stdout)
+        self.assertEqual([t for t in found["items"]["❌"] if ".claude/" in t or "third_party/" in t], [])
+        self.assertTrue([t for t in found["items"]["⚠️"] if ".claude/skills/kit/gen.sh" in t])
+
+    def test_5_bat_comment_on_its_own_line(self):
+        write(self.root, "make-ca.bat", "openssl req -x509 -new -key ca.key -days 36" "50 -out ca.crt\r\n")
+        self.migrate()
+        lines = self.read("make-ca.bat").splitlines()
+        cmd = next(x for x in lines if x.startswith("openssl"))
+        self.assertNotIn("REM", cmd)
+        self.assertIn("-days 365 ", cmd)
+        self.assertTrue(lines[lines.index(cmd) - 1].startswith("REM "), lines)
+
+    def test_6_second_rewrite_backs_up_the_edited_state(self):
+        write(self.root, "nginx.conf", f"{ECDH} {PRIME};\n")
+        self.migrate()
+        edited = self.read("nginx.conf") + "# ajout de l'utilisateur\n" + f"{PROTOS} TLSv1.2;\n"
+        write(self.root, "nginx.conf", edited)
+        _, data = self.migrate()
+        mig = self.root / "docs" / "security" / "migration-pq"
+        self.assertEqual((mig / "sauvegarde" / "nginx.conf").read_text(encoding="utf-8"), f"{ECDH} {PRIME};\n")
+        dated = [p for p in mig.glob("sauvegarde-*/nginx.conf")]
+        self.assertEqual(len(dated), 1, dated)
+        self.assertEqual(dated[0].read_text(encoding="utf-8"), edited)
+        self.assertIn("sauvegarde-", self.read("docs/security/migration-pq.md"))
+
+    def test_bom_first_line_is_migrated(self):
+        (self.root / "nginx.conf").write_bytes(("﻿" + f"{ECDH} {PRIME};\n").encode("utf-8"))
+        self.migrate()
+        raw = (self.root / "nginx.conf").read_bytes().decode("utf-8")
+        self.assertEqual(raw, "﻿" + f"{ECDH} {HYB}:X25519;\n")
+
+
 class FoundationsTest(MigrateBase):
     def foundations(self):
         r = run([SECURITY, "foundations", self.root, "--json"])

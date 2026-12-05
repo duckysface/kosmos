@@ -56,8 +56,10 @@ kosmos security migrate-pq <cible> --compat-tls12  # garde TLS 1.2 (choix explic
 
 Ce que fait la commande, dans l'ordre :
 1. refuse si la cible est un **export de design brut** (code 2, rien n'est écrit) : relancer sur la copie rangée ;
-2. copie chaque fichier qu'elle va modifier dans `docs/security/migration-pq/sauvegarde/<chemin>` (la première
-   sauvegarde, l'original, est gardée) ;
+2. copie chaque fichier qu'elle va modifier dans `docs/security/migration-pq/sauvegarde/<chemin>` : c'est
+   l'original, jamais écrasé. Si un fichier déjà migré est réécrit à un passage suivant, son état du moment part
+   dans `docs/security/migration-pq/sauvegarde-<horodatage>/<chemin>` (les modifications faites entre deux
+   passages ne sont pas perdues). Les deux sont listées dans la section « Retour arrière » du rapport ;
 3. applique les réécritures sûres, ligne par ligne ;
 4. écrit `docs/security/migration-pq.md` : passages, table avant → après, liste d'exécution pour l'agent ;
 5. ajoute en tête de « Prochaine étape exacte » de `.agents/memory/etat.md` la ligne « Migration post-quantique :
@@ -80,16 +82,32 @@ cochés (avec leur preuve) sont gardés tels quels. Les sauvegardes ne sont jama
 | Go `MinVersion: tls.VersionTLS10/11/12` | `tls.VersionTLS13` (sauf `--compat-tls12`) |
 | Node `ecdhCurve: '…'` sans MLKEM | `'X25519MLKEM768:X25519'` |
 | Node `minVersion: 'TLSv1.2'` (ou plus ancien) | `'TLSv1.3'` (sauf `--compat-tls12`) |
-| `PKCS_ECDSA_P256_SHA256`, `ECDSA_P256_SHA256_…`, `ECDH_P256` | équivalent P-384 (`…_P384_SHA384…`, `ECDH_P384`) |
+| `PKCS_ECDSA_P256_SHA256`, `ECDSA_P256_SHA256_…_SIGNING`, `ECDH_P256` | équivalent P-384 (`…_P384_SHA384…`, `ECDH_P384`) ; les constantes de **vérification** (`…_ASN1`, `…_FIXED`) vérifient la signature d'un pair : laissées à l'agent |
 | Go `elliptic.P256()` / `ecdh.P256()`, Python `ec.SECP256R1()`, Node `createECDH('prime256v1')` | P-384 |
-| `namedCurve: 'P-256'` (ou `prime256v1`) | `'P-384'` (ou `secp384r1`), sauf si le fichier parle de JWT, ES256, JOSE ou WebAuthn (interopérabilité) |
+| `namedCurve: 'P-256'` (ou `prime256v1`) | `'P-384'` (ou `secp384r1`) |
 | openssl `-name prime256v1` / `ec_paramgen_curve:P-256` | `secp384r1` / `P-384` |
 | `-days N` (N ≥ 1825), `Duration::days(N)`, Go `AddDate(N, …)` (N ≥ 5) pour une CA | `365` jours (`AddDate(1, …)`) + commentaire qui renvoie à la rotation (au-dessus de la commande si elle continue sur plusieurs lignes) |
-| Argon2 `Params::new(m, …)` / `memoryCost: m` / `memory_cost=m`, m < 65536 | m = 65536 |
+| Argon2 `argon2::Params::new(m, …)` (ou `Params::new` quand le fichier importe celui d'argon2 et d'aucune autre crate) / `memoryCost: m` / `memory_cost=m`, m < 65536 ; toutes les occurrences de la ligne | m = 65536 ; jamais `scrypt::Params` ni une autre crate |
 
-Jamais réécrit par expression régulière, envoyé à l'agent : une ligne ambiguë (P-256 hors appel reconnu, nom de
-courbe dans une variable, directive sur plusieurs lignes, ligne `use`), un fichier illisible en UTF-8 ou de plus de
-1 Mo.
+En `.bat` / `.cmd`, le commentaire de rotation est toujours écrit sur sa propre ligne (`REM` au-dessus de la
+commande) : en fin de ligne, il serait passé en argument à openssl. Un BOM UTF-8 en tête de fichier est gardé.
+
+Jamais réécrit par expression régulière, envoyé à l'agent (le constat reste ❌ tant qu'il n'est pas traité) :
+- une ligne ambiguë (P-256 hors appel reconnu, nom de courbe dans une variable, directive sur plusieurs lignes,
+  ligne `use`), un fichier illisible en UTF-8 ou de plus de 1 Mo ;
+- **toute ligne P-256 d'un fichier qui parle d'un protocole qui impose P-256** : JWT / ES256, JOSE, COSE, WebAuthn,
+  passkeys, FIDO, Web Push / VAPID, APNs, FCM. Ces protocoles sont hors de contrôle : les passer en P-384
+  casserait les connexions ou les notifications ;
+- **Argon2 utilisé comme dérivation de clé** (le fichier chiffre ou dérive une clé : `hash_password_into`,
+  `derive_key`, `encrypt`, AEAD…) : changer la mémoire changerait la clé et rendrait les données illisibles ; l'agent
+  migre les données (déchiffrer avec l'ancienne clé, rechiffrer avec la nouvelle).
+
+Jamais touché :
+- les fichiers de tiers : `.claude/` (skills épinglées : leurs empreintes seraient cassées), `.agents/`, dossiers
+  `vendor/`, `third_party/`, `node_modules/`… ; listés dans le rapport « non migré (tiers) », ⚠️ dans
+  `foundations` : mettre à jour le composant à la source ou le remplacer ;
+- un fichier atteint par un lien symbolique ou une jonction Windows, ou situé hors de la cible : rien n'est écrit
+  hors du projet (section « Ignoré : lien ou jonction »).
 
 ### Liste d'exécution (agent, étape 6)
 

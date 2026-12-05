@@ -91,8 +91,12 @@ python "$SKILL/scripts/security_check.py" migrate-pq "<cible>" --dry-run  # aper
 ```
 - Sur un export brut : refus (code 2), rien n'est écrit ; migrer dans la copie rangée.
 - `--compat-tls12` garde TLS 1.2 (choix explicite de l'utilisateur, noté dans le rapport).
-- Réécritures sûres appliquées ligne par ligne ; sauvegardes dans `docs/security/migration-pq/sauvegarde/` ;
-  rapport `docs/security/migration-pq.md`.
+- Réécritures sûres appliquées ligne par ligne ; sauvegardes dans `docs/security/migration-pq/sauvegarde/`
+  (original) et `sauvegarde-<horodatage>/` (état avant chaque nouvelle réécriture) ; rapport
+  `docs/security/migration-pq.md`.
+- Jamais réécrit : P-256 dans un fichier qui parle d'un protocole qui l'impose (JWT/ES256, WebAuthn, passkeys,
+  Web Push/VAPID, APNs, FCM…), constantes de vérification, Argon2 utilisé comme dérivation de clé (→ agent) ;
+  fichiers de tiers (`.claude/`, `.agents/`, `vendor/`… → « non migré (tiers) », ⚠️) ; liens et jonctions.
 - La **liste d'exécution** du rapport (coffre AEAD, double signature, PKI courte, rotation des secrets, journal du
   groupe d'échange, verrouillage, leurres, sauvegardes hors ligne, lignes ambiguës) est faite **par l'agent dans la
   foulée** : implémenter, tester, cocher avec la preuve, journaliser.

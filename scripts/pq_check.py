@@ -9,6 +9,7 @@ modifiée. Kosmos n'ajoute ni ne télécharge aucune dépendance : celles qu'exi
 au projet par l'agent, après contrôle de version et de failles.
 """
 import json
+import os
 import re
 import shutil
 import time
@@ -21,6 +22,7 @@ BACKUP_DIR = "docs/security/migration-pq/sauvegarde"
 REPORT = "docs/security/migration-pq.md"
 SKIP_REL = ("docs/security/migration-pq/",)  # sauvegardes : jamais scannées ni réécrites
 MAX_READ = 1024 * 1024
+BOM = chr(0xFEFF)
 COMPAT_MARK = "compat-tls12=oui"
 MIGRATE_CMD = "kosmos security migrate-pq <cible>"
 MIGRATE_HINT = (f"Migration : `{MIGRATE_CMD}` (écrit par défaut, avec sauvegarde ; `--dry-run` pour l'aperçu ; "
@@ -75,7 +77,11 @@ CA_RE = re.compile(r"\bis_ca\b|\bIsCA\b|\bIsCa\b|CA:\s*true|\bkeyCertSign\b|\bro
                    r"|\breq\b.*\s-x509\b", CI)
 ARGON_RE = re.compile(r"argon2", CI)
 NEAR_UPDATE_RE = re.compile(r"update|release|verif", CI)
-INTEROP_RE = re.compile(r"\bjwt\b|\bES256\b|webauthn|credentials\.(?:create|get)|\bjose\b", CI)
+# Protocoles qui imposent P-256 (hors de contrôle) : aucune réécriture P-256 dans un fichier qui en parle.
+INTEROP_RE = re.compile(r"\bjwt\b|\bes256\b|webauthn|passkey|credentials\.(?:create|get)|\bjose\b|\bcose\b"
+                        r"|\bfido|vapid|web[-_ ]?push|\bapns\b|\bfcm\b", CI)
+# Constante de vérification (signature venue d'un pair) : ambiguë, jamais réécrite.
+P256_VERIFY_RE = re.compile(r"ECDSA_P" r"256_SHA256_(?:ASN1|FIXED)\b")
 TLS_SERVER_RE = re.compile(r"\brustls\b|axum[_-]server|\bpingora\b|\btls\.Config\s*\{|https\.createServer"
                            r"|\bssl_certificate\b|\blisten\s+[^;\n]*\bssl\b|ServerConfig::builder")
 CONT_CHARS = ("\\", "`", "^")
@@ -107,7 +113,13 @@ DAYS_RE = re.compile(r"(-days[\"']?\s*,?\s*[\"']?)(\d+)")
 RS_DAYS_RE = re.compile(r"(Duration::da" r"ys\(\s*)(\d[\d_]*)(\s*\))")
 GO_ADDDATE_RE = re.compile(r"(\.AddDa" r"te\(\s*)(\d+)(\s*,)")
 YEARS_RE = re.compile(r"\b(?:[5-9]|[1-9]\d)\s*(?:ans|years)\b", CI)
-ARGON_PARAMS_RE = re.compile(r"(Params::ne" r"w\(\s*)(\d[\d_]*)(?=\s*,)")
+# `Params::new(m, …)` : le chemin qui précède dit de quelle crate il s'agit (argon2, scrypt…).
+ARGON_PARAMS_RE = re.compile(r"((?:\b[A-Za-z_][\w]*::)*)(Params::ne" r"w\(\s*)(\d[\d_]*)(?=\s*,)")
+ARGON_IMPORT_RE = re.compile(r"use\s+argon2::(?:\{[^}]*\bParams\b|Params\b)")
+OTHER_PARAMS_RE = re.compile(r"use\s+(?!argon2\b)\w+::(?:\{[^}]*\bParams\b|Params\b)|\b(?!argon2::)\w+::Params::ne" r"w\(")
+# Argon2 employé comme dérivation de clé pour des données chiffrées : changer m change la clé (données perdues).
+ARGON_KDF_RE = re.compile(r"hash_password_into|\bderive_?key|\bkdf\b|\bencrypt|\bdecrypt|\bcipher\b|\braw:\s*true"
+                          r"|hash_raw|\braw\s*=\s*True", CI)
 ARGON_COST_RE = re.compile(r"(\b(?:memory" r"Cost\s*:|memory_" r"cost\s*=)\s*)(\d[\d_]*)(?=\s*(?:[,)};]|$|//|#))")
 
 # Réécritures P-256 reconnues (appel crypto ou constante) ; tout le reste est ambigu.
@@ -128,6 +140,9 @@ class Ctx:
         text = "".join(lines)
         self.ca = bool(CA_RE.search(text))
         self.argon = bool(ARGON_RE.search(text))
+        self.argon_import = bool(ARGON_IMPORT_RE.search(text))
+        self.other_params = bool(OTHER_PARAMS_RE.search(text))
+        self.kdf = self.argon and bool(ARGON_KDF_RE.search(text) or AEAD_RE.search(text))
         self.mldsa = bool(MLDSA_RE.search(text))
         self.aead = bool(AEAD_RE.search(text))
         self.interop = bool(INTEROP_RE.search(text))
@@ -168,9 +183,10 @@ def _continued(lines, i):
 
 def _with_comment(ctx, i, new):
     """Ajoute le renvoi vers la procédure de rotation : en fin de ligne, ou au-dessus de la commande si la ligne
-    fait partie d'une commande sur plusieurs lignes (un commentaire après « \\ » casserait la commande)."""
+    fait partie d'une commande sur plusieurs lignes (un commentaire après « \\ » casserait la commande).
+    En .bat / .cmd, toujours sur sa propre ligne : « REM » en fin de ligne serait passé en argument."""
     mark = ctx.comment()
-    if not _continued(ctx.lines, i):
+    if not _continued(ctx.lines, i) and ctx.ext not in (".bat", ".cmd"):
         return new + f"  {mark}{ROTATION_NOTE}", None
     s = i
     while s > 0 and _body(ctx.lines[s - 1])[0].rstrip().endswith(CONT_CHARS):
@@ -194,12 +210,13 @@ def _cargo_features(body):
 
 
 def _p256_rewrite(ctx, body):
+    if ctx.interop or P256_VERIFY_RE.search(body):
+        return None
     new = body
     for rx, repl in P256_REWRITES:
         new = rx.sub(repl, new)
-    if not ctx.interop:
-        new = P256_CURVE_LIT_RE.sub(lambda m: m.group(1) + m.group(2) + ("P-384" if m.group(3).startswith("P")
-                                                                         else "secp384r1") + m.group(2), new)
+    new = P256_CURVE_LIT_RE.sub(lambda m: m.group(1) + m.group(2) + ("P-384" if m.group(3).startswith("P")
+                                                                     else "secp384r1") + m.group(2), new)
     if ctx.ext in SHELL or "openssl" in body.lower() or ctx.name == "Makefile":
         new = P256_OPENSSL_RE.sub(lambda m: m.group(1) + ("P-384" if m.group(1).startswith("ec_") else "secp384r1"),
                                   new)
@@ -212,6 +229,8 @@ def analyze_lines(rel, ext, name, lines, compat=False):
     hits = []
     for i, raw in enumerate(lines):
         body, _ = _body(raw)
+        if i == 0 and body.startswith(BOM):        # BOM UTF-8 : invisible pour les motifs, gardé à l'écriture
+            body = body[1:]
         if len(body) > 2000:
             continue
         mlkem = bool(MLKEM_RE.search(body))
@@ -280,12 +299,35 @@ def analyze_lines(rel, ext, name, lines, compat=False):
             hits += _long_ca(ctx, i, body)
         # --- Argon2
         if ctx.argon:
-            for rx in (ARGON_PARAMS_RE, ARGON_COST_RE):
-                m = rx.search(body)
-                if m and int(m.group(2).replace("_", "")) < 65536:
-                    hits.append(_hit("argon2-low-memory", i, body,
-                                     body[:m.start(2)] + "65536" + body[m.end(2):]))
+            hit = _argon(ctx, i, body)
+            if hit:
+                hits.append(hit)
     return hits
+
+
+def _argon(ctx, i, body):
+    """Argon2 sous 64 Mio : toutes les occurrences de la ligne ; seulement les appels qui sont bien Argon2 ;
+    jamais de réécriture quand Argon2 dérive une clé de chiffrement (le changer rendrait les données illisibles)."""
+    spans = []
+    for m in ARGON_PARAMS_RE.finditer(body):
+        prefix = m.group(1)
+        if prefix and not prefix.lower().endswith("argon2::"):
+            continue                               # scrypt::Params, pbkdf2::Params… : pas Argon2
+        if not prefix and not (ctx.argon_import and not ctx.other_params):
+            continue                               # Params::new sans qualification et autre crate possible
+        if int(m.group(3).replace("_", "")) < 65536:
+            spans.append((m.start(3), m.end(3)))
+    for m in ARGON_COST_RE.finditer(body):
+        if int(m.group(2).replace("_", "")) < 65536:
+            spans.append((m.start(2), m.end(2)))
+    if not spans:
+        return None
+    if ctx.kdf:
+        return _hit("argon2-low-memory", i, body, note="Argon2 utilisé comme dérivation de clé")
+    new = body
+    for a, b in sorted(spans, reverse=True):
+        new = new[:a] + "65536" + new[b:]
+    return _hit("argon2-low-memory", i, body, new)
 
 
 def hits_on(hits, i):
@@ -342,13 +384,53 @@ def _ext(p):
     return p.suffix.lower() if p.suffix else (".env" if p.name.startswith(".env") else "")
 
 
+THIRD_PARTY_DIRS = {"node_modules", "vendor", "third_party", "third-party", "external", "bower_components"}
+
+
+def is_third_party(rel):
+    """Fichier d'un tiers (skills épinglées de `.claude/`, mémoire et hooks `.agents/`, dossiers vendus) : jamais
+    réécrit, une réécriture casserait ses empreintes ou serait écrasée à la mise à jour."""
+    parts = rel.split("/")
+    return parts[0] in (".claude", ".agents") or any(x in THIRD_PARTY_DIRS for x in parts[:-1])
+
+
+def _is_junction(p):
+    fn = getattr(os.path, "isjunction", None)
+    if fn:
+        return fn(p)
+    try:                                           # Python < 3.12 : point de réanalyse sans être un lien
+        st = os.lstat(p)
+        return bool(getattr(st, "st_file_attributes", 0) & 0x400) and not os.path.islink(p)
+    except OSError:
+        return False
+
+
+def outside(root, p):
+    """Vrai si `p` est un lien, passe par un lien ou une jonction, ou sort de la cible : jamais lu pour écrire."""
+    if p.is_symlink() or _is_junction(p):
+        return True
+    cur = p.parent
+    while cur != root and root in cur.parents:
+        if cur.is_symlink() or _is_junction(cur):
+            return True
+        cur = cur.parent
+    try:
+        return not p.resolve().is_relative_to(root.resolve())
+    except OSError:
+        return True
+
+
 def plan(root, walk, code_ext, compat=False):
-    """Parcourt la cible : (réécritures par fichier, constats manuels, gardés, serveur TLS ?, fichiers lus)."""
-    files, manual, kept, tls_server = {}, [], [], False
+    """Parcourt la cible : (réécritures par fichier, constats manuels, gardés, serveur TLS ?, tiers, liens)."""
+    files, manual, kept, tls_server, third, links = {}, [], [], False, [], []
+    root = Path(root)
     for p in walk(root):
         rel = p.relative_to(root).as_posix()
         ext = _ext(p)
         if skipped(rel) or ext not in code_ext:
+            continue
+        if outside(root, p):
+            links.append(rel)
             continue
         raw = p.read_bytes()
         unreadable = len(raw) > MAX_READ
@@ -362,6 +444,9 @@ def plan(root, walk, code_ext, compat=False):
         hits = analyze_lines(rel, ext, p.name, lines, compat)
         if not hits:
             continue
+        if is_third_party(rel):
+            third += [{"path": rel, "line": h["idx"] + 1, "rule": h["rule"], "before": h["line"].strip()} for h in hits]
+            continue
         auto = []
         for h in hits:
             entry = {"path": rel, "line": h["idx"] + 1, "rule": h["rule"], "before": h["line"].strip()}
@@ -371,10 +456,10 @@ def plan(root, walk, code_ext, compat=False):
                 auto.append(h)
             else:
                 manual.append({**entry, "reason": "fichier illisible en UTF-8 ou trop gros" if unreadable
-                               else "ligne ambiguë : pas de réécriture mécanique sûre"})
+                               else h["note"] or "ligne ambiguë : pas de réécriture mécanique sûre"})
         if auto:
             files[rel] = (p, lines, auto)
-    return files, manual, kept, tls_server
+    return files, manual, kept, tls_server, third, links
 
 
 def apply_file(lines, hits):
@@ -387,6 +472,8 @@ def apply_file(lines, hits):
     changes = []
     for idx, items in sorted(by_line.items()):
         body, eol = _body(out[idx])
+        bom = BOM if idx == 0 and body.startswith(BOM) else ""
+        body = body[len(bom):]
         new = body
         for h in items:
             # chaque règle a calculé sa réécriture sur la ligne d'origine : on les enchaîne sur la ligne courante
@@ -394,13 +481,16 @@ def apply_file(lines, hits):
             if h["insert"]:
                 inserts.setdefault(h["insert"][0], []).append(h["insert"][1])
         if new != body:
-            out[idx] = new + (eol or "")
+            out[idx] = bom + new + (eol or "")
             changes.append((idx, body, new, sorted({h["rule"] for h in items})))
     if inserts:
         result = []
         for i, line in enumerate(out):
             eol = _body(line)[1] or "\n"
-            for c in inserts.get(i, []):
+            extra = inserts.get(i, [])
+            if extra and i == 0 and line.startswith(BOM):   # le BOM reste en tête du fichier
+                line, extra = line[1:], [BOM + extra[0]] + extra[1:]
+            for c in extra:
                 result.append(c + eol)
             result.append(line)
         out = result
@@ -436,7 +526,7 @@ def has_backend(root, walk):
                          r"|django|flask|fastapi)\b", CI)
     for p in walk(root):
         rel = p.relative_to(root).as_posix()
-        if skipped(rel):
+        if skipped(rel) or outside(root, p):
             continue
         n = p.name.lower()
         if n == "go.mod":
@@ -634,7 +724,8 @@ def _section(text, title):
     return [x for x in parts[1].split("\n## ", 1)[0].splitlines() if x.strip()]
 
 
-def render_report(old, date, version, opts, rewrites, manual, kept, ids, ambiguous, backend):
+def render_report(old, date, version, opts, rewrites, manual, kept, ids, ambiguous, backend, extra=None):
+    extra = extra or {}
     previous = parse_items(old)
     blocks, open_ids = [], []
     for iid in ids:
@@ -686,6 +777,23 @@ def render_report(old, date, version, opts, rewrites, manual, kept, ids, ambiguo
                   "TLS 1.2 reste permis à la demande de l'utilisateur ; sans échange post-quantique sur ces liens. "
                   "Relancer sans `--compat-tls12` pour passer en TLS 1.3 seul.", ""]
         lines += [f"- `{k['path']}:{k['line']}` : `{_cell(k['before'])}`" for k in kept] + [""]
+    if extra.get("third"):
+        lines += ["## Non migré (tiers)", "",
+                  "Fichiers de tiers (`.claude/`, `.agents/`, dossiers vendus) : jamais réécrits, leurs empreintes ou leur "
+                  "mise à jour en dépendent. Mettre à jour le composant à la source, ou le remplacer.", ""]
+        lines += [f"- `{t['path']}:{t['line']}` [{t['rule']}] : non migré (tiers) — `{_cell(t['before'])}`"
+                  for t in extra["third"]] + [""]
+    if extra.get("links"):
+        lines += ["## Ignoré : lien ou jonction", "",
+                  "Fichiers atteints par un lien symbolique ou une jonction, ou hors de la cible : jamais écrits.", ""]
+        lines += [f"- `{x}`" for x in extra["links"]] + [""]
+    dated = [x for x in _section(old, "Retour arrière") if x.startswith(f"- `{BACKUP_DIR}-")]
+    dated += [f"- `{d}/` : état d'avant le passage du {date}" for d in extra.get("dated", [])]
+    lines += ["## Retour arrière", "",
+              f"- `{BACKUP_DIR}/<chemin>` : l'original, avant la toute première réécriture (jamais écrasé).",
+              f"- `{BACKUP_DIR}-<horodatage>/<chemin>` : l'état juste avant chaque réécriture suivante d'un fichier "
+              "déjà migré (les modifications faites entre deux passages ne sont pas perdues).",
+              "- Restaurer : recopier le fichier voulu à son chemin d'origine, puis relancer les tests.", *dated, ""]
     lines += ["## Liste d'exécution", "", *(blocks or ["- rien à exécuter"]), ""]
     if not backend:
         lines += ["Aucun backend repéré par Kosmos : verrouillage, leurres, rotation des secrets et sauvegardes hors "
@@ -734,7 +842,7 @@ def migrate(target, opts, walk, code_ext, guard, version):
     if not root.is_dir():
         return 1, {"error": f"Dossier introuvable : {root}"}
     export = guard(root)
-    files, manual, kept, tls_server = plan(root, walk, code_ext, opts["compat"])
+    files, manual, kept, tls_server, third, links = plan(root, walk, code_ext, opts["compat"])
     rewrites = []
     new_content = {}
     for rel, (p, lines, hits) in files.items():
@@ -746,7 +854,7 @@ def migrate(target, opts, walk, code_ext, guard, version):
         if changes:
             new_content[rel] = (p, "".join(out))
     result = {"root": str(root), "rewrites": rewrites, "manual": manual, "kept": kept, "dry_run": opts["dry_run"],
-              "compat_tls12": opts["compat"], "export": export}
+              "compat_tls12": opts["compat"], "export": export, "third_party": third, "links": links}
     if export and not opts["dry_run"]:
         result["message"] = ("export de design brut détecté : la source n'est jamais modifiée. Migrer dans la copie "
                              "rangée (étape 5 de Kosmos), puis relancer `migrate-pq` sur cette copie. Rien n'a été "
@@ -761,11 +869,16 @@ def migrate(target, opts, walk, code_ext, guard, version):
         result["open_items"] = None
         return 0, result
     backup = root / BACKUP_DIR
+    stamp = time.strftime("%Y%m%d-%H%M%S") + f"-{int(time.time() * 1000) % 1000:03d}"
+    dated = []
     for rel, (p, text) in new_content.items():
         dest = backup / rel
-        if not dest.exists():           # la première sauvegarde (l'original) est conservée
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(p, dest)
+        if dest.exists():               # original déjà gardé : sauvegarde datée de l'état actuel
+            dest = root / f"{BACKUP_DIR}-{stamp}" / rel
+            if f"{BACKUP_DIR}-{stamp}" not in dated:
+                dated.append(f"{BACKUP_DIR}-{stamp}")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(p, dest)
         with open(p, "w", encoding="utf-8", newline="") as f:
             f.write(text)
     backend = has_backend(root, walk) or tls_server
@@ -777,11 +890,13 @@ def migrate(target, opts, walk, code_ext, guard, version):
     report = root / REPORT
     old = report.read_text(encoding="utf-8") if report.is_file() else ""
     date = time.strftime("%Y-%m-%d")
-    text, open_ids = render_report(old, date, version, opts, rewrites, manual, kept, ids, ambiguous, backend)
+    text, open_ids = render_report(old, date, version, opts, rewrites, manual, kept, ids, ambiguous, backend,
+                                   {"third": third, "links": links, "dated": dated})
     report.parent.mkdir(parents=True, exist_ok=True)
     report.write_text(text, encoding="utf-8", newline="\n")
     result["report"] = str(report)
     result["backup"] = str(backup) if new_content else None
+    result["dated_backups"] = dated
     result["open_items"] = len(open_ids)
     result["open_ids"] = open_ids
     result["memory"] = update_etat(root, open_ids)

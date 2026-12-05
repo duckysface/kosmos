@@ -360,13 +360,26 @@ def pq_compat(root):
         return False
 
 
+PQ_THIRD_PARTY_DIRS = {"node_modules", "vendor", "third_party", "third-party", "external", "bower_components"}
+
+
+def pq_third_party(rel):
+    """Même règle que `pq_check.is_third_party` : fichiers que `migrate-pq` ne réécrit jamais."""
+    parts = rel.split("/")
+    return parts[0] in (".claude", ".agents") or any(x in PQ_THIRD_PARTY_DIRS for x in parts[:-1])
+
+
 def from_scan(rep, findings, root=None):
     port = {}
     compat = pq_compat(root) if root else False
     cmd = f"`kosmos security migrate-pq {root.name if root else '<cible>'}`"
     for f in findings:
         loc = f"{f['path']}:{f['line']}" if f["line"] else f["path"]
-        if f["rule"] == "pq-tls12" and compat:
+        pq_rule = f["rule"].startswith("pq-") and f["status"] == "candidate" or f["rule"] == "argon2-low-memory"
+        if pq_rule and pq_third_party(f["path"]):
+            rep.add(WARN, "pq", f"`{loc}` : {f['title']} — non migré (tiers : `migrate-pq` ne réécrit pas ce "
+                                "fichier) ; mettre à jour le composant à la source ou le remplacer")
+        elif f["rule"] == "pq-tls12" and compat:
             rep.add(WARN, "pq", f"`{loc}` : TLS 1.2 gardé par choix (`--compat-tls12`, voir {PQ_REPORT}) — pas "
                                 "d'échange post-quantique sur ces clients")
         elif f["rule"].startswith("pq-") and f["status"] == "candidate" or f["rule"] == "argon2-low-memory":
