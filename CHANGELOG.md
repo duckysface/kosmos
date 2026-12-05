@@ -113,9 +113,10 @@ every project Kosmos prepares, so these fixes protect generated projects too.
   `scaffold_memory` check every path they will write before writing anything, so a refusal never leaves a half
   install behind.
 - **A Kosmos copy inside the project no longer vouches for itself.** When the running Kosmos is the project's own
-  copy (`.claude/skills/kosmos/` or `.agents/skills/kosmos/`), none of its files are trusted as the reference:
-  they are all scanned, and `foundations` says so in one line. A file absent from the reference copy is never
-  trusted.
+  copy (`.claude/skills/kosmos/` or `.agents/skills/kosmos/`), neither that copy nor its security-kit catalog is
+  used as a reference (the project controls both, and the kit lock): no Kosmos file and no security-kit skill file
+  is trusted, they are all scanned, and `foundations` says so in one line. A file absent from the reference copy is
+  never trusted.
 
 ### Fixed
 

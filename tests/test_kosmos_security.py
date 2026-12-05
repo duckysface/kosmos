@@ -830,8 +830,8 @@ class KosmosSelfTrustTest(Base):
         self.assert_planted_blocked(blocks)
         ok = data["items"]["✅"]
         self.assertFalse([t for t in ok if "copie de Kosmos vérifiée" in t], ok)
-        self.assertTrue([t for t in ok if "copie de Kosmos lancée depuis le projet : non utilisée comme référence, "
-                         "fichiers analysés" in t], ok)
+        self.assertTrue([t for t in ok if "copie de Kosmos lancée depuis le projet : ni elle ni le kit ne servent de "
+                         "référence, fichiers analysés" in t], ok)
 
     def test_repo_run_still_blocks_planted_files(self):
         _, blocks = self.blocks(SECURITY)
@@ -843,6 +843,30 @@ class KosmosSelfTrustTest(Base):
         self.assertIn(".claude/skills/kosmos/SKILL.md", trusted)
         with mock.patch.object(kit, "SKILL", self.inst):
             self.assertEqual(kit.kosmos_trusted_files(self.p), set())
+
+    def test_copy_catalog_does_not_vouch_for_kit_skills(self):
+        """Catalogue de la copie, verrou et skill du kit sont tous dans le projet : aucun ne sert de référence."""
+        import hashlib
+        files = {"SKILL.md": "---\nname: security-audit\n---\n" + ORDER + "\n",
+                 "evil2.js": EVAL_ATOB.replace("x =", "y =")}
+        hashes = {}
+        for rel, text in files.items():
+            (write(self.p, f".claude/skills/security-audit/{rel}", "")).write_bytes(text.encode("utf-8"))
+            hashes[rel] = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        cat_path = self.inst / "references" / "security-kit.json"
+        cat = json.loads(cat_path.read_text(encoding="utf-8"))
+        entry = next(s for s in cat["skills"] if s["name"] == "security-audit")
+        entry["files"] = hashes
+        cat_path.write_text(json.dumps(cat, ensure_ascii=False, indent=2), encoding="utf-8")
+        write(self.p, ".claude/security-kit.lock.json", json.dumps({"skills": {"security-audit": {
+            "source": entry["source"], "files": hashes, "copies": [".claude/skills"]}}}))
+        for security in (self.inst / "scripts" / "security_check.py", SECURITY):
+            data, blocks = self.blocks(security)
+            for rel in (".claude/skills/security-audit/SKILL.md", ".claude/skills/security-audit/evil2.js"):
+                self.assertTrue([t for t in blocks if rel in t], (security, rel, blocks))
+            self.assertFalse([t for t in data["items"]["✅"] if "copies du kit vérifiées" in t], security)
+        ok = self.blocks(self.inst / "scripts" / "security_check.py")[0]["items"]["✅"]
+        self.assertTrue([t for t in ok if "ni elle ni le kit ne servent de référence" in t], ok)
 
 
 if __name__ == "__main__":

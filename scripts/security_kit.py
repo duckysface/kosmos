@@ -1013,7 +1013,10 @@ def _same(p, h):
 
 def kit_trusted_files(root):
     """Fichier par fichier, toute copie : un fichier listé au verrou (verrou = catalogue de cette version de
-    Kosmos) dont l'empreinte correspond encore. Un fichier modifié reste scanné et signalé."""
+    Kosmos) dont l'empreinte correspond encore. Un fichier modifié reste scanné et signalé. Lancé depuis une copie
+    de Kosmos dans le projet, le catalogue est modifiable comme le verrou : rien n'est reconnu."""
+    if runs_from_project(root):
+        return set()
     try:
         catalog = {s["name"]: s for s in load_catalog()["skills"]}
     except (OSError, ValueError, KeyError, SystemExit):
@@ -1030,7 +1033,8 @@ def kit_trusted_files(root):
 
 
 KOSMOS_NAMES = ("kosmos", "design-to-dev")
-SELF_IN_PROJECT = "copie de Kosmos lancée depuis le projet : non utilisée comme référence, fichiers analysés"
+SELF_IN_PROJECT = ("copie de Kosmos lancée depuis le projet : ni elle ni le kit ne servent de référence, "
+                   "fichiers analysés")
 
 
 def runs_from_project(root):
