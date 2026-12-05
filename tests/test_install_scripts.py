@@ -117,6 +117,13 @@ class WorkflowsTest(unittest.TestCase):
         self.assertLess(upload, edit)
         self.assertIn("--draft=false", text[edit:edit + 80])
 
+    def test_release_runs_tests_before_going_public(self):
+        text = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
+        archives = text[text.index("  archives:"):text.index("\n  npm:")]
+        self.assertIn("npm test", archives)
+        self.assertLess(archives.index("npm test"), archives.index("gh release create"))
+        self.assertLess(archives.index("npm test"), archives.index("--draft=false"))
+
     def test_actions_pinned_by_full_sha(self):
         for f in self.files():
             uses = USES.findall(f.read_text(encoding="utf-8"))
