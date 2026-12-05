@@ -6,10 +6,16 @@ Lecture seule : aucun fichier du dossier analysé n'est exécuté ni modifié.
   detect_project.py scan <dossier> [--out design-inventory.json]   (+ mode fresh/existing, prochaine étape)
   Profil de stack : ~/.kosmos/stack.json (ou variable KOSMOS_STACK), fusionné sur les choix par défaut ;
   anciens noms toujours lus : ~/.design-to-dev/stack.json et DESIGN_TO_DEV_STACK.
-  detect_project.py skills [--require superpowers,security-audit] [--json]
+  detect_project.py skills [--project <dossier>] [--install <projet>] [--no-companions]
+                           [--require superpowers,security-audit] [--json]
+    --project : cherche aussi dans <dossier>/.claude/skills et <dossier>/.agents/skills (défaut : dossier courant).
+    --install : une compagne absente (ni globale ni dans le projet) est copiée dans le projet par le kit
+                (`security_kit.py`, versions épinglées, empreintes vérifiées, scan) ; jamais dans ~/.claude ni ~/.agents.
+    --no-companions : rien n'est installé, les commandes d'installation sont seulement affichées (repli).
 """
 import argparse
 import html
+import importlib.util
 import json
 import os
 import re
@@ -771,19 +777,20 @@ COMPANIONS = {
 NAME_RE = re.compile(r"^name:\s*['\"]?([\w:.-]+)", re.M)
 
 
-def skill_roots():
+def skill_roots(project=None):
     home = Path.home()
+    proj = Path(project) if project else Path.cwd()
     claude = Path(os.environ.get("CLAUDE_CONFIG_DIR") or home / ".claude")
     codex = Path(os.environ.get("CODEX_HOME") or home / ".codex")
-    roots = [claude / "skills", home / ".agents" / "skills", codex / "skills", Path.cwd() / ".claude" / "skills",
-             Path.cwd() / ".agents" / "skills", home / ".gemini" / "extensions"]
+    roots = [claude / "skills", home / ".agents" / "skills", codex / "skills", proj / ".claude" / "skills",
+             proj / ".agents" / "skills", home / ".gemini" / "extensions"]
     roots += [claude / "plugins" / "cache", codex / "plugins", codex / ".tmp" / "plugins"]
     return [r for r in roots if r.is_dir()]
 
 
-def installed_skills():
+def installed_skills(project=None):
     found = {}
-    for root in skill_roots():
+    for root in skill_roots(project):
         for dirpath, dirnames, filenames in os.walk(root):
             dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
             if dirpath.count(os.sep) - str(root).count(os.sep) > 7:
@@ -795,14 +802,54 @@ def installed_skills():
     return found
 
 
-def skills(require, as_json):
-    have = installed_skills()
+def companion_report(project):
+    have = installed_skills(project)
     report = {}
     for comp, cfg in COMPANIONS.items():
         missing = [s for s in cfg["skills"] if s not in have]
         report[comp] = {"installed": not missing, "missing": missing,
                         "paths": {s: have[s][0] for s in cfg["skills"] if s in have},
-                        "install": cfg["install"], "repo": cfg["repo"]}
+                        "install": cfg["install"], "repo": cfg["repo"], "installed_now": [], "refused": []}
+    return report, have
+
+
+def load_kit():
+    spec = importlib.util.spec_from_file_location("d2d_security_kit", Path(__file__).with_name("security_kit.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def install_companions(target, report, have):
+    """Copie dans le projet les skills des compagnes absentes (celles qui ne sont trouvées nulle part).
+    Passe par le kit : commit épinglé, empreinte de chaque fichier, scan ; un refus laisse le repli."""
+    missing = {c for c, r in report.items() if not r["installed"]}
+    if not missing:
+        return {}
+    kit = load_kit()
+    catalog = kit.load_catalog()
+    names = [s["name"] for s in catalog["skills"] if s.get("companion") in missing and s["name"] not in have]
+    if not names:
+        return {}
+    target.mkdir(parents=True, exist_ok=True)
+    _, results = kit.install(target, catalog, kit.select(catalog, target, only=names))
+    comp_of = {s["name"]: s["companion"] for s in catalog["skills"] if s["name"] in names}
+    return {r["name"]: (comp_of[r["name"]], r) for r in results}
+
+
+def skills(require, as_json, project=None, install=None, no_companions=False):
+    project = Path(project or install).resolve() if (project or install) else None
+    report, have = companion_report(project)
+    done = {}
+    if install and not no_companions:
+        done = install_companions(Path(install).resolve(), report, have)
+        if done:
+            report, have = companion_report(project)
+            for name, (comp, r) in done.items():
+                if r["status"] in ("installée", "à jour"):
+                    report[comp]["installed_now"].append(name)
+                else:
+                    report[comp]["refused"].append({"name": name, "status": r["status"], "why": r["why"]})
     if as_json:
         print(json.dumps(report, ensure_ascii=False, indent=2))
     else:
@@ -810,7 +857,13 @@ def skills(require, as_json):
             print(f"{comp:15} {'installée' if r['installed'] else 'ABSENTE (' + ', '.join(r['missing']) + ')'}")
             for s, p in r["paths"].items():
                 print(f"  {s}: {p}")
+            if r["installed_now"]:
+                print(f"  copiée dans le projet (.claude/skills et .agents/skills) : {', '.join(r['installed_now'])}")
+            for x in r["refused"]:
+                print(f"  {x['status']} : {x['name']} — {x['why']}")
             if not r["installed"]:
+                if install and not no_companions:
+                    print("  repli : solution décrite à chaque étape (rien n'a été copié à moitié)")
                 for agent, cmd in r["install"].items():
                     print(f"  installer ({agent}) : {cmd}")
     wanted = [c.strip() for c in (require or "").split(",") if c.strip()]
@@ -825,12 +878,15 @@ def main():
     a.add_argument("--out")
     b = sub.add_parser("skills")
     b.add_argument("--require")
+    b.add_argument("--project", help="dossier du projet (défaut : dossier courant)")
+    b.add_argument("--install", metavar="PROJET", help="copie les compagnes absentes dans ce projet")
+    b.add_argument("--no-companions", action="store_true", help="n'installe rien, affiche seulement les commandes")
     b.add_argument("--json", action="store_true")
     args = ap.parse_args()
     if args.cmd == "scan":
         scan(args.folder, args.out)
         return 0
-    return skills(args.require, args.json)
+    return skills(args.require, args.json, args.project, args.install, args.no_companions)
 
 
 if __name__ == "__main__":

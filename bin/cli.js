@@ -69,7 +69,9 @@ Outils (lecture seule, sans agent) :
   kosmos security migrate-pq <dossier> [--dry-run] [--compat-tls12]   migration post-quantique appliquée par
                                              défaut (sauvegarde + docs/security/migration-pq.md ; jamais un export brut)
   kosmos requirements --intent dashboard     exigences de sécurité par stack
-  kosmos skills                              superpowers et security-audit installées ?
+  kosmos skills [--project <dossier>]        superpowers et security-audit installées ? (poste + projet)
+  kosmos skills --install <dossier> [--no-companions]   copie les compagnes absentes dans le projet
+                                             (.claude/skills + .agents/skills, versions épinglées et vérifiées)
 
 Options de run :
   --claude | --codex  agent à lancer (défaut : celui qui est installé, Claude Code en priorité)

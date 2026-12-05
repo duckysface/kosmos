@@ -115,11 +115,12 @@ qu'il y a un backend ou une appli desktop) et des écrans détectés (connexion 
 Le plan produit par `writing-plans` doit contenir, pour chaque tâche backend qui touche auth, données ou entrées utilisateur, l'exigence correspondante **et son test** (ex. « test : 6 échecs de connexion → 429 », « test : un user ne lit pas `/api/admin/*` → 403 », « test : requête d'écriture sans jeton CSRF → 403 »). Ajouter une dernière phase « Durcissement » : en-têtes, CSP, `cargo audit` / `npm audit`, Dependabot.
 
 ### D. Audit complet (avant la mise en production)
-Skill **security-audit** (Cloudflare). Vérifier sa présence :
+Skill **security-audit** (Cloudflare). Normalement déjà copiée dans le projet à l'étape 0 (`.claude/skills` et
+`.agents/skills`, commit épinglé, empreintes vérifiées). Vérifier sa présence, et la copier dans le projet si elle manque :
 ```bash
-python "$SKILL/scripts/detect_project.py" skills --require security-audit
+python "$SKILL/scripts/detect_project.py" skills --project "<cible>" --install "<cible>" --require security-audit
 ```
-Absente → **demander** à l'utilisateur avant d'installer :
+L'installation pour tout le poste reste un geste de l'utilisateur, jamais de Kosmos (`references/compagnes.md`) :
 ```bash
 npx skills add https://github.com/cloudflare/security-audit-skill --skill security-audit --global
 ```

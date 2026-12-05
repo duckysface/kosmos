@@ -622,6 +622,28 @@ def rewrite(text, refs, old_path, new_path, mapping, resolved_actions):
     return out, changes, broken
 
 
+def only_companions(target):
+    """Vrai si la cible ne contient que les skills compagnes posées à l'étape 0 par le kit (verrou
+    `.claude/security-kit.lock.json`) : elle compte alors comme vide. Tout autre fichier la rend non vide."""
+    try:
+        skills = json.loads((target / ".claude" / "security-kit.lock.json").read_text(encoding="utf-8"))["skills"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    if not isinstance(skills, dict):
+        return False
+    allowed = {".claude/security-kit.lock.json", ".claude/skills/THIRD_PARTY_NOTICES.md",
+               ".agents/skills/THIRD_PARTY_NOTICES.md"}
+    dirs = tuple(f"{base}/{name}/" for name, e in skills.items() if isinstance(e, dict)
+                 for base in (e.get("copies") or [".claude/skills"]))
+    for p in target.rglob("*"):
+        if p.is_symlink():
+            return False
+        rel = p.relative_to(target).as_posix()
+        if p.is_file() and rel not in allowed and not rel.startswith(dirs):
+            return False
+    return True
+
+
 def apply_plan(plan_path, do_apply, force):
     plan = json.loads(Path(plan_path).read_text(encoding="utf-8"))
     source, target = Path(plan["source"]), Path(plan["target"])
@@ -652,7 +674,7 @@ def apply_plan(plan_path, do_apply, force):
         for p in reviews[:40]:
             print("  ?", p)
         sys.exit(1)
-    if target.exists() and any(target.iterdir()) and not force:
+    if target.exists() and any(target.iterdir()) and not force and not only_companions(target):
         sys.exit(f"La cible n'est pas vide : {target} (utiliser --force seulement si l'utilisateur l'a demandé)")
     target.mkdir(parents=True, exist_ok=True)
 

@@ -6,7 +6,7 @@ Le `SKILL.md` (noyau) donne les règles et la vue d'ensemble. Ce document est ch
 
 | Étape | journal.md | etat.md | decisions / problemes / changements |
 |---|---|---|---|
-| 0 Cadrage | mode, stack, agents, source et cible | objectif global, EN COURS → TERMINÉ | décisions « mode » et « stack » (Validée par : utilisateur) |
+| 0 Cadrage | mode, stack, agents, source et cible, skills compagnes (copiées, refusées + raison, déjà présentes) | objectif global, EN COURS → TERMINÉ | décisions « mode » et « stack » (Validée par : utilisateur) |
 | 1 Inventaire | nb de fichiers, intention, `project.mode` | vigilance : CDN, données perso, framework | — |
 | 2 Sous-agents | équipes lancées, conclusions | questions ouvertes (2b) | désaccords → problemes |
 | 3 Plan de nettoyage | arbre cible, nb keep / move / delete | EN ATTENTE DE VALIDATION puis TERMINÉ | décision « arborescence » à la validation |
@@ -32,6 +32,23 @@ Confirmer avec l'utilisateur (une seule question groupée) :
 6. Agents à brancher sur la mémoire : `claude`, `codex`, `cursor`, `gemini`, `copilot`. Défaut : `claude,codex`.
 
 Dès la réponse : `etat --step 0 --objective "…"`, `journal --step 0`, `decision` (mode, stack).
+
+### 0b — Skills compagnes dans le projet (par défaut, sans question)
+
+```bash
+python "$SKILL/scripts/detect_project.py" skills --project "<cible>" --install "<cible>"
+```
+
+- Une compagne (superpowers, security-audit) introuvable sur le poste **et** dans le projet est copiée dans
+  `<cible>/.claude/skills/<nom>` et `<cible>/.agents/skills/<nom>` par le kit : commit épinglé, empreinte de chaque
+  fichier, scan. Seules les skills manquantes sont copiées ; rien n'est écrit dans `~/.claude` ni `~/.agents`.
+- Le résultat va dans le journal et dans `etat.md` : `journal --step 0 "compagnes : copiées dans le projet : …"`
+  (ou « déjà présentes », ou « refusée : <raison> »).
+- Refus de l'utilisateur → `--no-companions` (n'installe rien, affiche les commandes). Pas de réseau, empreinte
+  différente ou ❌ du scan → la skill est refusée sans copie partielle, la raison est notée, le repli des étapes 7 et 8
+  s'applique. Un dossier du même nom déjà présent dans le projet est conservé.
+- La cible qui ne contient que ces copies compte comme vide pour `organize.py apply` (étape 4).
+- Détail, et installation globale par l'utilisateur outil par outil : `references/compagnes.md`.
 
 ## Étape 1 — Inventaire et détection du projet
 
@@ -172,6 +189,7 @@ python "$SKILL/scripts/security_kit.py" verify "<cible>" --strict      # → doc
 
 - Montrer la liste (`list`) à l'utilisateur : nom, dépôt, licence, à quoi sert chaque skill. **Demander son accord** avant `install` (accès à codeload.github.com, copie dans `.claude/skills/`). `--optional` ajoute les skills marquées « accord requis » (elles vont en ligne ou demandent d'autres outils).
 - `install` télécharge chaque source à son commit épinglé, vérifie l'empreinte SHA-256 de **chaque fichier**, puis le scanne (commandes exécutées au chargement, hooks, contournement des permissions, consignes cachées, Unicode invisible, binaires). Un seul ❌ → skill refusée, rien n'est écrit. Une skill du même nom déjà présente dans le projet n'est jamais écrasée.
+- Le catalogue contient aussi les skills compagnes (superpowers, security-audit) : déjà copiées à l'étape 0, elles sont « à jour » ; sinon `install` les copie dans `.claude/skills` **et** `.agents/skills`.
 - Il écrit `.claude/security-kit.lock.json`, `.claude/skills/THIRD_PARTY_NOTICES.md` (licences, attribution) et la section « Kit de sécurité » de `AGENTS.md` : quelles skills appliquer aux fondations, à chaque modification de code et avant chaque commit. Ces règles s'imposent ensuite à tous les agents.
 - Ne jamais lancer les scripts fournis par ces skills sans l'accord de l'utilisateur ; ne jamais modifier leurs fichiers (sinon `verify` les marque ❌).
 - `verify` avant chaque commit : empreintes du kit, scan de `.claude/`, `.agents/skills`, `.codex/`, `CLAUDE.md`, `AGENTS.md`, `.mcp.json`, et réglages dangereux de `settings.json` (`bypassPermissions`, `Bash(*)`, hooks).
@@ -183,10 +201,10 @@ python "$SKILL/scripts/security_kit.py" verify "<cible>" --strict      # → doc
 Mode rapide — un seul appel : `journal --step 7 --title "(ignorée — mode rapide)" --status IGNORÉE --next "<première tâche de docs/design/screens.md, ou premier ❌ de fondations.md>" "mode rapide"`.
 
 ```bash
-python "$SKILL/scripts/detect_project.py" skills --require superpowers
+python "$SKILL/scripts/detect_project.py" skills --project "<cible>" --require superpowers
 ```
 
-- **Absente** → demander à l'utilisateur de l'installer (commande affichée : Claude Code `/plugin install superpowers@claude-plugins-official` ; Codex : menu Plugins ; Gemini : `gemini extensions install https://github.com/obra/superpowers`). Ne pas installer soi-même. **Repli** s'il refuse : écrire le plan à la main dans `docs/plans/AAAA-MM-JJ-<projet>.md` avec la même structure.
+- **Absente** (normalement copiée dans le projet à l'étape 0) → relancer `skills --project "<cible>" --install "<cible>"` ; si elle reste absente (refus de l'utilisateur, pas de réseau, copie refusée par le kit), noter la raison et appliquer le **repli** : écrire le plan à la main dans `docs/plans/AAAA-MM-JJ-<projet>.md` avec la même structure. L'installation globale reste un geste de l'utilisateur (`references/compagnes.md`).
 - **Présente** → skill `brainstorming` (courte : l'intention et le design sont déjà connus, ne reposer que les questions ouvertes) puis `writing-plans`. Entrées : `docs/design/screens.md`, `docs/architecture/stack.md`, `docs/security/fondations.md`, `docs/security/exigences.md`. Plan enregistré dans `docs/superpowers/plans/AAAA-MM-JJ-<projet>.md`.
 
 Exigences sur le plan :
@@ -202,7 +220,7 @@ Exigences sur le plan :
 
 Mode rapide : `journal --step 8 --title "(ignorée — mode rapide)" --status IGNORÉE "mode rapide"`.
 
-`python "$SKILL/scripts/detect_project.py" skills --require security-audit`. Absente → **demander** avant `npx skills add https://github.com/cloudflare/security-audit-skill --skill security-audit --global` ; **repli** s'il refuse : relire `docs/security/exigences.md` contre `references/security.md` à la main. Présente → mode guidance sur `docs/architecture/stack.md` et `docs/security/exigences.md` ; l'audit complet seulement sur demande explicite, une fois le backend écrit. Reporter les `confirmed` dans `.agents/memory/problemes.md` et dans le plan.
+`python "$SKILL/scripts/detect_project.py" skills --project "<cible>" --require security-audit`. Absente (normalement copiée dans le projet à l'étape 0) → relancer avec `--install "<cible>"` ; l'installation globale (`npx skills add https://github.com/cloudflare/security-audit-skill --skill security-audit --global`) reste un geste de l'utilisateur ; **repli** si elle reste absente : relire `docs/security/exigences.md` contre `references/security.md` à la main. Présente → mode guidance sur `docs/architecture/stack.md` et `docs/security/exigences.md` ; l'audit complet seulement sur demande explicite, une fois le backend écrit. Reporter les `confirmed` dans `.agents/memory/problemes.md` et dans le plan.
 
 ## Étape 9 — Git et clôture
 

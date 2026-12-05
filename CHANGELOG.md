@@ -157,6 +157,19 @@ All notable changes to this project are documented here. The format follows
   apply, with the out-of-control items to follow and the written limit (no counter-attack).
 - `references/post-quantique.md`: dated timeline with sources, rules, rewrite table, per-stack changes, new attacks
   (KyberSlash), limits and what could not be verified.
+- **Companion skills installed in the project.** `detect_project.py skills --project <dir> --install <dir>` (also
+  `kosmos skills …`), run at step 0, copies superpowers and security-audit into `<dir>/.claude/skills/<name>` and
+  `<dir>/.agents/skills/<name>` when they are found neither in the user's folders nor in the project. Only the
+  missing skills are copied, through the security kit (pinned commit, SHA-256 of every file, scan); a skill
+  refused for no network, a hash mismatch or a ❌ is not written at all and the per-step fallback applies.
+  An existing folder of the same name is kept; nothing is ever written to `~/.claude` or `~/.agents`;
+  `--no-companions` installs nothing. `--project` also searches `<dir>/.claude/skills` and `<dir>/.agents/skills`.
+- **superpowers in the kit catalogue**: `obra/superpowers` pinned at `22f0b463e7a5` (v7.0.2, 2026-11-03, MIT,
+  Jesse Vincent), 15 skills with `plan`, `execution` and `revue` moments. Skills marked `companion` are copied to
+  both folders; the lock records the `copies` and `security-kit verify` checks both. Extensionless scripts are
+  recognised by their `#!` line. A target holding only these kit copies counts as empty for `organize.py apply`.
+- `references/compagnes.md`: in-project install by Kosmos, and the user's own global install, tool by tool, as
+  given in the superpowers and security-audit READMEs.
 
 ## [3.0.0] - 2026-12-02
 

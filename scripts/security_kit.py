@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Kosmos : kit de skills de sécurité du projet (copie épinglée dans .claude/skills).
 
-Les skills tierces retenues (Trail of Bits, UnitOne, Cloudflare) sont décrites dans
+Les skills tierces retenues (Trail of Bits, UnitOne, Cloudflare, superpowers) sont décrites dans
 references/security-kit.json : dépôt, commit épinglé, licence et empreinte SHA-256 de chaque fichier.
+Les skills « compagnes » (champ `companion` : superpowers, security-audit) sont copiées deux fois :
+`.claude/skills/<nom>` (Claude Code) et `.agents/skills/<nom>` (Codex, Gemini, Cursor et les autres agents).
 L'installation télécharge l'archive de ce commit, vérifie chaque empreinte, scanne le contenu
 (consignes cachées, Trojan Source, commandes exécutées au chargement, contournement des permissions,
 binaires) et refuse une skill au moindre ❌. Rien de ce qui est téléchargé n'est exécuté.
@@ -43,6 +45,8 @@ USER_AGENT = "kosmos (+https://github.com/duckysface/design-to-dev)"
 TIMEOUT, MAX_ARCHIVE, MAX_FILE = 60, 200 * 1024 * 1024, 4 * 1024 * 1024
 LOCK_REL = ".claude/security-kit.lock.json"
 NOTICE_REL = ".claude/skills/THIRD_PARTY_NOTICES.md"
+NOTICE_AGENTS_REL = ".agents/skills/THIRD_PARTY_NOTICES.md"
+CLAUDE_BASE, AGENTS_BASE = ".claude/skills", ".agents/skills"
 REPORT_REL = "docs/security/kit-securite.md"
 START, END = "<!-- design-to-dev:securite:start -->", "<!-- design-to-dev:securite:end -->"
 OK, WARN, BLOCK = "✅", "⚠️", "❌"
@@ -51,6 +55,9 @@ MOMENTS = {
     "fondations": "Au départ du projet (fondations) et à chaque nouvelle brique (auth, API, paiement, IA…)",
     "code": "À chaque modification de code, avant de la déclarer terminée",
     "commit": "Avant chaque commit ou pull request",
+    "plan": "Avant de coder une fonctionnalité : idée, conception, plan écrit",
+    "execution": "Pendant l'exécution du plan : tâche par tâche, tests d'abord, débogage méthodique",
+    "revue": "Avant de déclarer une tâche terminée : vérification, revue de code, fin de branche",
 }
 
 # contrôles propres aux skills, en plus de ceux des fondations (Unicode, consignes cachées, code caché)
@@ -204,7 +211,7 @@ def scan_files(files, reviewed=()):
                                               f"« {f.short(PERMISSION_RE.search(line).group(0))} »")
         if Path(rel).name == "hooks.json" or re.search(r"(?m)^hooks:\s*$", text[:3000]):
             rep.add(BLOCK, "hooks", f"`{rel}` : la skill déclare des hooks (exécutés sans demander)")
-        if ext in SCRIPT_EXT:
+        if ext in SCRIPT_EXT or text.startswith("#!"):  # script sans extension : reconnu à sa ligne `#!`
             net = " ; accès réseau ou processus" if NETWORK_RE.search(text) else ""
             rep.add(WARN, "script", f"`{rel}` : script{net} — ne jamais le lancer sans l'accord de l'utilisateur")
         if Path(rel).name == "SKILL.md":
@@ -257,43 +264,66 @@ def read_lock(root):
         return {"skills": {}}
 
 
-def local_state(root, name, entry):
-    """'absente' | 'intacte' | 'modifiée' | 'étrangère' (dossier présent mais pas installé par le kit)."""
-    d = root / ".claude" / "skills" / name
-    if not d.exists():
+def skill_bases(item):
+    """Dossiers où vit une skill : `copies` du verrou, sinon les deux pour une compagne, sinon `.claude/skills`."""
+    if item.get("copies"):
+        return list(item["copies"])
+    return [CLAUDE_BASE, AGENTS_BASE] if item.get("companion") else [CLAUDE_BASE]
+
+
+def local_state(root, name, entry, bases=None):
+    """'absente' | 'intacte' | 'modifiée' | 'incomplète' (une copie manque) | 'étrangère' (dossier présent mais
+    pas installé par le kit). `bases` : copies voulues (sinon celles du verrou)."""
+    owned = skill_bases(entry) if entry else []
+    wanted = list(dict.fromkeys(list(bases or []) + owned)) or [CLAUDE_BASE]
+    present = [b for b in wanted if (root / b / name).exists()]
+    if not present:
         return "absente"
-    if not entry:
+    if any(b not in owned for b in present):
         return "étrangère"
-    for rel, h in entry["files"].items():
-        p = d / rel
-        if not p.is_file() or sha256(p.read_bytes()) != h:
-            return "modifiée"
-    return "intacte"
+    for b in present:
+        for rel, h in entry["files"].items():
+            p = root / b / name / rel
+            if not p.is_file() or sha256(p.read_bytes()) != h:
+                return "modifiée"
+    return "incomplète" if len(present) < len(wanted) else "intacte"
 
 
-def write_skill(root, name, files):
-    dest = root / ".claude" / "skills" / name
-    tmp = dest.with_name(f".{name}.tmp-{os.getpid()}")
-    if tmp.exists():
-        shutil.rmtree(tmp)
-    for rel, data in files.items():
-        p = tmp / rel
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_bytes(data)
-    if dest.exists():
-        old = dest.with_name(f".{name}.old-{os.getpid()}")
-        dest.rename(old)
-        tmp.rename(dest)
-        shutil.rmtree(old)
-    else:
-        tmp.rename(dest)
+def write_skill(root, name, files, bases=(CLAUDE_BASE,)):
+    """Écrit d'abord toutes les copies dans des dossiers temporaires, puis les met en place : jamais de copie partielle."""
+    staged = []
+    try:
+        for base in bases:
+            dest = root / base / name
+            tmp = dest.with_name(f".{name}.tmp-{os.getpid()}")
+            if tmp.exists():
+                shutil.rmtree(tmp)
+            for rel, data in files.items():
+                p = tmp / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_bytes(data)
+            staged.append((tmp, dest))
+    except OSError:
+        for tmp, _ in staged:
+            shutil.rmtree(tmp, ignore_errors=True)
+        raise
+    for tmp, dest in staged:
+        if dest.exists():
+            old = dest.with_name(f".{name}.old-{os.getpid()}")
+            dest.rename(old)
+            tmp.rename(dest)
+            shutil.rmtree(old)
+        else:
+            tmp.rename(dest)
 
 
-def notices(catalog, lock):
+def notices(catalog, lock, base=CLAUDE_BASE):
     lines = ["# Skills tierces — licences et attribution", "",
              "Copiées sans modification par `kosmos security-kit` depuis un commit épinglé ; chaque fichier est "
              f"vérifié par son empreinte SHA-256 (`{LOCK_REL}`). Les fichiers non copiés sont listés comme exclus.", ""]
     for name, e in sorted(lock["skills"].items()):
+        if base not in skill_bases(e):
+            continue
         src = catalog["sources"].get(e["source"], {})
         lines += [f"## {name}", f"- Auteur : {src.get('author', '?')}",
                   f"- Source : https://github.com/{e['repo']}/tree/{e['sha']}/{e['path']}",
@@ -313,15 +343,16 @@ def install(root, catalog, chosen, dry_run=False):
         source = catalog["sources"][src_key]
         todo = []
         for s in skills:
-            state = local_state(root, s["name"], lock["skills"].get(s["name"]))
             entry = lock["skills"].get(s["name"])
+            state = local_state(root, s["name"], entry, skill_bases(s))
             if state == "étrangère":
                 results.append({"name": s["name"], "status": "ignorée", "why": "un dossier du même nom existe déjà "
                                 "(skill du projet, pas installée par le kit) — conservé"})
             elif state == "modifiée":
                 results.append({"name": s["name"], "status": "ignorée", "why": "modifiée localement depuis "
                                 "l'installation — conservée (supprimer le dossier pour réinstaller)"})
-            elif state == "intacte" and entry["sha"] == source["sha"] and entry["files"] == s["files"]:
+            elif state == "intacte" and entry["sha"] == source["sha"] and entry["files"] == s["files"] \
+                    and skill_bases(entry) == skill_bases(s):
                 results.append({"name": s["name"], "status": "à jour", "why": source["sha"][:12]})
             else:
                 todo.append(s)
@@ -356,19 +387,27 @@ def install(root, catalog, chosen, dry_run=False):
                 results.append({"name": s["name"], "status": "refusée", "why": blocks[0], "blocks": blocks,
                                 "findings": [list(x) for x in findings]})
                 continue
-            write_skill(root, s["name"], files)
+            bases = skill_bases(s)
+            try:
+                write_skill(root, s["name"], files, bases)
+            except OSError as e:
+                results.append({"name": s["name"], "status": "échec", "why": f"écriture impossible : {e}"})
+                continue
             lock["skills"][s["name"]] = {"source": src_key, "repo": source["repo"], "sha": source["sha"],
                                          "license": source["license"], "path": s["path"], "moments": s["moments"],
-                                         "excluded": s.get("excluded", []), "files": s["files"],
+                                         "excluded": s.get("excluded", []), "files": s["files"], "copies": bases,
                                          "installed": time.strftime("%Y-%m-%d")}
             results.append({"name": s["name"], "status": "installée", "why": f"{source['repo']}@{source['sha'][:12]}",
-                             "findings": [list(x) for x in findings]})
+                             "copies": bases, "findings": [list(x) for x in findings]})
     if not dry_run and any(r["status"] == "installée" for r in results):
         lock["catalog"] = catalog.get("checked")
         (root / ".claude").mkdir(parents=True, exist_ok=True)
         (root / LOCK_REL).write_text(json.dumps(lock, ensure_ascii=False, indent=2) + "\n", encoding="utf-8",
                                      newline="\n")
         (root / NOTICE_REL).write_text(notices(catalog, lock) + "\n", encoding="utf-8", newline="\n")
+        if any(AGENTS_BASE in skill_bases(e) for e in lock["skills"].values()):
+            (root / NOTICE_AGENTS_REL).write_text(notices(catalog, lock, AGENTS_BASE) + "\n", encoding="utf-8",
+                                                  newline="\n")
     return lock, results
 
 
@@ -382,8 +421,9 @@ def rules_block(catalog, lock):
             if m in by:
                 by[m].append(f"`{name}`" + (f" ({use})" if use and m == e["moments"][0] else ""))
     lines = ["## Kit de sécurité (OBLIGATOIRE, tous agents)", "",
-             f"Skills de sécurité installées dans `.claude/skills/` (versions épinglées, `{LOCK_REL}`). "
-             "Claude Code les charge seul ; les autres agents lisent `.claude/skills/<nom>/SKILL.md`.", ""]
+             f"Skills épinglées installées dans `.claude/skills/` (versions épinglées, `{LOCK_REL}`). "
+             "Claude Code les charge seul ; les autres agents lisent `.claude/skills/<nom>/SKILL.md`. Les skills "
+             "compagnes (superpowers, security-audit) ont aussi une copie dans `.agents/skills/<nom>/`.", ""]
     for m, label in MOMENTS.items():
         if by[m]:
             lines.append(f"- **{label}** : {', '.join(by[m])}.")
@@ -442,9 +482,13 @@ def verify(root, catalog):
     trusted = set()
     for name, e in sorted(lock["skills"].items()):
         state = local_state(root, name, e)
-        if state == "intacte":
+        if state in ("intacte", "incomplète"):
             items.append((OK, "kit", f"`{name}` : intacte ({e['repo']}@{e['sha'][:12]})"))
-            trusted |= {f".claude/skills/{name}/{rel}" for rel in e["files"]}
+            trusted |= {f"{b}/{name}/{rel}" for b in skill_bases(e) for rel in e["files"]}
+            if state == "incomplète":
+                missing = [b for b in skill_bases(e) if not (root / b / name).exists()]
+                items.append((WARN, "kit", f"`{name}` : copie absente dans {', '.join(missing)} — "
+                                           "`security-kit install` pour la reposer"))
             if name in cat and cat[name]["files"] != e["files"]:
                 items.append((WARN, "kit", f"`{name}` : une version plus récente est cataloguée — `security-kit install`"))
         elif state == "absente":
@@ -457,7 +501,7 @@ def verify(root, catalog):
         if base.is_dir():
             for p in base.rglob("*"):
                 rel = p.relative_to(root).as_posix()
-                if p.is_file() and rel not in trusted and rel not in (LOCK_REL, NOTICE_REL) \
+                if p.is_file() and rel not in trusted and rel not in (LOCK_REL, NOTICE_REL, NOTICE_AGENTS_REL) \
                         and "__pycache__" not in p.parts and p.stat().st_size <= MAX_FILE:
                     files[rel] = p.read_bytes()
     for name in ("CLAUDE.md", "AGENTS.md", "GEMINI.md", ".mcp.json"):
@@ -552,14 +596,16 @@ def cmd_list(args, catalog):
         rows.append({"name": s["name"], "source": src["repo"], "sha": src["sha"], "license": src["license"],
                      "when": s["when"], "moments": s["moments"], "use": s.get("use", ""),
                      "proposed": s["name"] in chosen,
-                     "state": local_state(root, s["name"], lock["skills"].get(s["name"])) if root else None})
+                     "companion": s.get("companion"),
+                     "state": local_state(root, s["name"], lock["skills"].get(s["name"]), skill_bases(s))
+                     if root else None})
     if args.json:
         print(json.dumps({"skills": rows, "plugins": catalog.get("plugins", [])}, ensure_ascii=False, indent=2))
         return 0
     for r in rows:
         flag = "→" if r["proposed"] else " "
         state = f" [{r['state']}]" if r["state"] else ""
-        print(f"{flag} {r['name']:28} {r['when']:15} {r['source']} ({r['license']}){state}")
+        print(f"{flag} {r['name']:30} {r['when']:15} {r['source']} ({r['license']}){state}")
     for p in catalog.get("plugins", []):
         print(f"  plugin {p['name']} : {p['install']} — {p['why']}")
     return 0
@@ -580,7 +626,7 @@ def cmd_install(args, catalog):
         print(json.dumps({"results": results, "memory": touched, "lock": LOCK_REL}, ensure_ascii=False, indent=2))
     else:
         for r in results:
-            print(f"{r['status']:12} {r['name']:28} {r['why']}")
+            print(f"{r['status']:12} {r['name']:30} {r['why']}")
             shown = [t for lv, _, t in r.get("findings", []) if lv != OK and "— revu :" not in t]
             for t in shown[:6]:
                 print(f"             {WARN} {t}")
@@ -622,8 +668,9 @@ def trusted_files(root):
         return set()
     out = set()
     for name, e in read_lock(root)["skills"].items():
-        if name in catalog and catalog[name]["files"] == e["files"] and local_state(root, name, e) == "intacte":
-            out |= {f".claude/skills/{name}/{rel}" for rel in e["files"]}
+        if name in catalog and catalog[name]["files"] == e["files"] and \
+                local_state(root, name, e) in ("intacte", "incomplète"):
+            out |= {f"{b}/{name}/{rel}" for b in skill_bases(e) for rel in e["files"]}
     return out
 
 
