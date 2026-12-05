@@ -201,8 +201,14 @@ class TestDesignCheck(unittest.TestCase):
     def ratio(self, f):
         return float(re.search(r"Contraste ([\d.]+):1", f.message).group(1))
 
+    def site(self, name, css, html):
+        d = self.project(name, css)
+        write(d / "index.html", html)
+        return d
+
     def test_contrast_from_page_background(self):
-        d = self.project("page", "body { background: #fff; }\n.muted { color: #c8c8c8; }\n")
+        css = "body { background: #fff; }\n.muted { color: #c8c8c8; }\n"
+        d = self.site("page", css, '<html>\n<body>\n<p class="muted">note</p>\n</body>\n</html>\n')
         found = self.g01(d)
         self.assertEqual(len(found), 1, found)
         self.assertEqual(found[0].level, "❌")
@@ -230,7 +236,7 @@ class TestDesignCheck(unittest.TestCase):
         self.assertEqual(self.g01(d), [])
 
     def test_contrast_presumed_white(self):
-        d = self.project("white", ".x { color: #bbb; }\n")
+        d = self.site("white", ".x { color: #bbb; }\n", '<body><span class="x">a</span></body>\n')
         found = self.g01(d)
         self.assertEqual(len(found), 1, found)
         self.assertTrue(found[0].message.endswith("(fond supposé : page)"), found[0].message)
@@ -244,13 +250,14 @@ class TestDesignCheck(unittest.TestCase):
         self.assertEqual(len(self.g01(link)), 1)                   # .disabled-link n'est pas un état désactivé
 
     def test_same_element_backgrounds_are_not_stacked(self):
-        hover = self.project("hover", ".btn { background: #000; color: #fff; }\n"
-                             ".btn:hover { background: rgba(255,255,255,.1); color: #fff; }\n")
+        hover = self.site("hover", ".btn { background: #000; color: #fff; }\n"
+                          ".btn:hover { background: rgba(255,255,255,.1); color: #fff; }\n",
+                          '<body><button class="btn">Ok</button></body>\n')
         found = self.g01(hover)
         self.assertEqual(len(found), 1, found)                      # le fond du survol remplace celui de .btn
         self.assertEqual(found[0].where, "a.css:2")
-        twice = self.project("overlay", ".x { background: rgba(0,0,0,.5); }\n"
-                             ".x { color: #777; background: rgba(0,0,0,.5); }\n")
+        twice = self.site("overlay", ".x { background: rgba(0,0,0,.5); }\n"
+                          ".x { color: #777; background: rgba(0,0,0,.5); }\n", '<body><p class="x">a</p></body>\n')
         found = self.g01(twice)
         self.assertEqual(len(found), 1, found)
         self.assertIn("le fond #808080", found[0].message)        # une seule couche, pas deux
@@ -262,6 +269,123 @@ class TestDesignCheck(unittest.TestCase):
         self.assertEqual((r["unresolved"], r["measured"]), (2, 0))
         one = self.project("scss-var-1", ".f { color: $text; }\n")
         self.assertEqual(self.report(one)["unresolved"], 1)
+
+    # --- fond posé par un ancêtre HTML ------------------------------------------------------------------------------
+
+    def test_html_ancestor_section_inverse(self):
+        # Cas « ameliorer/apres » : le formulaire est dans une section sombre posée par une classe de la section.
+        css = (":root { --color-surface-inverse: #1c1b19; --color-text-inverse: #ffffff; }\n"
+               "body { background: #f4f3f0; color: #1c1b19; }\n"
+               ".inverse { background: var(--color-surface-inverse); }\n"
+               ".trial label { color: var(--color-text-inverse); }\n")
+        html = ('<html>\n<body>\n<section id="essai" class="section inverse">\n<form class="trial">\n'
+                '<label for="m">Courriel</label><input id="m">\n</form>\n</section>\n</body>\n</html>\n')
+        d = self.site("html-inverse", css, html)
+        self.assertEqual(self.g01(d), [])
+        r = self.report(d)
+        self.assertEqual((r["measured"], r["unresolved"]), (2, 0))       # body et label mesurés
+
+    def test_html_ancestor_footer(self):
+        # Cas « reparer/apres » : le texte clair est dans `.footer`, posé sur un enfant de <footer>.
+        css = ("body { background: #f4f3f0; }\n.footer { background: #0b3d2e; }\n"
+               ".blurb { color: #fff; }\n.footer-wrap { padding: 2rem; }\n")
+        html = ('<body>\n<main><p>Texte</p></main>\n<footer class="footer-wrap">\n<div class="footer">\n'
+                '<p class="blurb">Notre histoire</p>\n</div>\n</footer>\n</body>\n')
+        d = self.site("html-footer", css, html)
+        self.assertEqual(self.g01(d), [])
+        self.assertEqual(self.report(d)["measured"], 1)
+
+    def test_html_light_text_in_body_stays_blocking(self):
+        d = self.site("html-light", "body { background: #fff; }\n.note { color: #ddd; }\n",
+                      '<html>\n<body>\n<div>\n<p class="note">Clair sur clair</p>\n</div>\n</body>\n</html>\n')
+        found = self.g01(d)
+        self.assertEqual(len(found), 1, found)
+        self.assertEqual(found[0].where, "a.css:2")
+        self.assertIn("index.html:4", found[0].message)
+
+    def test_html_dark_ancestor_real_ratio(self):
+        css = "body { background: #fff; }\n.panel { background: #222; }\n.hint { color: #555; }\n.ok { color: #ddd; }\n"
+        html = '<body>\n<div class="panel">\n<p class="hint">a</p>\n<p class="ok">b</p>\n</div>\n</body>\n'
+        d = self.site("html-dark", css, html)
+        found = self.g01(d)
+        self.assertEqual(len(found), 1, found)                     # .hint échoue sur #222, .ok passe
+        self.assertIn("le fond #222222", found[0].message)
+        self.assertAlmostEqual(self.ratio(found[0]), 2.0, delta=0.15)
+        self.assertEqual(found[0].where, "a.css:3")
+        self.assertEqual(self.report(d)["measured"], 2)
+
+    def test_html_unmatched_selector_not_verified(self):
+        css = "body { background: #f4f3f0; }\n.ghost { color: #fff; }\n"
+        d = self.site("html-ghost", css, '<body>\n<p class="autre">a</p>\n</body>\n')
+        self.assertEqual(self.g01(d), [])
+        r = self.report(d)
+        self.assertEqual((r["measured"], r["unresolved"]), (0, 1))
+        bare = self.project("no-html", css)                        # aucun HTML : même chose
+        self.assertEqual(self.g01(bare), [])
+        self.assertEqual(self.report(bare)["unresolved"], 1)
+        dark_text = self.project("no-html-dark", "body { background: #fff; }\n.t { color: #222; }\n")
+        self.assertEqual(self.report(dark_text)["measured"], 1)    # texte sombre sur page claire : mesuré
+
+    def test_html_nearest_ancestor_wins(self):
+        css = (".outer { background: #111; }\n.inner { background: #fafafa; }\n"
+               ".t { color: #fff; }\n")
+        html = ('<body>\n<div class="outer">\n<p class="t">dehors</p>\n<div class="inner">\n'
+                '<p class="t">dedans</p>\n</div>\n</div>\n</body>\n')
+        d = self.site("html-nested", css, html)
+        found = self.g01(d)
+        self.assertEqual(len(found), 1, found)                     # pire des deux éléments
+        self.assertIn("le fond #fafafa", found[0].message)
+        self.assertIn("index.html:5", found[0].message)
+
+    def test_html_unresolvable_ancestor_not_verified(self):
+        css = "body { background: #fff; }\n.hero { background: linear-gradient(#000, #333); }\n.t { color: #fff; }\n"
+        d = self.site("html-gradient", css, '<body>\n<div class="hero"><h1 class="t">Titre</h1></div>\n</body>\n')
+        self.assertEqual(self.g01(d), [])
+        self.assertEqual(self.report(d)["unresolved"], 1)
+
+    def test_html_selector_forms(self):
+        css = ("body { background: #fff; }\nsection.dark > .box { background: #000; }\n"
+               "#zone .c { color: #fff; }\n")
+        html = ('<body>\n<section class="dark" id="zone">\n<div class="box"><span class="c">x</span></div>\n'
+                '</section>\n</body>\n')
+        d = self.site("html-forms", css, html)
+        self.assertEqual(self.g01(d), [])
+        self.assertEqual(self.report(d)["measured"], 1)
+
+    def test_html_colour_overridden_on_element(self):
+        # `h2` sombre n'est pas mesuré sur la carte sombre : `.dark h2` y remplace sa couleur.
+        css = ("body { background: #fff; }\nh2 { color: #1c1b19; }\n.dark { background: #111; }\n"
+               ".dark h2 { color: #fff; }\n.pill[aria-current=\"page\"] { color: #fff; background: #000; }\n"
+               ".pill { color: #1c1b19; }\n")
+        html = ('<body>\n<h2>Clair</h2>\n<div class="dark"><h2>Sombre</h2></div>\n'
+                '<a class="pill" aria-current="page">a</a><a class="pill">b</a>\n</body>\n')
+        d = self.site("html-override", css, html)
+        self.assertEqual(self.g01(d), [])
+        self.assertEqual(self.report(d)["unresolved"], 0)
+
+    def test_html_overlay_photo_not_verified(self):
+        css = ("body { background: #f4f3f0; }\n.hero { position: relative; }\n"
+               ".hero-img { position: absolute; inset: 0; width: 100%; height: 100%; }\n"
+               ".hero h1 { color: #fff; }\n.skip { position: absolute; top: -40px; background: #fff; }\n"
+               ".note { color: #eee; }\n")
+        html = ('<body>\n<a class="skip" href="#m">Aller</a>\n<div class="hero">\n<img class="hero-img" src="a.jpg" '
+                'alt="">\n<h1>Titre</h1>\n</div>\n<p class="note">x</p>\n</body>\n')
+        d = self.site("html-overlay", css, html)
+        found = self.g01(d)
+        self.assertEqual([f.where for f in found], ["a.css:6"])       # .note : le lien d'évitement ne couvre rien
+        self.assertEqual(self.report(d)["unresolved"], 1)            # titre sur la photo : non vérifié
+
+    def test_html_stylesheet_order(self):
+        d = self.project("html-order", "@import url(\"tokens/base.css\");\n.dark { background: #111; }\n"
+                         ".label-light { color: #fff; }\n")
+        write(d / "tokens" / "base.css", ".label { color: #555; }\n")
+        write(d / "index.html", '<head><link rel="stylesheet" href="a.css"></head>\n<body>\n'
+                                '<div class="dark"><span class="label label-light">x</span></div>\n</body>\n')
+        self.assertEqual(self.g01(d), [])                            # base.css importé avant : .label-light gagne
+        self.assertEqual(self.report(d)["unresolved"], 0)
+        write(d / "index.html", '<body>\n<div class="dark"><span class="label label-light">x</span></div>\n</body>\n')
+        self.assertEqual(self.g01(d), [])                            # ordre inconnu : non vérifié, pas ❌
+        self.assertEqual(self.report(d)["unresolved"], 2)            # .label et .label-light
 
     # --- mesures à travers var(), durées en tokens, faux positifs -----------------------------------------------
 

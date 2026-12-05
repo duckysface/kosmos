@@ -16,6 +16,7 @@ import math
 import re
 import sys
 from dataclasses import dataclass
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -541,12 +542,243 @@ def _background(levels, defined, dark):
     return rgb, assumed
 
 
+# --- fond posé par un ancêtre HTML -----------------------------------------------------------------------------
+# Quand ni la règle ni les ancêtres écrits dans son sélecteur ne posent de fond opaque, le fond vient du balisage :
+# on lit les fichiers HTML (stdlib `html.parser`), on trouve les éléments visés par le sélecteur du texte (formes
+# simples : balise, .classe, #id, [attr], [attr=v], composés, descendant, enfant `>`) et on remonte leurs
+# ancêtres jusqu'au premier fond opaque. Toute autre forme : élément non trouvé, donc « non vérifié » si la page
+# seule tranche mal.
+
+_VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track",
+         "wbr"}
+_STATE = re.compile(r":(?:hover|focus|focus-visible|focus-within|active|visited|target|disabled|enabled|checked"
+                    r"|invalid|valid|required|optional|placeholder-shown|read-only|read-write|indeterminate)"
+                    r"(?![\w-])", re.I)
+_PSEUDO_EL = re.compile(r"::[\w-]+(?:\([^()]*\))?|:(?:before|after|first-line|first-letter)(?![\w-])", re.I)
+_POS_DECL = re.compile(r"(?<![\w-])position\s*:\s*([\w-]+)", re.I)
+_OVERLAY_POS = {"absolute", "fixed"}
+_GEO_DECL = re.compile(r"(?<![\w-])(inset|top|left|width|height)\s*:", re.I)
+_INSET0 = re.compile(r"(?<![\w-])inset\s*:\s*0(?:px|%)?\s*(?:[;}]|$)", re.I)
+_V_FULL = re.compile(r"(?<![\w-])(?:top\s*:\s*0(?:px|%)?|height\s*:\s*100%)\s*(?:[;}]|$)", re.I)
+_H_FULL = re.compile(r"(?<![\w-])(?:left\s*:\s*0(?:px|%)?|width\s*:\s*100%)\s*(?:[;}]|$)", re.I)
+_MEDIA = {"img", "video", "picture", "canvas", "svg", "iframe", "object", "embed"}
+_COMPOUND = re.compile(r"(\*|[a-zA-Z][\w-]*)?((?:[.#][\w-]+|\[[^\[\]]*\])*)")
+_ATTR_SEL = re.compile(r"\[\s*([\w-]+)\s*(?:=\s*(?:\"([^\"]*)\"|'([^']*)'|([\w-]+))\s*)?\]")
+
+
+def _covering(body):
+    """Déclarations qui étendent un calque positionné sur toute la boîte de son parent (inset: 0, ou haut et gauche
+    à 0, ou 100 %)."""
+    return bool(_INSET0.search(body) or (_V_FULL.search(body) and _H_FULL.search(body)))
+
+
+class _Node:
+    __slots__ = ("tag", "id", "classes", "attrs", "parent", "children", "rel", "line")
+
+    def __init__(self, tag, attrs, parent, rel, line):
+        a = dict(attrs)
+        self.tag, self.parent, self.children, self.rel, self.line = tag, parent, [], rel, line
+        if parent is not None:
+            parent.children.append(self)
+        self.id = (a.get("id") or "").strip()
+        self.classes = frozenset((a.get("class") or "").split())
+        self.attrs = {k.lower(): (v if v is not None else "") for k, v in attrs}
+
+
+class _Tree(HTMLParser):
+    """Arbre minimal (balise, id, classes, parent, ligne) ; une balise fermante sans ouvrante est ignorée, une
+    fermante referme ce qui reste ouvert au-dessus d'elle."""
+
+    def __init__(self, rel):
+        super().__init__(convert_charrefs=True)
+        self.rel, self.nodes, self.stack = rel, [], []
+
+    def handle_starttag(self, tag, attrs):
+        node = _Node(tag, attrs, self.stack[-1] if self.stack else None, self.rel, self.getpos()[0])
+        self.nodes.append(node)
+        if tag not in _VOID:
+            self.stack.append(node)
+
+    def handle_startendtag(self, tag, attrs):
+        self.nodes.append(_Node(tag, attrs, self.stack[-1] if self.stack else None, self.rel, self.getpos()[0]))
+
+    def handle_endtag(self, tag):
+        for k in range(len(self.stack) - 1, -1, -1):
+            if self.stack[k].tag == tag:
+                del self.stack[k:]
+                break
+
+
+@functools.lru_cache(maxsize=64)
+def _html_nodes(rel, text):
+    """Éléments d'un fichier HTML, lus une seule fois par audit (le cache garde le texte comme clé)."""
+    tree = _Tree(rel)
+    try:
+        tree.feed(text)
+        tree.close()
+    except Exception:          # HTML trop cassé pour le parseur : ses éléments ne comptent pas
+        return ()
+    return tuple(tree.nodes)
+
+
+_LINK_TAG = re.compile(r"<link\b[^>]*>", re.I)
+_IMPORT = re.compile(r"@import\s+(?:url\(\s*)?[\"']?([^\"')\s;]+)", re.I)
+
+
+def _html_tree(root):
+    """-> (éléments de tous les fichiers HTML, rang de chargement de chaque feuille de style).
+
+    Le rang suit les <link rel="stylesheet"> des pages, chaque @import passant avant la feuille qui l'importe ;
+    une feuille jamais liée n'a pas de rang (son ordre dans la cascade n'est pas connu)."""
+    nodes, links, sheets = [], [], {}
+    for rel, ext, text in _files(root):
+        if ext in MARKUP_EXT:
+            nodes.extend(_html_nodes(rel, text))
+            for tag in _LINK_TAG.findall(_blank_comments(_ANY_COMMENT.sub(" ", text))):
+                if re.search(r"\brel\s*=\s*[\"']?stylesheet\b", tag, re.I):
+                    href = _attr(tag, "href")
+                    if href:
+                        links.append((rel, href))
+        elif ext in _CSS_EXT:
+            sheets[rel] = text
+    rank = {}
+
+    def target(base, href):
+        href = href.split("?")[0].split("#")[0]
+        if not href or re.match(r"[a-z][\w+.-]*:|//", href, re.I):
+            return None
+        parts = [] if href.startswith("/") else base.split("/")[:-1]
+        for piece in href.lstrip("/").split("/"):
+            if piece == "..":
+                if not parts:
+                    return None
+                parts.pop()
+            elif piece not in ("", "."):
+                parts.append(piece)
+        return "/".join(parts)
+
+    def visit(sheet, seen):
+        if sheet is None or sheet in rank or sheet in seen or sheet not in sheets:
+            return
+        seen.add(sheet)
+        for href in _IMPORT.findall(_blank_comments(sheets[sheet])):
+            visit(target(sheet, href), seen)
+        rank[sheet] = len(rank)
+
+    for page, href in links:
+        visit(target(page, href), set())
+    return nodes, rank
+
+
+def _parse_selector(sel):
+    """Sélecteur simple -> [(combinateur vers la gauche, (balise, id, classes, attributs))] ; None pour toute autre
+    forme (pseudo-classe, frère, attribut autre que [a] ou [a=v], échappement…)."""
+    sel = re.sub(r"(?i):root(?![\w-])", "html", sel)
+    out, comb = [], " "
+    for tok in sel.split():
+        if tok == ">":
+            if not out or comb == ">":
+                return None
+            comb = ">"
+            continue
+        m = _COMPOUND.fullmatch(tok)
+        if tok in ("+", "~") or not m:
+            return None
+        rest = re.sub(r"\[[^\[\]]*\]", "", m.group(2))
+        ids = re.findall(r"#([\w-]+)", rest)
+        if len(ids) > 1:
+            return None
+        attrs = []
+        for a in re.findall(r"\[[^\[\]]*\]", m.group(2)):
+            am = _ATTR_SEL.fullmatch(a)
+            if not am:
+                return None
+            value = next((g for g in am.groups()[1:] if g is not None), None)
+            attrs.append((am.group(1).lower(), value))
+        tag = (m.group(1) or "").lower()
+        out.append((comb, ("" if tag == "*" else tag, ids[0] if ids else "",
+                           frozenset(re.findall(r"\.([\w-]+)", rest)), tuple(attrs))))
+        comb = " "
+    return out if out and comb == " " else None
+
+
+def _specificity(parts):
+    return tuple(map(sum, zip(*[(bool(c[1]), len(c[2]) + len(c[3]), bool(c[0])) for _comb, c in parts])))
+
+
+def _compound_ok(node, c):
+    tag, id_, classes, attrs = c
+    return ((not tag or node.tag == tag) and (not id_ or node.id == id_) and classes <= node.classes
+            and all(k in node.attrs and (v is None or node.attrs[k] == v) for k, v in attrs))
+
+
+def _matches(node, parts, k=None):
+    k = len(parts) - 1 if k is None else k
+    comb, c = parts[k]
+    if not _compound_ok(node, c):
+        return False
+    if k == 0:
+        return True
+    p = node.parent
+    if comb == ">":
+        return p is not None and _matches(p, parts, k - 1)
+    while p is not None:
+        if _matches(p, parts, k - 1):
+            return True
+        p = p.parent
+    return False
+
+
+def _html_selector(sel):
+    """Sélecteur d'un texte, sans état (:hover…) ni pseudo-élément, analysé ; None s'il reste une forme non prise en
+    charge."""
+    return _parse_selector(_norm_selector(_STATE.sub("", _PSEUDO_EL.sub("", sel))))
+
+
+def _decl_rules(rules, defined, decl, mode="base"):
+    """Déclarations `decl` applicables à un élément du balisage : [(spécificité, ordre, sélecteur analysé, valeur,
+    incertain)]. `mode` : "base" (élément au repos : ni état :hover…, ni pseudo-élément), "state" (états compris,
+    comptés dans la spécificité), "pseudo" (seulement ::before / ::after, rapportés à leur élément). Une forme non
+    prise en charge (attribut, :not()…) dont le reste vise l'élément rend la valeur incertaine (un fond `none`
+    incertain ne change rien et ne compte pas)."""
+    out = []
+    for i, (_rel, _text, _start, body, sels) in enumerate(rules):
+        found = decl.findall(body)
+        if not found:
+            continue
+        for s in sels:
+            states, pseudo_el = len(_STATE.findall(s)), _PSEUDO_EL.search(s) is not None
+            if (mode == "pseudo") != pseudo_el or (mode == "base" and states):
+                continue
+            plain = _norm_selector(_STATE.sub("", _PSEUDO_EL.sub("", s)))
+            parts = _parse_selector(plain)
+            unsure = parts is None
+            if unsure:
+                if decl is _BG_DECL and _bg_kind(found[-1], defined)[0] == "none":
+                    continue
+                parts = _parse_selector(_norm_selector(re.sub(r"\[[^\]]*\]", "", _PSEUDO.sub("", plain))))
+                if parts is None:
+                    continue
+            a, b, c = _specificity(parts)
+            out.append(((a, b + states, c), i, parts, found[-1], unsure))
+    return out
+
+
+def _side_light(rgb):
+    """Couleur claire : plus de contraste avec le noir qu'avec le blanc."""
+    h = to_hex(rgb)
+    return contrast(h, "#000000") > contrast(h, "#ffffff")
+
+
 def pair_report(root, defined):
     """Contraste texte/fond du code, fond résolu par la cascade (sans DOM : seuls les sélecteurs écrits comptent).
 
     Fond d'une règle qui pose `color` : son propre fond, sinon une autre règle au même sélecteur (puis sans
-    pseudo-classe), sinon un ancêtre écrit dans le sélecteur, sinon la page (body, html, :root, main), sinon blanc
-    si aucun `color-scheme: dark`. Fond ou texte semi-transparent : composé sur le niveau suivant.
+    pseudo-classe), sinon un ancêtre écrit dans le sélecteur. Si aucun de ces niveaux ne pose de fond opaque, le
+    balisage HTML tranche : chaque élément visé par le sélecteur est mesuré sur le fond de ses ancêtres (le pire
+    est retenu, avec sa ligne HTML). Sans élément trouvé : la page (body, html, :root, main), sinon blanc si aucun
+    `color-scheme: dark` ; mais un texte du même côté que la page (clair sur clair, sombre sur sombre) reste non
+    vérifié. Fond ou texte semi-transparent : composé sur le niveau suivant.
     -> {"measured", "unresolved" (texte sans fond trouvé), "presumed" (aucun fond déclaré, blanc supposé),
     "findings"}."""
     rules, dark = _css_rules(root)
@@ -560,6 +792,82 @@ def pair_report(root, defined):
     def last_bg(sel, skip=None):
         found = [v for i, v in by_sel.get(sel, []) if i != skip]
         return found[-1] if found else None
+
+    nodes, rank = _html_tree(root)
+
+    def after(j, k):
+        """La règle j vient-elle après la règle k dans la cascade ? None si l'ordre de leurs fichiers est inconnu."""
+        fj, fk = rules[j][0], rules[k][0]
+        if fj == fk:
+            return j > k
+        if fj in rank and fk in rank:
+            return rank[fj] > rank[fk]
+        return None
+
+    def cascade(r):
+        """Clé de cascade : spécificité, puis rang de chargement du fichier (inconnu : avant), puis position."""
+        return (r[0], rank.get(rules[r[1]][0], -1), r[1])
+
+    bg_rules = _decl_rules(rules, defined, _BG_DECL) if nodes else []
+    fg_rules = _decl_rules(rules, defined, _FG_DECL, "state") if nodes else []
+    pos_rules = _decl_rules(rules, defined, _POS_DECL) if nodes else []
+    geo_rules = _decl_rules(rules, defined, _GEO_DECL) if nodes else []
+    cover_rules = [r for r in (_decl_rules(rules, defined, _BG_DECL, "pseudo") if nodes else [])
+                   if _bg_kind(r[3], defined)[0] != "none" and _covering(rules[r[1]][3])
+                   and any(p.lower() in _OVERLAY_POS for p in _POS_DECL.findall(rules[r[1]][3]))]
+    pos_of = {}
+
+    def positioned(node):
+        """Calque qui couvre son parent : position absolute ou fixed, étendu sur toute sa boîte."""
+        key = id(node)
+        if key not in pos_of:
+            hits = [r for r in pos_rules if _matches(node, r[2])]
+            pos_of[key] = bool(hits) and (max(hits, key=cascade)[3].lower() in _OVERLAY_POS
+                                          and _covering(";".join(rules[r[1]][3] for r in geo_rules
+                                                                 if _matches(node, r[2]))))
+        return pos_of[key]
+
+    def covered(node, skip):
+        """Un calque posé par-dessus le fond de `node` : enfant positionné (absolute, fixed) qui est un média ou a un
+        fond, ou ::before / ::after positionné avec un fond (photo de héros, voile en dégradé…)."""
+        if any(_matches(node, r[2]) for r in cover_rules):
+            return True
+        return any(c is not skip and positioned(c) and (c.tag in _MEDIA or html_bg(c) is not None)
+                   for c in node.children)
+
+    node_bg = {}
+
+    def html_bg(node):
+        """Fond posé sur un élément du balisage par la règle la plus spécifique (puis la dernière) ; "?" : incertain."""
+        key = id(node)
+        if key not in node_bg:
+            hits = [r for r in bg_rules if _matches(node, r[2])]
+            if any(r[4] for r in hits):
+                node_bg[key] = "?"
+            else:
+                node_bg[key] = max(hits, key=cascade)[3] if hits else None
+        return node_bg[key]
+
+    def from_html(node, element):
+        """Niveaux de fond d'un élément du balisage, de lui-même à la racine ; None si un niveau est incertain."""
+        levels, page, n, below = [], False, node, None
+        while n is not None:
+            v = element if n is node and element is not None else html_bg(n)
+            if v == "?" or covered(n, below):
+                return None                     # fond incertain ou recouvert d'un calque : non mesurable
+            if v is not None:
+                levels.append(v)
+                if opaque_or_unknown(v):
+                    return levels
+            page = page or n.tag in ("html", "body")
+            n, below = n.parent, n
+        if not page:                            # fragment sans <body> : la page reste derrière
+            levels += [v for v in (last_bg(s) for s in _PAGE_SELECTORS) if v is not None]
+        return levels
+
+    def opaque_or_unknown(value):
+        kind, c = _bg_kind(value, defined)
+        return kind == "unresolved" or (kind == "color" and c[3] >= 1)
 
     out, measured, unresolved, presumed = [], 0, 0, 0
     for i, (rel, text, start, body, sels) in enumerate(rules):
@@ -580,25 +888,80 @@ def pair_report(root, defined):
             if text_c[3] <= 0:
                 continue
             bare = _norm_selector(_PSEUDO.sub("", sel)) or sel
+            need = 3.0 if _is_large(body) else 4.5
             # Un seul niveau pour l'élément lui-même : la règle qui gagne remplace les autres fonds (pas d'empilement).
             element = next((v for v in (own[-1] if own else None, last_bg(sel, i),
                                         last_bg(bare, i) if bare != sel else None) if v is not None), None)
             near = [element] + [last_bg(a) for a in _ancestors(bare)]
-            levels = [v for v in near + [last_bg(s, i) for s in _PAGE_SELECTORS] if v is not None]
-            bg, assumed = _background(levels, defined, dark)
-            if bg is None:
-                unresolved += 1
+            candidates = []                    # [(fond, blanc supposé, élément HTML ou None)]
+            if any(v is not None and opaque_or_unknown(v) for v in near) or sel in _PAGE_SELECTORS:
+                levels = [v for v in near + [last_bg(s, i) for s in _PAGE_SELECTORS] if v is not None]
+                candidates.append(_background(levels, defined, dark) + (None,))
+            else:
+                # Le sélecteur ne dit pas sur quoi le texte est posé : le balisage tranche.
+                parts = _html_selector(sel) if nodes else None
+                targets = [n for n in nodes if _matches(n, parts)] if parts else []
+                spec = _specificity(parts) if parts else (0, 0, 0)
+                spec = (spec[0], spec[1] + len(_STATE.findall(sel)), spec[2])
+                shown = False
+                for node in targets:
+                    if "disabled" in node.attrs or node.attrs.get("aria-disabled") == "true":
+                        continue                # élément désactivé : exempté, comme `:disabled`
+                    # Une autre règle qui pose `color` sur cet élément peut l'emporter : plus spécifique, ou aussi
+                    # spécifique et plus loin dans la cascade (même fichier, ou fichier chargé après). Si l'ordre
+                    # des deux fichiers n'est pas connu, la couleur affichée est incertaine.
+                    over, tie = False, False
+                    for r in fg_rules:
+                        if r[1] == i or (r[0][1] != _specificity(r[2])[1] and not _STATE.search(sel)):
+                            continue
+                        if r[0] < spec or not _matches(node, r[2]):
+                            continue
+                        later = True if r[0] > spec else after(r[1], i)
+                        if later:
+                            over, tie = over or not r[4], tie or r[4]
+                        elif later is None:
+                            tie = True
+                    if over:
+                        continue
+                    shown = True
+                    if tie:
+                        candidates.append((None, False, node))
+                        continue
+                    levels = from_html(node, element)
+                    candidates.append((_background(levels, defined, dark) if levels is not None else (None, False))
+                                      + (node,))
+                if targets and not shown:
+                    continue                    # couleur remplacée sur chaque élément trouvé : elle ne s'affiche pas
+                if not targets:
+                    levels = [v for v in near + [last_bg(s, i) for s in _PAGE_SELECTORS] if v is not None]
+                    bg, assumed = _background(levels, defined, dark)
+                    # Texte et page du même côté (clair sur clair, sombre sur sombre) : le texte est sans doute posé
+                    # sur un conteneur que l'on n'a pas trouvé. La page seule ne tranche pas.
+                    if bg is not None and _side_light(text_c[:3]) == _side_light(bg):
+                        bg = None
+                    candidates.append((bg, assumed, None))
+            worst, unknown = None, False
+            for bg, assumed, node in candidates:
+                if bg is None:
+                    unknown = True
+                    continue
+                fg_rgb = text_c[:3] if text_c[3] >= 1 else composite(text_c, bg)
+                a, b = to_hex(fg_rgb), to_hex(bg)
+                ratio = contrast(a, b)
+                if worst is None or ratio < worst[0]:
+                    worst = (ratio, a, b, assumed, node)
+            if worst is None or (unknown and worst[0] >= need):
+                unresolved += 1                 # un élément au moins sans fond mesurable : jamais ✅ par défaut
                 continue
+            ratio, a, b, assumed, node = worst
             measured += 1
             presumed += assumed
-            fg_rgb = text_c[:3] if text_c[3] >= 1 else composite(text_c, bg)
-            a, b = to_hex(fg_rgb), to_hex(bg)
-            ratio, need = contrast(a, b), (3.0 if _is_large(body) else 4.5)
             if ratio < need:
+                where = " (élément : %s:%d)" % (node.rel, node.line) if node is not None else ""
                 note = " " + PRESUMED_NOTE if assumed else ""
                 out.append(Finding("G01-CONTRAST", BLOCK, "a11y",
-                                   "Contraste %.2f:1 < %s:1 entre le texte %s et le fond %s.%s"
-                                   % (ratio, need, a, b, note),
+                                   "Contraste %.2f:1 < %s:1 entre le texte %s et le fond %s.%s%s"
+                                   % (ratio, need, a, b, where, note),
                                    "%s:%d" % (rel, _line_of(text, start + fg.start())), _KOSMOS))
     return {"measured": measured, "unresolved": unresolved, "presumed": presumed, "findings": out}
 

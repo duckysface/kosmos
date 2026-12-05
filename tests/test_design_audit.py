@@ -586,6 +586,7 @@ class TestDesignAudit(unittest.TestCase):
     def test_a1_counts_presumed(self):
         proj = self.tmp / "a1-suppose"
         write(proj / "a.css", ".x { color: #bbb; }\n")
+        write(proj / "index.html", '<body><p class="x">a</p></body>\n')    # texte posé à même la page
         a1 = score(proj)["criteres"]["A1"]
         self.assertLess(a1["points"], 10)
         self.assertIn("supposé", a1["justification"])

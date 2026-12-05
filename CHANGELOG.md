@@ -129,6 +129,18 @@ every project Kosmos prepares, so these fixes protect generated projects too.
   pairs plus the text roles checked in the token matrix).
 - **Disabled controls are exempt** (WCAG 1.4.3): selectors with `:disabled`, `[disabled]`, `[aria-disabled`,
   `.is-disabled` or `.disabled` (whole class name) are neither measured nor reported.
+- **Background set on an HTML ancestor is measured (no more false ❌).** Light text inside a dark container
+  whose background comes from the markup (`<section class="inverse">`, `<div class="footer">`) used to be measured
+  on the page background and reported ❌. When neither the rule nor the ancestors written in its selector set an
+  opaque background, the project's HTML files are parsed once per audit (stdlib `html.parser`): the elements
+  matched by the selector (tag, `.class`, `#id`, `[attr]`, `[attr=v]`, compounds, descendant and `>`; anything
+  else is not matched) are walked up to the nearest opaque background, with transparency composited. Each element
+  is checked and the worst one is reported with its HTML `file:line`. An element whose colour is overridden by a
+  stronger rule is skipped; equal specificity across files uses the `<link>`/`@import` order, unknown order is
+  « non vérifié ». A background that is uncertain (image, gradient, unsupported selector form) or covered by a
+  positioned layer (absolute/fixed photo or `::before` scrim with `inset: 0`) is « non vérifié ». Without a matched
+  element, text on the same side as the page (light on light, dark on dark) is « non vérifié » instead of ❌;
+  elements with `disabled` or `aria-disabled="true"` are exempt.
 - New `pair_report()` in `design_check.py` returns measured, unresolved and presumed counts with the findings;
   `measured_pairs()` is kept.
 - **Values behind `var()` are measured.** Small text (`G09-SMALL`) resolves `font-size: var(--x)` chains and
