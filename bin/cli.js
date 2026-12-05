@@ -66,6 +66,8 @@ Outils (lecture seule, sans agent) :
   kosmos design tokens|build|seed|doc|package|qa ...   tokens extraits, code généré (CSS, Tailwind, Swift,
                                              Kotlin), graine, bloc des tokens de DESIGN.md, paquet, grille /100
   kosmos security <dossier> [--out f.json]   base de sécurité statique (candidats, CWE/ASVS)
+  kosmos security migrate-pq <dossier> [--dry-run] [--compat-tls12]   migration post-quantique appliquée par
+                                             défaut (sauvegarde + docs/security/migration-pq.md ; jamais un export brut)
   kosmos requirements --intent dashboard     exigences de sécurité par stack
   kosmos skills                              superpowers et security-audit installées ?
 
@@ -290,7 +292,9 @@ function pyTool(cmd, rest) {
   const py = findPython();
   if (!py) fail("Python 3.9+ est nécessaire.");
   const [script, sub] = PY_TOOLS[cmd];
-  const args = sub ? [sub, ...rest] : rest;
+  // `kosmos security migrate-pq …` : sous-commande transmise telle quelle (sinon `security` = scan).
+  const passThrough = cmd === "security" && rest[0] === "migrate-pq";
+  const args = sub && !passThrough ? [sub, ...rest] : rest;
   const r = spawnSync(py, [path.join(PKG_ROOT, "scripts", script), ...args], { stdio: "inherit" });
   process.exit(r.status ?? 1);
 }

@@ -126,6 +126,31 @@ All notable changes to this project are documented here. The format follows
   `DESIGN.md` template now has this block (section 9), filled by `seed` with the same content.
 - **`check_doc` compares durations** (`DOC-DUR`): a duration token not cited in the design-system docs, or a
   duration cited in the docs (`240 ms`, `0,24 s`, `120, 240 et 480 ms`) that no token holds, is reported.
+- **Post-quantum security, applied by default.** New `security_check.py` rules (all `candidate`, French fix,
+  CWE + ASVS): `pq-tls-classic` (TLS without the X25519MLKEM768 hybrid key exchange: rustls `ring` provider or
+  feature, nginx `ssl_ecdh_curve` / `ssl_conf_command Groups`, Go `CurvePreferences`, Node `ecdhCurve`),
+  `pq-tls12`, `pq-asym-at-rest` (age x25519, sealed boxes), `pq-sign-classic` (Ed25519 / minisign update
+  signatures, Tauri updater `pubkey`), `pq-ca-p256` (P-256 certificate authority; Chrome plans to stop trusting
+  them from 15 March 2027, source quoted, not read directly), `pq-p256` (P-256 outside a CA, code forms only),
+  `pq-long-ca` (CA valid 5 years or more) and `argon2-low-memory` (under 64 MiB). `pq-deploy`
+  (`needs_validation`, once) is added when a TLS server is found. `.go`, `.conf` and shell scripts are now scanned.
+- **`security_check.py migrate-pq <target>`** (also `kosmos security migrate-pq`) writes by default: it backs up
+  each file to `docs/security/migration-pq/sauvegarde/`, applies the safe one-line rewrites (X25519MLKEM768 groups,
+  TLS 1.3 only, rustls `aws_lc_rs` + `prefer-post-quantum`, P-256 → P-384, CA lifetime → 365 days with a
+  rotation comment, Argon2 memory → 65536), writes `docs/security/migration-pq.md` and puts the open items at the
+  top of « Prochaine étape exacte » in `.agents/memory/etat.md`. `--dry-run` only previews; `--compat-tls12` keeps
+  TLS 1.2 and records it. A raw design export is refused (exit 2) and never modified. Ambiguous lines are never
+  rewritten: they join the report's execution list (AEAD vault, Ed25519 + ML-DSA-65 dual signature, short-lived
+  private PKI, secret rotation, key-exchange logging, lockdown mode, honeytokens, offline backups), which the agent
+  implements, tests and ticks with proof at step 6. A second run reports « rien à migrer »; ticked items keep their
+  proof. Kosmos itself adds no dependency.
+- **`foundations`**: every non-migrated `pq-*` or `argon2-low-memory` finding is ❌ with the migration command;
+  TLS 1.2 kept with `--compat-tls12` is ⚠️; `pq-deploy` goes to a new « À vérifier sur le déploiement » section.
+  Migration backups are not scanned.
+- **`requirements`** adds `## Post-quantique — appliqué par défaut` for backend and desktop intents: a list to
+  apply, with the out-of-control items to follow and the written limit (no counter-attack).
+- `references/post-quantique.md`: dated timeline with sources, rules, rewrite table, per-stack changes, new attacks
+  (KyberSlash), limits and what could not be verified.
 
 ## [3.0.0] - 2026-12-02
 

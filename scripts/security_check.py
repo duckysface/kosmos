@@ -10,8 +10,13 @@ sévérité n'est attribuée ici : seule une vérification humaine ou un audit c
   security_check.py foundations <cible> [--out docs/security/fondations.md] [--strict] [--run-audits] [--online] [--json]
   security_check.py deps <cible> [--online] [--out docs/security/dependances.md] [--strict] [--json]
   security_check.py requirements --intent dashboard[,backend] [--inventory design-inventory.json] [--out exigences.md]
+  security_check.py migrate-pq <cible> [--dry-run] [--compat-tls12] [--json]
+
+`migrate-pq` est la seule commande qui écrit dans le projet : elle applique par défaut la migration
+post-quantique (sauvegarde d'abord, rapport docs/security/migration-pq.md) ; jamais dans un export brut.
 """
 import argparse
+import importlib.util
 import json
 import os
 import re
@@ -29,6 +34,17 @@ SKIP_DIRS = {"node_modules", ".git", ".next", ".nuxt", ".svelte-kit", ".turbo", 
 CODE_EXT = {".html", ".htm", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".vue", ".svelte", ".astro", ".rs",
             ".py", ".swift", ".kt", ".dart", ".json", ".toml", ".yaml", ".yml", ".xml", ".plist", ".env", ".sql"}
 MAX_READ = 1024 * 1024
+
+
+def _load(name, filename):
+    spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(filename))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+PQ = _load("kosmos_pq_check", "pq_check.py")
+CODE_EXT |= PQ.EXTRA_EXT
 WEB = ("vitrine", "dashboard", "backend")
 
 # (id, titre, regex, extensions ou None, CWE, ASVS, correctif minimal)
@@ -135,15 +151,20 @@ def scan_file(rel, text, ext):
             out.append(finding("hardcoded-secret", "Secret probable dans le code", rel, n, "CWE-798", "V2.10.4",
                                "Déplacer dans une variable d'environnement ; révoquer et régénérer la valeur exposée.",
                                evidence=f"{m.group('k') or 'clé'} = {mask(value)}"))
+    for rid, n, evidence in PQ.scan_text(rel, text, ext, Path(rel).name):
+        title, cwe, asvs, fix = PQ.RULE_INFO[rid]
+        out.append(finding(rid, title, rel, n, cwe, asvs, fix, evidence=evidence))
     return out
 
 
 def collect(root):
     """Liste des constats (candidate / needs_validation) sans rien afficher."""
     root = Path(root).resolve()
-    findings, names, has_csp, has_html = [], set(), False, False
+    findings, names, has_csp, has_html, tls_server = [], set(), False, False, False
     for p in walk(root):
         rel = p.relative_to(root).as_posix()
+        if PQ.skipped(rel):  # sauvegardes de la migration post-quantique
+            continue
         names.add(p.name.lower())
         ext = p.suffix.lower() if p.suffix else (".env" if p.name.startswith(".env") else "")
         if p.name.startswith(".env") and p.name not in (".env.example", ".env.sample", ".env.template"):
@@ -156,6 +177,7 @@ def collect(root):
             has_html = True
         if re.search(r"Content-Security-Policy|\"csp\"\s*:|contentSecurityPolicy|csp\s*:\s*\{", text):
             has_csp = True
+        tls_server = tls_server or PQ.is_tls_server(text)
         findings += scan_file(rel, text, ext)
     if "package.json" in names and not names & {"package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lockb", "bun.lock"}:
         findings.append(finding("no-lockfile", "package.json sans lockfile", "package.json", 0, "CWE-1104", "V14.2.4",
@@ -170,7 +192,14 @@ def collect(root):
     findings.append(finding("deploy-headers", "HTTPS, HSTS et en-têtes de sécurité non vérifiables depuis le code", ".", 0,
                             "CWE-693", "V14.4", "Contrôler sur l'environnement déployé (curl -I) : HSTS, CSP, "
                             "X-Content-Type-Options, frame-ancestors, Referrer-Policy.", status="needs_validation"))
+    if tls_server:
+        title, cwe, asvs, fix = PQ.DEPLOY_INFO
+        findings.append(finding("pq-deploy", title, ".", 0, cwe, asvs, fix, status="needs_validation"))
     return findings
+
+
+def is_pq(rule):
+    return rule.startswith("pq-") and rule != "pq-deploy" or rule == "argon2-low-memory"
 
 
 def scan(root, as_json, out_path):
@@ -198,6 +227,9 @@ def scan(root, as_json, out_path):
         if len(items) > 8:
             print(f"  … +{len(items) - 8}")
         print(f"  → {items[0]['fix']}")
+    if any(is_pq(f["rule"]) for f in findings):
+        print()
+        print(PQ.MIGRATE_HINT.replace("<cible>", str(root)))
     if out_path:
         print(f"\n→ {out_path}")
     return 0
@@ -261,6 +293,52 @@ FROM_DESIGN = {
     "payments": "Paiement détecté → jamais de numéro de carte sur nos serveurs (Stripe Elements / Checkout), webhooks signés",
 }
 
+# Post-quantique : liste à appliquer (pas des conseils). Faits datés : references/post-quantique.md.
+PQ_REQUIREMENTS = [
+    "TLS : échange de clés hybride `X25519MLKEM768` (rustls 0.23 + `aws-lc-rs` avec `prefer-post-quantum`, "
+    "OpenSSL ≥ 3.5, nginx `ssl_ecdh_curve X25519MLKEM768:X25519`) ; option « PQ strict » : n'autoriser que ce "
+    "groupe sur les liens internes — ASVS V9.1.2",
+    "TLS 1.3 seul, y compris côté public (le post-quantique n'existe qu'en TLS 1.3) ; TLS 1.2 seulement sur choix "
+    "explicite `--compat-tls12`, noté dans le rapport — ASVS V9.1.3",
+    "Données au repos : AEAD symétrique 256 bits (XChaCha20-Poly1305 / AES-256-GCM), octet de version, clé "
+    "maîtresse hors base (enveloppe KMS / TPM / HSM), données existantes migrées — ASVS V6.2.2",
+    "Mises à jour : double signature Ed25519 + ML-DSA-65 (FIPS 204), les deux exigées — ASVS V6.2.2",
+    "PKI privée en ML-DSA (P-384 / RSA-3072 en attendant) ; aucune autorité P-256 avant le 15 mars 2027 (Chrome, annonce citée) ; "
+    "autorité ≤ 365 jours, certificats de service ≤ 24 h renouvelés automatiquement, rotation écrite — ASVS V6.2.2",
+    "Certificats en arbre de Merkle (MTC, `draft-ietf-plants-merkle-tree-certs`) et ML-DSA : adoptés dès que "
+    "l'autorité et les navigateurs les proposent (`migrate-pq` au passage suivant)",
+    "Agilité : tout format chiffré ou signé porte une version, pour changer d'algorithme sans casser l'existant",
+    "Rotation de tous les secrets qui ont circulé avant la migration (« récolter maintenant, déchiffrer plus tard »)",
+    "Journal : groupe d'échange de clés de chaque connexion ; alerte si un lien interne négocie sans MLKEM",
+    "Mots de passe : Argon2id avec au moins 64 Mio (65536 Kio) — ASVS V2.4.1",
+    "SSH : OpenSSH ≥ 10.6, échange `mlkem768x25519-sha256`, clés `ssh-mldsa44-ed25519`",
+    "Bibliothèques post-quantiques éprouvées et en temps constant (attaque par mesure de temps « KyberSlash » sur "
+    "des implémentations de Kyber, 2024), toujours en hybride avec le classique, version courante + `cargo audit` "
+    "/ `npm audit`, choix noté dans `decisions.md`",
+    "Mode verrouillage : sceller les clés, geler les déploiements, révoquer (jamais effacer), seuils réglables, "
+    "déverrouillage par clé physique WebAuthn, voire deux personnes",
+    "Leurres (honeytokens) qui déclenchent l'alerte",
+    "Sessions courtes + nouvelle vérification avant toute action sensible — ASVS V3.3",
+    "Sauvegardes chiffrées hors ligne, restauration testée",
+]
+PQ_WATCH = [
+    "JWT imposés par un tiers (ex. RS256 de GitHub)",
+    "Algorithmes des clés WebAuthn des utilisateurs",
+    "Certificats publics : date à laquelle les autorités émettront ML-DSA ou MTC (la règle `pq-ca-p256` reste active)",
+]
+
+
+def pq_section():
+    return (["## Post-quantique — appliqué par défaut", "",
+             "Liste **à appliquer**, pas des conseils : `security_check.py migrate-pq <cible>` fait les réécritures "
+             "sûres (sauvegarde d'abord), puis l'agent exécute dans la foulée la liste d'exécution de "
+             "`docs/security/migration-pq.md`, teste et coche chaque point avec la preuve. Guide : "
+             "`references/post-quantique.md`.", ""]
+            + [f"- [ ] {r}" for r in PQ_REQUIREMENTS]
+            + ["", "À surveiller, hors de contrôle (seul cas « suivi ») :", ""] + [f"- {w}" for w in PQ_WATCH]
+            + ["", "Limite : **aucune riposte contre l'attaquant** (illégal, en Suisse comme ailleurs) ; on détecte, "
+               "on verrouille, on révoque, on alerte.", ""])
+
 
 def requirements(intents, inventory, out_path):
     intents = [i.strip() for i in intents.split(",") if i.strip()]
@@ -276,6 +354,8 @@ def requirements(intents, inventory, out_path):
              f"Intentions : {', '.join(intents)}. Source : `references/stacks.md` + écrans du design.", ""]
     for i in intents:
         lines += [f"## {i}", ""] + [f"- [ ] {r}" for r in BASE[i]] + [""]
+    if any(i in ("backend", "desktop") for i in intents):
+        lines += pq_section()
     derived = [FROM_DESIGN[k] for k in FROM_DESIGN if contract.get(k)]
     if contract.get("roles"):
         derived.append(f"Rôles {', '.join(contract['roles'])} → matrice d'autorisations par endpoint, testée")
@@ -290,7 +370,8 @@ def requirements(intents, inventory, out_path):
         lines.append("")
     lines += ["## Contrôle", "", "- [ ] `python $SKILL/scripts/security_check.py scan <projet>` sans candidat ouvert",
               "- [ ] Audit `security-audit` (Cloudflare) en mode guidance avant la mise en production",
-              "- [ ] En-têtes vérifiés sur l'environnement déployé", ""]
+              "- [ ] En-têtes vérifiés sur l'environnement déployé",
+              "- [ ] `security_check.py migrate-pq <cible>` : « rien à migrer » et liste d'exécution cochée", ""]
     text = "\n".join(lines)
     if out_path:
         Path(out_path).parent.mkdir(parents=True, exist_ok=True)
@@ -344,6 +425,12 @@ def main():
     d.add_argument("--json", action="store_true")
     d.add_argument("--write", action="store_true",
                    help="écrire le rapport même dans un export de design (déconseillé)")
+    m = sub.add_parser("migrate-pq", help="migration post-quantique appliquée par défaut → docs/security/migration-pq.md")
+    m.add_argument("folder")
+    m.add_argument("--dry-run", action="store_true", help="aperçu seulement : rien n'est écrit")
+    m.add_argument("--compat-tls12", action="store_true",
+                   help="garder TLS 1.2 (choix explicite, noté dans le rapport)")
+    m.add_argument("--json", action="store_true")
     b = sub.add_parser("requirements")
     b.add_argument("--intent", required=True)
     b.add_argument("--inventory")
@@ -357,7 +444,20 @@ def main():
     if args.cmd == "deps":
         return load_foundations().run_deps(args.folder, args.out, args.online, args.json, args.strict,
                                            skill_version(), force_write=args.write)
+    if args.cmd == "migrate-pq":
+        return migrate_pq(args.folder, args.dry_run, args.compat_tls12, args.json)
     return requirements(args.intent, args.inventory, args.out)
+
+
+def migrate_pq(folder, dry_run, compat, as_json):
+    fnd = load_foundations()
+    code, res = PQ.migrate(folder, {"dry_run": dry_run, "compat": compat}, walk, CODE_EXT,
+                           fnd.looks_like_design_export, skill_version())
+    if as_json:
+        print(PQ.as_json(res))
+    else:
+        PQ.print_result(code, res)
+    return code
 
 
 if __name__ == "__main__":

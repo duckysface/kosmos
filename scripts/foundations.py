@@ -72,6 +72,9 @@ PORT_RULES = ("token-localstorage", "weak-hash", "cors-wildcard", "xss-sink", "j
               "weak-random", "sql-concat", "cleartext-http", "supabase-service-key", "electron-node", "tauri-csp-null",
               "tauri-global", "tauri-wide-perm", "android-cleartext", "android-debug", "ios-ats")
 MARK_RE = re.compile(r"<!-- design-to-dev:fondations ok=(\d+) warn=(\d+) block=(\d+) date=([\d-]+) -->")
+PQ_REPORT = "docs/security/migration-pq.md"
+PQ_BACKUP = "docs/security/migration-pq/"
+PQ_COMPAT_RE = re.compile(r"<!-- kosmos:migration-pq [^>]*compat-tls12=oui")
 PENDING_ORIGIN = "- Fondations : non vérifiées"
 ETAT_LINE_RE = re.compile(r"^- Base (?:vérifiée le|non vérifiée).*$", re.M)
 
@@ -81,7 +84,8 @@ def walk(root, skip_rel=()):
         dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
         for name in sorted(filenames):
             p = Path(dirpath) / name
-            if p.relative_to(root).as_posix() not in skip_rel:
+            rel = p.relative_to(root).as_posix()
+            if rel not in skip_rel and not rel.startswith(PQ_BACKUP):  # sauvegardes de migrate-pq : copies
                 yield p
 
 
@@ -158,6 +162,7 @@ class Report:
     def __init__(self):
         self.items = {OK: [], WARN: [], BLOCK: []}
         self.port, self.audits, self.clean, self.cdn = [], [], [], []
+        self.deploy = []
 
     def add(self, level, check, text):
         self.items[level].append((check, text))
@@ -346,11 +351,30 @@ def check_injection(rep, files, root):
                                                   "vérifier, ne pas l'exécuter sans l'accord de l'utilisateur")
 
 
-def from_scan(rep, findings):
+def pq_compat(root):
+    """Vrai si la dernière migration post-quantique a gardé TLS 1.2 par choix explicite (--compat-tls12)."""
+    report = Path(root) / PQ_REPORT
+    try:
+        return bool(PQ_COMPAT_RE.search(report.read_text(encoding="utf-8")))
+    except OSError:
+        return False
+
+
+def from_scan(rep, findings, root=None):
     port = {}
+    compat = pq_compat(root) if root else False
+    cmd = f"`kosmos security migrate-pq {root.name if root else '<cible>'}`"
     for f in findings:
         loc = f"{f['path']}:{f['line']}" if f["line"] else f["path"]
-        if f["rule"] == "hardcoded-secret":
+        if f["rule"] == "pq-tls12" and compat:
+            rep.add(WARN, "pq", f"`{loc}` : TLS 1.2 gardé par choix (`--compat-tls12`, voir {PQ_REPORT}) — pas "
+                                "d'échange post-quantique sur ces clients")
+        elif f["rule"].startswith("pq-") and f["status"] == "candidate" or f["rule"] == "argon2-low-memory":
+            rep.add(BLOCK, "pq", f"`{loc}` : {f['title']} ({f['cwe']}) — {f['fix']} Migration : {cmd} (écrit par "
+                                 "défaut, sauvegarde comprise), puis liste d'exécution de " + PQ_REPORT)
+        elif f["rule"] == "pq-deploy":
+            rep.deploy.append(f"{f['title']} — {f['fix']}")
+        elif f["rule"] == "hardcoded-secret":
             rep.add(BLOCK, "secret", f"`{loc}` : secret en clair ({f['evidence']}) — le révoquer, le régénérer, "
                                      "variable d'environnement")
         elif f["rule"] == "env-file":
@@ -377,6 +401,7 @@ CHECKS = {
     "secret": "Aucun secret en clair ni fichier .env réel",
     "vuln": "Aucune faille connue dans les dépendances (OSV.dev)",
     "runtime": "Runtimes et frameworks encore maintenus",
+    "pq": "Cryptographie post-quantique dans le code : aucun constat `pq-*` ni Argon2 sous 64 Mio",
 }
 
 RULES_MD = [
@@ -409,6 +434,8 @@ def render(rep, root, libs_date, version_str, date, online=False):
     lines += ["## ✅ Sain", ""] + [f"- {text}" for _, text in rep.items[OK]] + ["- rien à signaler"] * (not rep.items[OK])
     lines += ["", "## Ne pas reproduire au portage", ""]
     lines += [f"- [ ] {x}" for x in rep.port] or ["- aucun motif dépassé repéré"]
+    if rep.deploy:
+        lines += ["", "## À vérifier sur le déploiement (non vérifié)", ""] + [f"- [ ] {x}" for x in rep.deploy]
     lines += ["", "## Audits de dépendances", ""] + ([f"- {a}" for a in rep.audits] or ["- aucun manifeste de dépendances"])
     lines += ["", "## Règles permanentes", ""] + [f"- {r}" for r in RULES_MD] + [""]
     return "\n".join(lines), (n_ok, n_warn, n_block)
@@ -540,7 +567,7 @@ def run(target, out, strict, run_audits, as_json, collect, version_str, online=F
     check_unicode(rep, files, root)
     check_injection(rep, files, root)
     check_ai_traces(rep, root)
-    from_scan(rep, collect(root))
+    from_scan(rep, collect(root), root)
     date = time.strftime("%Y-%m-%d")
     dest = out.parent / "dependances.md"  # suit la sortie (y compris hors source protégée)
     deps, res = deps_report(root, dest, skip, files, rep, online, version_str, date)

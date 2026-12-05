@@ -153,6 +153,13 @@ python "$SKILL/scripts/security_check.py" requirements --intent <intention[,back
 - `deps` (aussi lancé par `foundations`) : inventaire de **tout** ce que le projet utilise — paquets npm / PyPI / crates / Composer / Go / RubyGems / pub (manifestes et lockfiles), bibliothèques CDN, runtimes (PHP, Node, Python, Ruby, Go via `composer.json`, `engines`, `.nvmrc`, `Dockerfile`…), frameworks et API externes appelées dans le code. **Demander l'accord de l'utilisateur avant `--online`** (seuls des noms et versions de paquets publics sont envoyés à OSV.dev, aux registres et à endoflife.date). En ligne : failles connues par version (CVE, gravité, **ce qu'elles touchent** — fonctions, CWE — et **version corrigée**), dernière version stable, historique des failles, dépréciations, fin de support. Une faille **sans correctif** ou un paquet malveillant → ❌ : choisir l'alternative proposée ou isoler la partie touchée. Ensuite, pour chaque ligne de la section « À vérifier sur le web » de `dependances.md`, **chercher sur le web** (avis de sécurité officiels, changelog, historique — ex. failles PHP passées) et noter la conclusion dans `.agents/memory/decisions.md`. Hors ligne, tout est marqué « non vérifié » : ne jamais conclure qu'une dépendance est saine sans `--online` ou recherche web.
 - `scan` : candidats seulement (`candidate` / `needs_validation`, CWE + ASVS + correctif minimal), jamais de sévérité. Trier chaque entrée (faux positif / à corriger / maquette seulement) dans `docs/security/baseline.md`. Secrets toujours masqués.
 - `requirements` : checklist par stack + exigences déduites des écrans + endpoints à protéger, à intégrer au plan.
+- **Post-quantique, appliqué par défaut** : dès qu'un constat `pq-*` ou `argon2-low-memory` sort, lancer
+  `python "$SKILL/scripts/security_check.py" migrate-pq "<cible>"` (écrit par défaut, sauvegarde d'abord ; sur un
+  export brut, refus : migrer dans la copie rangée ; `--compat-tls12` seulement si l'utilisateur garde TLS 1.2).
+  Puis exécuter **tout de suite** la liste d'exécution de `docs/security/migration-pq.md` : implémenter, tester,
+  cocher chaque ligne avec la preuve, journaliser ; ajouter les dépendances nécessaires au projet après contrôle
+  (version courante, `cargo audit` / `npm audit`, `decisions.md`). Relancer `migrate-pq` : « rien à migrer », puis
+  `foundations` : plus de ❌ `pq`. Détail : `references/post-quantique.md`.
 
 ### 6b — Kit de sécurité du projet (avec accord)
 

@@ -1,0 +1,816 @@
+"""Kosmos : cryptographie post-quantique — détection (règles `pq-*`, `argon2-low-memory`) et migration
+appliquée par défaut (`security_check.py migrate-pq`). Stdlib uniquement ; appelé par `security_check.py`.
+
+La migration réécrit, ligne par ligne, les motifs reconnus sans ambiguïté dans le projet cible, après avoir
+sauvegardé chaque fichier dans `docs/security/migration-pq/sauvegarde/`. Une ligne ambiguë n'est jamais
+réécrite : elle part dans la liste d'exécution de `docs/security/migration-pq.md`, que l'agent exécute à
+l'étape 6 (implémenter, tester, cocher avec la preuve). La source d'un export de design brut n'est jamais
+modifiée. Kosmos n'ajoute ni ne télécharge aucune dépendance : celles qu'exige la migration sont ajoutées
+au projet par l'agent, après contrôle de version et de failles.
+"""
+import json
+import re
+import shutil
+import time
+from pathlib import Path
+
+JS = {".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx"}
+SHELL = {".sh", ".bash", ".zsh", ".ps1", ".bat", ".cmd"}
+EXTRA_EXT = {".go", ".conf"} | SHELL      # ajoutés aux extensions scannées par security_check.py
+BACKUP_DIR = "docs/security/migration-pq/sauvegarde"
+REPORT = "docs/security/migration-pq.md"
+SKIP_REL = ("docs/security/migration-pq/",)  # sauvegardes : jamais scannées ni réécrites
+MAX_READ = 1024 * 1024
+COMPAT_MARK = "compat-tls12=oui"
+MIGRATE_CMD = "kosmos security migrate-pq <cible>"
+MIGRATE_HINT = (f"Migration : `{MIGRATE_CMD}` (écrit par défaut, avec sauvegarde ; `--dry-run` pour l'aperçu ; "
+                "`--compat-tls12` pour garder TLS 1.2)")
+HYBRID = "X25519MLKEM768"
+HYBRID_LIST = HYBRID + ":X25519"
+ROTATION_NOTE = "CA à durée courte : rotation décrite dans docs/security/migration-pq.md (pki-courte)"
+
+# id → (titre, CWE, ASVS, correctif en français)
+RULE_INFO = {
+    "pq-tls-classic": (
+        "TLS sans échange de clés hybride post-quantique", "CWE-327", "V9.1.2",
+        f"Échange hybride {HYBRID} : rustls 0.23 + fournisseur `aws-lc-rs` (feature `prefer-post-quantum`) ; "
+        f"OpenSSL ≥ 3.5 / nginx `ssl_ecdh_curve {HYBRID_LIST}` ; Go et Node : {HYBRID} en tête. "
+        "Liens internes : n'autoriser que ce groupe."),
+    "pq-tls12": (
+        "TLS 1.2 encore permis", "CWE-327", "V9.1.3",
+        "TLS 1.3 seul (le post-quantique n'existe qu'en TLS 1.3) ; appliqué par défaut, y compris côté public, "
+        "sauf choix explicite `--compat-tls12`."),
+    "pq-asym-at-rest": (
+        "Données au repos chiffrées en asymétrique classique", "CWE-327", "V6.2.2",
+        "Si le même programme chiffre et déchiffre : AEAD symétrique 256 bits (XChaCha20-Poly1305 / AES-256-GCM), "
+        "octet de version, clé maîtresse hors base (enveloppe KMS / TPM / HSM), migration des données existantes."),
+    "pq-sign-classic": (
+        "Signature des mises à jour seulement classique", "CWE-327", "V6.2.2",
+        "Double signature Ed25519 + ML-DSA-65 (FIPS 204), les deux exigées à la vérification."),
+    "pq-ca-p256": (
+        "Autorité de certification en ECDSA P-256", "CWE-326", "V6.2.2",
+        "Chrome prévoit de ne plus faire confiance aux autorités P-256 à partir du 15 mars 2027 (annonce citée, non "
+        "vérifiée directement) : PKI privée en ML-DSA, ou P-384 / RSA-3072 en attendant ; certificats publics : "
+        "vérifier la chaîne (`openssl s_client -showcerts`) et changer d'autorité si un maillon est en P-256."),
+    "pq-p256": (
+        "Clé ou échange en P-256 hors autorité", "CWE-326", "V6.2.2",
+        "Passer en P-384 (CNSA 1.0) ; vérifier que chaque pair accepte P-384 ; refaire les clés déjà émises."),
+    "pq-long-ca": (
+        "Autorité de certification de très longue durée", "CWE-324", "V6.2.2",
+        "Durée courte (365 jours au plus) + procédure de rotation écrite ; certificats de service ≤ 24 h "
+        "renouvelés automatiquement."),
+    "argon2-low-memory": (
+        "Argon2 avec moins de 64 Mio de mémoire", "CWE-916", "V2.4.1",
+        "64 Mio (65536 Kio) au minimum ; refaire le hachage à la prochaine connexion."),
+}
+DEPLOY_INFO = ("Groupe d'échange de clés et chaîne de certificats non vérifiables depuis le code", "CWE-327", "V9.1.2",
+               f"Sur le serveur déployé : `openssl s_client -connect <hôte>:443 -groups {HYBRID}` (le groupe doit être "
+               "négocié) et `openssl s_client -connect <hôte>:443 -showcerts` (aucun maillon en P-256).")
+
+CI = re.I
+MLKEM_RE = re.compile(r"mlkem", CI)
+MLDSA_RE = re.compile(r"ml[-_]?dsa", CI)
+AEAD_RE = re.compile(r"xchacha20|chacha20poly1305|aes[-_]?256[-_]?gcm|Aes256Gcm", CI)
+CA_RE = re.compile(r"\bis_ca\b|\bIsCA\b|\bIsCa\b|CA:\s*true|\bkeyCertSign\b|\broot[-_ ]?ca\b|\bca\.(?:key|crt|pem)\b"
+                   r"|\breq\b.*\s-x509\b", CI)
+ARGON_RE = re.compile(r"argon2", CI)
+NEAR_UPDATE_RE = re.compile(r"update|release|verif", CI)
+INTEROP_RE = re.compile(r"\bjwt\b|\bES256\b|webauthn|credentials\.(?:create|get)|\bjose\b", CI)
+TLS_SERVER_RE = re.compile(r"\brustls\b|axum[_-]server|\bpingora\b|\btls\.Config\s*\{|https\.createServer"
+                           r"|\bssl_certificate\b|\blisten\s+[^;\n]*\bssl\b|ServerConfig::builder")
+CONT_CHARS = ("\\", "`", "^")
+
+# Motifs (fragments assemblés pour que Kosmos ne se signale pas lui-même quand il scanne ses propres scripts).
+# P-256 n'est repéré que sous une forme de code : nom de courbe OpenSSL, chaîne qui vaut exactement la courbe,
+# identifiant ou constante, crate `p256`. Une mention en prose (commentaire, message) n'est pas un constat.
+P256_RE = re.compile(r"(?i:prime" r"256v1|secp" r"256r1)|(['\"`])P-?" r"256\1|ec_paramgen_curve:P-?" r"256\b"
+                     r"|(?<![A-Za-z0-9_])P" r"256(?![0-9A-Za-z_])|_P" r"256(?:_|\b)|\bp" r"256::|^\s*p" r"256\s*=")
+TLS_DIRECTIVE_RE = re.compile(r"ssl_ecdh_curve|ssl_conf_command|ecdhCurve|CurvePreferences|SecP256r1MLKEM", CI)
+NGX_ECDH_RE = re.compile(r"^(\s*)ssl_ecdh" r"_curve\s+[^;#]*;")
+NGX_GROUPS_RE = re.compile(r"^(\s*)ssl_conf_command\s+Gr" r"oups\s+[^;#]*;")
+NGX_PROTO_RE = re.compile(r"^(\s*)ssl_proto" r"cols\b([^;#]*);")
+OLD_TLS_RE = re.compile(r"\bTLSv1(?:\.[012])?(?![.\d])")
+RS_RING_RE = re.compile(r"rustls::crypto::r" r"ing\b")
+RS_RING_PROVIDER = "rustls::crypto::r" "ing::default_provider()"
+RS_TLS12_RE = re.compile(r"rustls::version::TLS" r"12\b")
+GO_CURVES_RE = re.compile(r"\bCurvePref" r"erences\s*:?=?\s*\[\]tls\.CurveID\{")
+GO_MIN_RE = re.compile(r"\b(MinVer" r"sion\s*:?=?\s*)tls\.VersionTLS1[012]\b")
+NODE_ECDH_RE = re.compile(r"\becdh" r"Curve\s*:")
+NODE_ECDH_LIT_RE = re.compile(r"(\becdh" r"Curve\s*:\s*)(['\"`])([^'\"`]*)\2")
+NODE_MIN_RE = re.compile(r"(\bminVer" r"sion\s*:\s*)(['\"`])TLSv1(?:\.[012])?\2")
+CARGO_FEATURES_RE = re.compile(r"(features\s*=\s*\[)([^\]]*)(\])")
+ASYM_RE = re.compile(r"age::x2[5]519|x2[5]519::Identity|crypto_box_s[e]al|seal[e]d_box|Seal[e]dBox"
+                     r"|box\.SealAnon[y]mous")
+SIGN_RE = re.compile(r"\bminisi[g]n\b|ed25519[-_]da[l]ek|\bEd2[5]519\b", CI)
+TAURI_PUBKEY_RE = re.compile(r"\"pub" r"key\"\s*:")
+DAYS_RE = re.compile(r"(-days[\"']?\s*,?\s*[\"']?)(\d+)")
+RS_DAYS_RE = re.compile(r"(Duration::da" r"ys\(\s*)(\d[\d_]*)(\s*\))")
+GO_ADDDATE_RE = re.compile(r"(\.AddDa" r"te\(\s*)(\d+)(\s*,)")
+YEARS_RE = re.compile(r"\b(?:[5-9]|[1-9]\d)\s*(?:ans|years)\b", CI)
+ARGON_PARAMS_RE = re.compile(r"(Params::ne" r"w\(\s*)(\d[\d_]*)(?=\s*,)")
+ARGON_COST_RE = re.compile(r"(\b(?:memory" r"Cost\s*:|memory_" r"cost\s*=)\s*)(\d[\d_]*)(?=\s*(?:[,)};]|$|//|#))")
+
+# Réécritures P-256 reconnues (appel crypto ou constante) ; tout le reste est ambigu.
+P256_REWRITES = [
+    (re.compile(r"\b((?:PKCS_)?ECDSA_)P" r"256_SHA256"), r"\1P384_SHA384"),
+    (re.compile(r"\bECDH_P" r"256\b"), "ECDH_P384"),
+    (re.compile(r"\b(elliptic|ecdh)\.P" r"256\(\)"), r"\1.P384()"),
+    (re.compile(r"\bec\.SECP" r"256R1\(\)"), "ec.SECP384R1()"),
+    (re.compile(r"(createECDH\(\s*)(['\"`])(?:prime" r"256v1|secp" r"256r1|P-" r"256)\2"), r"\1\2secp384r1\2"),
+]
+P256_CURVE_LIT_RE = re.compile(r"(\bnamedCurve\s*:\s*)(['\"`])(P-" r"256|prime" r"256v1|secp" r"256r1)\2")
+P256_OPENSSL_RE = re.compile(r"(-name\s+|ec_paramgen_curve:)(prime" r"256v1|secp" r"256r1|P-" r"256)\b")
+
+
+class Ctx:
+    def __init__(self, rel, ext, name, lines):
+        self.rel, self.ext, self.name, self.lines = rel, ext, name, lines
+        text = "".join(lines)
+        self.ca = bool(CA_RE.search(text))
+        self.argon = bool(ARGON_RE.search(text))
+        self.mldsa = bool(MLDSA_RE.search(text))
+        self.aead = bool(AEAD_RE.search(text))
+        self.interop = bool(INTEROP_RE.search(text))
+        self.tauri_updater = name.lower() == "tauri.conf.json" and '"updater"' in text
+        self.sections = []
+        section = ""
+        for line in lines:
+            m = re.match(r"\s*\[+([^\]]+)\]+", line)
+            if m and name.lower() == "cargo.toml":
+                section = m.group(1).strip()
+            self.sections.append(section)
+
+    def comment(self):
+        if self.ext in (".bat", ".cmd"):
+            return "REM "
+        if self.ext in SHELL or self.ext in (".py", ".conf", ".toml", ".yaml", ".yml") or self.name == "Makefile":
+            return "# "
+        return "// "
+
+
+def _body(line):
+    """(contenu, fin de ligne) d'une ligne lue avec keepends=True."""
+    stripped = line.rstrip("\r\n")
+    return stripped, line[len(stripped):]
+
+
+def _hit(rule, idx, line, new=None, kind="auto", insert=None, note=""):
+    return {"rule": rule, "idx": idx, "line": line, "new": new, "kind": kind if new is not None or kind == "kept"
+            else "manual", "insert": insert, "note": note}
+
+
+def _continued(lines, i):
+    """Vrai si la ligne i continue sur la suivante ou prolonge la précédente (\\, ` ou ^ en fin de ligne)."""
+    own = _body(lines[i])[0].rstrip().endswith(CONT_CHARS)
+    prev = i > 0 and _body(lines[i - 1])[0].rstrip().endswith(CONT_CHARS)
+    return own or prev
+
+
+def _with_comment(ctx, i, new):
+    """Ajoute le renvoi vers la procédure de rotation : en fin de ligne, ou au-dessus de la commande si la ligne
+    fait partie d'une commande sur plusieurs lignes (un commentaire après « \\ » casserait la commande)."""
+    mark = ctx.comment()
+    if not _continued(ctx.lines, i):
+        return new + f"  {mark}{ROTATION_NOTE}", None
+    s = i
+    while s > 0 and _body(ctx.lines[s - 1])[0].rstrip().endswith(CONT_CHARS):
+        s -= 1
+    indent = re.match(r"\s*", ctx.lines[s]).group(0)
+    return new, (s, f"{indent}{mark}{ROTATION_NOTE}")
+
+
+def _cargo_features(body):
+    m = CARGO_FEATURES_RE.search(body)
+    if not m:
+        return None
+    feats = re.findall(r"\"([^\"]+)\"", m.group(2))
+    if "ring" not in feats:
+        return None
+    out = [f for f in feats if f != "ring"]
+    for extra in ("aws_lc_rs", "prefer-post-quantum"):
+        if extra not in out:
+            out.append(extra)
+    return body[:m.start(2)] + ", ".join(f'"{f}"' for f in out) + body[m.end(2):]
+
+
+def _p256_rewrite(ctx, body):
+    new = body
+    for rx, repl in P256_REWRITES:
+        new = rx.sub(repl, new)
+    if not ctx.interop:
+        new = P256_CURVE_LIT_RE.sub(lambda m: m.group(1) + m.group(2) + ("P-384" if m.group(3).startswith("P")
+                                                                         else "secp384r1") + m.group(2), new)
+    if ctx.ext in SHELL or "openssl" in body.lower() or ctx.name == "Makefile":
+        new = P256_OPENSSL_RE.sub(lambda m: m.group(1) + ("P-384" if m.group(1).startswith("ec_") else "secp384r1"),
+                                  new)
+    return new if new != body and not P256_RE.search(new) else None
+
+
+def analyze_lines(rel, ext, name, lines, compat=False):
+    """Constats post-quantiques d'un fichier, avec la réécriture proposée (`new`) quand elle est sûre."""
+    ctx = Ctx(rel, ext, name, lines)
+    hits = []
+    for i, raw in enumerate(lines):
+        body, _ = _body(raw)
+        if len(body) > 2000:
+            continue
+        mlkem = bool(MLKEM_RE.search(body))
+        # --- échange de clés TLS
+        if ext == ".conf" and not mlkem:
+            for rx, kw in ((NGX_ECDH_RE, "ssl_ecdh" "_curve"), (NGX_GROUPS_RE, "ssl_conf_command Gr" "oups")):
+                m = rx.search(body)
+                if m:
+                    hits.append(_hit("pq-tls-classic", i, body, rx.sub(lambda mm: f"{mm.group(1)}{kw} {HYBRID_LIST};",
+                                                                        body, count=1)))
+            if re.match(r"\s*(ssl_ecdh" r"_curve|ssl_conf_command\s+Gr" r"oups)\b", body) and not hits_on(hits, i):
+                hits.append(_hit("pq-tls-classic", i, body))            # directive sur plusieurs lignes
+        if ext == ".rs" and RS_RING_RE.search(body):
+            new = body.replace(RS_RING_PROVIDER, "rustls::crypto::aws_lc_rs::default_provider()")
+            hits.append(_hit("pq-tls-classic", i, body, new if not RS_RING_RE.search(new) else None))
+        if name.lower() == "cargo.toml" and '"ring"' in body:
+            is_rustls = re.match(r"\s*rustls\s*=", body) or (ctx.sections[i].split(".")[-1] == "rustls"
+                                                              and re.match(r"\s*features\s*=", body))
+            if is_rustls:
+                hits.append(_hit("pq-tls-classic", i, body, _cargo_features(body)))
+        if ext == ".go" and GO_CURVES_RE.search(body) and not mlkem:
+            m = GO_CURVES_RE.search(body)
+            if "}" in body[m.end():]:
+                hits.append(_hit("pq-tls-classic", i, body, body[:m.end()] + f"tls.{HYBRID}, " + body[m.end():]))
+            else:
+                block = "".join(lines[i:i + 20])
+                if not MLKEM_RE.search(block.split("}", 1)[0]):
+                    hits.append(_hit("pq-tls-classic", i, body))
+        if ext in JS and NODE_ECDH_RE.search(body) and not mlkem:
+            m = NODE_ECDH_LIT_RE.search(body)
+            hits.append(_hit("pq-tls-classic", i, body,
+                             NODE_ECDH_LIT_RE.sub(lambda mm: f"{mm.group(1)}{mm.group(2)}{HYBRID_LIST}{mm.group(2)}",
+                                                  body, count=1) if m else None))
+        # --- TLS 1.2
+        tls12 = None
+        if ext == ".conf":
+            m = NGX_PROTO_RE.search(body)
+            if m and OLD_TLS_RE.search(m.group(2)):
+                tls12 = NGX_PROTO_RE.sub(lambda mm: f"{mm.group(1)}ssl_proto" "cols TLSv1.3;", body, count=1)
+        if ext == ".rs" and RS_TLS12_RE.search(body):
+            tls12 = None if body.lstrip().startswith("use ") else _rs_drop_tls12(body)
+            tls12 = tls12 or ""
+        if ext == ".go" and GO_MIN_RE.search(body):
+            tls12 = GO_MIN_RE.sub(lambda mm: mm.group(1) + "tls.VersionTLS13", body)
+        if ext in JS and NODE_MIN_RE.search(body):
+            tls12 = NODE_MIN_RE.sub(lambda mm: f"{mm.group(1)}{mm.group(2)}TLSv1.3{mm.group(2)}", body)
+        if tls12 is not None:
+            if compat:
+                hits.append(_hit("pq-tls12", i, body, kind="kept", note="gardé : --compat-tls12"))
+            else:
+                hits.append(_hit("pq-tls12", i, body, tls12 or None))
+        # --- données au repos, signatures
+        if ext in ({".rs", ".py", ".go"} | JS) and ASYM_RE.search(body) and not ctx.aead:
+            hits.append(_hit("pq-asym-at-rest", i, body))
+        if SIGN_RE.search(body) and not ctx.mldsa and not MLDSA_RE.search(body) and ext != ".conf":
+            window = "".join(lines[max(0, i - 5):i + 6])
+            if NEAR_UPDATE_RE.search(window):
+                hits.append(_hit("pq-sign-classic", i, body))
+        if ctx.tauri_updater and TAURI_PUBKEY_RE.search(body) and not ctx.mldsa:
+            hits.append(_hit("pq-sign-classic", i, body))
+        # --- P-256
+        if P256_RE.search(body) and not mlkem and not TLS_DIRECTIVE_RE.search(body):
+            hits.append(_hit("pq-ca-p256" if ctx.ca else "pq-p256", i, body, _p256_rewrite(ctx, body)))
+        # --- autorité de longue durée
+        if ctx.ca:
+            hits += _long_ca(ctx, i, body)
+        # --- Argon2
+        if ctx.argon:
+            for rx in (ARGON_PARAMS_RE, ARGON_COST_RE):
+                m = rx.search(body)
+                if m and int(m.group(2).replace("_", "")) < 65536:
+                    hits.append(_hit("argon2-low-memory", i, body,
+                                     body[:m.start(2)] + "65536" + body[m.end(2):]))
+    return hits
+
+
+def hits_on(hits, i):
+    return any(h["idx"] == i for h in hits)
+
+
+def _rs_drop_tls12(body):
+    new = re.sub(r"\s*,\s*&?rustls::version::TLS" r"12\b", "", body)
+    new = re.sub(r"&?rustls::version::TLS" r"12\s*,\s*", "", new)
+    new = new.replace("rustls::version::TLS" "12", "rustls::version::TLS13")
+    return new
+
+
+def _long_ca(ctx, i, body):
+    out = []
+    if ctx.ext in SHELL or "openssl" in body.lower() or ctx.ext in (".py", ".conf") or ctx.name == "Makefile":
+        m = DAYS_RE.search(body)
+        if m and int(m.group(2)) >= 1825:
+            new, ins = _with_comment(ctx, i, body[:m.start(2)] + "365" + body[m.end(2):])
+            out.append(_hit("pq-long-ca", i, body, new, insert=ins))
+    if ctx.ext == ".rs":
+        m = RS_DAYS_RE.search(body)
+        if m and int(m.group(2).replace("_", "")) >= 1825:
+            new, ins = _with_comment(ctx, i, body[:m.start(2)] + "365" + body[m.end(2):])
+            out.append(_hit("pq-long-ca", i, body, new, insert=ins))
+    if ctx.ext == ".go":
+        m = GO_ADDDATE_RE.search(body)
+        if m and int(m.group(2)) >= 5:
+            new, ins = _with_comment(ctx, i, body[:m.start(2)] + "1" + body[m.end(2):])
+            out.append(_hit("pq-long-ca", i, body, new, insert=ins))
+    if not out and YEARS_RE.search(body):
+        out.append(_hit("pq-long-ca", i, body))
+    return out
+
+
+def scan_text(rel, text, ext, name):
+    """Constats au format de security_check.py : (règle, numéro de ligne 1-based, extrait)."""
+    return [(h["rule"], h["idx"] + 1, h["line"].strip()) for h in analyze_lines(rel, ext, name,
+                                                                                 text.splitlines(keepends=True))]
+
+
+def is_tls_server(text):
+    return bool(TLS_SERVER_RE.search(text))
+
+
+def skipped(rel):
+    return rel.startswith(SKIP_REL)
+
+
+# ------------------------------------------------------------------ migration
+
+
+def _ext(p):
+    return p.suffix.lower() if p.suffix else (".env" if p.name.startswith(".env") else "")
+
+
+def plan(root, walk, code_ext, compat=False):
+    """Parcourt la cible : (réécritures par fichier, constats manuels, gardés, serveur TLS ?, fichiers lus)."""
+    files, manual, kept, tls_server = {}, [], [], False
+    for p in walk(root):
+        rel = p.relative_to(root).as_posix()
+        ext = _ext(p)
+        if skipped(rel) or ext not in code_ext:
+            continue
+        raw = p.read_bytes()
+        unreadable = len(raw) > MAX_READ
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            text, unreadable = raw.decode("utf-8", errors="replace"), True
+        if is_tls_server(text):
+            tls_server = True
+        lines = text.splitlines(keepends=True)
+        hits = analyze_lines(rel, ext, p.name, lines, compat)
+        if not hits:
+            continue
+        auto = []
+        for h in hits:
+            entry = {"path": rel, "line": h["idx"] + 1, "rule": h["rule"], "before": h["line"].strip()}
+            if h["kind"] == "kept":
+                kept.append({**entry, "note": h["note"]})
+            elif h["kind"] == "auto" and not unreadable:
+                auto.append(h)
+            else:
+                manual.append({**entry, "reason": "fichier illisible en UTF-8 ou trop gros" if unreadable
+                               else "ligne ambiguë : pas de réécriture mécanique sûre"})
+        if auto:
+            files[rel] = (p, lines, auto)
+    return files, manual, kept, tls_server
+
+
+def apply_file(lines, hits):
+    """Applique les réécritures d'un fichier (une par ligne, la dernière gagne si plusieurs règles se cumulent)."""
+    out = list(lines)
+    inserts = {}
+    by_line = {}
+    for h in hits:
+        by_line.setdefault(h["idx"], []).append(h)
+    changes = []
+    for idx, items in sorted(by_line.items()):
+        body, eol = _body(out[idx])
+        new = body
+        for h in items:
+            # chaque règle a calculé sa réécriture sur la ligne d'origine : on les enchaîne sur la ligne courante
+            new = _reapply(h, new)
+            if h["insert"]:
+                inserts.setdefault(h["insert"][0], []).append(h["insert"][1])
+        if new != body:
+            out[idx] = new + (eol or "")
+            changes.append((idx, body, new, sorted({h["rule"] for h in items})))
+    if inserts:
+        result = []
+        for i, line in enumerate(out):
+            eol = _body(line)[1] or "\n"
+            for c in inserts.get(i, []):
+                result.append(c + eol)
+            result.append(line)
+        out = result
+    return out, changes
+
+
+def _reapply(h, current):
+    """Rejoue la réécriture de `h` sur `current` (identique à l'origine sauf si une autre règle a déjà réécrit)."""
+    if current == h["line"]:
+        return h["new"]
+    # Deux règles sur une même ligne : appliquer la différence de h comme un remplacement de sous-chaîne.
+    orig, new = h["line"], h["new"]
+    start = 0
+    while start < min(len(orig), len(new)) and orig[start] == new[start]:
+        start += 1
+    end = 0
+    while end < min(len(orig), len(new)) - start and orig[-1 - end] == new[-1 - end]:
+        end += 1
+    # Élargir le contexte jusqu'à ce que le passage d'origine soit unique dans la ligne courante.
+    for k in range(0, len(orig) + 1):
+        a, b = max(0, start - k), min(len(orig), len(orig) - end + k)
+        old_part = orig[a:b]
+        new_part = orig[a:start] + new[start:len(new) - end] + orig[len(orig) - end:b]
+        if old_part and current.count(old_part) == 1:
+            return current.replace(old_part, new_part, 1)
+        if a == 0 and b == len(orig):
+            break
+    return current
+
+
+def has_backend(root, walk):
+    markers = re.compile(r"\b(axum|actix-web|rocket|warp|hyper|pingora|tonic|express|fastify|koa|hono|@nestjs/core"
+                         r"|django|flask|fastapi)\b", CI)
+    for p in walk(root):
+        rel = p.relative_to(root).as_posix()
+        if skipped(rel):
+            continue
+        n = p.name.lower()
+        if n == "go.mod":
+            return True
+        if n in ("cargo.toml", "package.json", "requirements.txt", "pyproject.toml"):
+            try:
+                if markers.search(p.read_text(encoding="utf-8", errors="replace")):
+                    return True
+            except OSError:
+                pass
+        if p.suffix.lower() == ".conf" and is_tls_server(p.read_text(encoding="utf-8", errors="replace")):
+            return True
+    return False
+
+
+# ------------------------------------------------------------------ liste d'exécution (agent, étape 6)
+
+ITEMS = {
+    "coffre-aead": (
+        "Coffre ou données au repos : passer en AEAD symétrique versionné et migrer les données",
+        ["Remplacer le chiffrement asymétrique classique par XChaCha20-Poly1305 (ou AES-256-GCM), clé de 256 bits",
+         "Préfixer chaque enregistrement d'un octet de version (format v2)",
+         "Garder la clé maîtresse hors de la base : enveloppe KMS / TPM / HSM (ou trousseau OS en local)",
+         "Écrire la migration : lire l'ancien format, réécrire en v2, puis retirer la lecture de l'ancien format"],
+        "un test chiffre puis déchiffre en v2, un test relit une donnée v1 et la réécrit en v2, et le scan ne "
+        "signale plus `pq-asym-at-rest`",
+        "restaurer les fichiers depuis `docs/security/migration-pq/sauvegarde/` et la sauvegarde des données"),
+    "double-signature": (
+        "Mises à jour : double signature Ed25519 + ML-DSA-65 (FIPS 204)",
+        ["Générer une paire ML-DSA-65 (clé privée hors dépôt, dans le gestionnaire de secrets de la CI)",
+         "Signer chaque artefact avec les deux clés",
+         "Vérifier les deux signatures côté client : les deux exigées, refus si l'une manque",
+         "Publier la clé publique ML-DSA à côté de la clé Ed25519 (dans le même fichier de vérification)"],
+        "un test refuse un artefact signé seulement en Ed25519 et un artefact à signature ML-DSA altérée, et "
+        "accepte un artefact doublement signé",
+        "revenir à la vérification Ed25519 seule depuis la sauvegarde ; ne jamais publier sans signature"),
+    "pki-courte": (
+        "PKI privée : autorité sans P-256, durée courte et rotation automatique",
+        ["Émettre la nouvelle autorité en ML-DSA si la pile le permet, sinon P-384 ou RSA-3072",
+         "Durée de l'autorité : 365 jours au plus ; certificats de service ≤ 24 h, renouvelés automatiquement",
+         "Écrire la procédure de rotation (dans ce fichier ou `docs/security/`), puis faire tourner l'autorité "
+         "existante et sa chaîne",
+         "Certificats publics : contrôler la chaîne servie (`openssl s_client -showcerts`) ; changer d'autorité "
+         "si un maillon est en P-256 (Chrome : 15 mars 2027)"],
+        "un test émet un certificat de service avec la nouvelle autorité, vérifie sa chaîne et sa durée ≤ 24 h",
+        "garder l'ancienne autorité en confiance le temps de la rotation, puis la révoquer"),
+    "p256-pairs": (
+        "Clés passées de P-256 à P-384 : vérifier les pairs et refaire les clés déjà émises",
+        ["Lister chaque pair qui vérifie ces signatures ou fait cet échange (clients, services externes)",
+         "Refaire les clés déjà émises en P-384 et les distribuer",
+         "Si un pair externe impose P-256 : revenir à la ligne d'origine (sauvegarde) et le noter dans "
+         "`decisions.md`"],
+        "les tests d'intégration avec chaque pair passent en P-384",
+        "restaurer la ligne depuis `docs/security/migration-pq/sauvegarde/`"),
+    "dependances": (
+        "Dépendances introduites par la migration",
+        ["Ajouter au projet ce qu'exigent les réécritures (ex. `aws-lc-rs` pour rustls, `ml-dsa`, "
+         "`chacha20poly1305`) : version courante seulement",
+         "Vérifier les failles : `cargo audit` / `npm audit` (ou `osv-scanner`)",
+         "Noter chaque choix dans `.agents/memory/decisions.md`",
+         "nginx et Node : OpenSSL ≥ 3.5 sur le serveur pour X25519MLKEM768 ; Go : version qui définit "
+         "`tls.X25519MLKEM768` (à vérifier)"],
+        "le projet compile, `cargo audit` / `npm audit` sans faille ouverte, et le choix est dans decisions.md",
+        "restaurer `Cargo.toml` / `package.json` depuis la sauvegarde"),
+    "argon2-rehash": (
+        "Argon2 relevé à 64 Mio : refaire les anciens hachages",
+        ["À chaque connexion réussie, si les paramètres du hachage stocké sont plus faibles, refaire le hachage",
+         "Vérifier le temps de hachage sur le serveur cible (rester utilisable)"],
+        "un test connecte un compte haché avec les anciens paramètres et vérifie que le hachage stocké est refait",
+        "restaurer la ligne depuis la sauvegarde (les anciens hachages restent vérifiables)"),
+    "journal-groupe": (
+        "Journaliser le groupe d'échange de clés de chaque connexion",
+        ["Serveur : écrire le groupe négocié dans le journal d'accès (ex. la variable de nginx qui donne le groupe négocié, à vérifier dans la doc de la version installée, ou "
+         "l'information de connexion de rustls / Go / Node)",
+         "Alerter si une connexion interne négocie un groupe sans MLKEM"],
+        f"une connexion de test apparaît dans le journal avec {HYBRID}",
+        "retirer le champ du format de journal"),
+    "chaine-servie": (
+        "Vérifier sur le déploiement le groupe négocié et la chaîne servie",
+        [f"`openssl s_client -connect <hôte>:443 -groups {HYBRID}` : le groupe doit être négocié",
+         "`openssl s_client -connect <hôte>:443 -showcerts` : aucun maillon de la chaîne en P-256",
+         "Sans déploiement accessible : noter « non vérifié » avec la raison, jamais coché par défaut"],
+        "sortie des deux commandes collée comme preuve",
+        "sans objet (lecture seule)"),
+    "rotation-secrets": (
+        "Faire tourner tous les secrets qui ont circulé avant la migration",
+        ["Lister les secrets (jetons, clés d'API, mots de passe de service) passés sur un lien sans échange hybride",
+         "Les régénérer et révoquer les anciens (récolter maintenant, déchiffrer plus tard)",
+         "Ne jamais écrire leur valeur : seulement le nom de la variable d'environnement"],
+        "chaque ancien secret est refusé par le service, le nouveau accepté",
+        "les anciens secrets ne reviennent jamais : en cas de panne, en émettre de nouveaux"),
+    "verrouillage": (
+        "Mode verrouillage",
+        ["Sceller les clés, geler les déploiements, révoquer (jamais effacer) les sessions et jetons",
+         "Seuils de déclenchement réglables ; déverrouillage par clé physique WebAuthn, voire deux personnes",
+         "Aucune riposte contre l'attaquant (illégal, en Suisse comme ailleurs)"],
+        "un test déclenche le verrouillage : les écritures sont refusées, rien n'est effacé, le déverrouillage "
+        "exige la clé physique",
+        "désactiver le déclencheur (le mode reste disponible)"),
+    "leurres": (
+        "Leurres (honeytokens) qui déclenchent l'alerte",
+        ["Placer des faux identifiants / fausses clés / fausses lignes en base, jamais utilisés légitimement",
+         "Toute utilisation déclenche une alerte (et, si réglé, le mode verrouillage)"],
+        "un test utilise un leurre et vérifie l'alerte",
+        "retirer les leurres"),
+    "sauvegardes-hors-ligne": (
+        "Sauvegardes chiffrées hors ligne",
+        ["Sauvegarde chiffrée en AEAD symétrique 256 bits, clé hors de la machine sauvegardée",
+         "Copie hors ligne (non joignable depuis le serveur) ; test de restauration régulier"],
+        "une restauration complète réussie sur une machine vierge",
+        "sans objet (ajout)"),
+}
+BACKEND_ITEMS = ("rotation-secrets", "verrouillage", "leurres", "sauvegardes-hors-ligne")
+RULE_ITEM = {"pq-asym-at-rest": "coffre-aead", "pq-sign-classic": "double-signature", "pq-ca-p256": "pki-courte",
+             "pq-long-ca": "pki-courte"}
+ITEM_RE = re.compile(r"^- \[( |x|X)\] \*\*([a-z0-9][a-z0-9-]*)\*\*")
+
+
+def wanted_items(rewrites, manual, tls_server, backend):
+    ids = []
+
+    def add(i):
+        if i not in ids:
+            ids.append(i)
+    rewritten = {x for r in rewrites for x in r["rules"]}
+    rules = rewritten | {m["rule"] for m in manual}
+    for r in sorted(rules):
+        if r in RULE_ITEM:
+            add(RULE_ITEM[r])
+    if "pq-p256" in rewritten:
+        add("p256-pairs")
+    if "argon2-low-memory" in rewritten:
+        add("argon2-rehash")
+    if "pq-tls-classic" in rewritten or rules & {"pq-asym-at-rest", "pq-sign-classic"}:
+        add("dependances")
+    if tls_server:
+        add("journal-groupe")
+        add("chaine-servie")
+    if backend:
+        for i in BACKEND_ITEMS:
+            add(i)
+    return ids
+
+
+def render_item(iid):
+    title, steps, test, back = ITEMS[iid]
+    lines = [f"- [ ] **{iid}** — {title}"]
+    lines += [f"  - Étape : {s}" for s in steps]
+    lines += [f"  - Test d'acceptation : {test}", f"  - Retour arrière : {back}",
+              "  - Preuve (commande de test et résultat) : à remplir par l'agent"]
+    return "\n".join(lines)
+
+
+def render_ambiguous(path, rule, entries):
+    iid = "ambigu-" + re.sub(r"[^a-z0-9]+", "-", f"{rule}-{path}".lower()).strip("-")
+    lines = [f"- [ ] **{iid}** — `{path}` : {RULE_INFO.get(rule, (rule,))[0]} (ligne ambiguë, non réécrite)"]
+    for e in entries:
+        lines.append(f"  - ligne {e['line']} : `{e['before'][:140]}`")
+    lines += [f"  - Étape : appliquer à la main le correctif « {RULE_INFO[rule][3]} »" if rule in RULE_INFO else
+              "  - Étape : appliquer le correctif de la règle",
+              "  - Test d'acceptation : `security_check.py scan` ne signale plus ces lignes, et les tests du projet "
+              "passent",
+              "  - Retour arrière : restaurer le fichier depuis la sauvegarde ou git",
+              "  - Preuve (commande de test et résultat) : à remplir par l'agent"]
+    return iid, "\n".join(lines)
+
+
+def parse_items(text):
+    """Blocs existants de la liste d'exécution : id → (coché ?, texte du bloc)."""
+    out, cur, buf = {}, None, []
+    section = text.split("## Liste d'exécution", 1)
+    if len(section) < 2:
+        return out
+    body = section[1].split("\n## ", 1)[0]
+    for line in body.splitlines():
+        m = ITEM_RE.match(line)
+        if m:
+            if cur:
+                out[cur[0]] = (cur[1], "\n".join(buf).rstrip())
+            cur, buf = (m.group(2), m.group(1).lower() == "x"), [line]
+        elif cur and (line.startswith("  ") or not line.strip()):
+            buf.append(line)
+        elif cur:
+            out[cur[0]] = (cur[1], "\n".join(buf).rstrip())
+            cur, buf = None, []
+    if cur:
+        out[cur[0]] = (cur[1], "\n".join(buf).rstrip())
+    return out
+
+
+def _section(text, title):
+    parts = text.split(f"## {title}\n", 1)
+    if len(parts) < 2:
+        return []
+    return [x for x in parts[1].split("\n## ", 1)[0].splitlines() if x.strip()]
+
+
+def render_report(old, date, version, opts, rewrites, manual, kept, ids, ambiguous, backend):
+    previous = parse_items(old)
+    blocks, open_ids = [], []
+    for iid in ids:
+        if iid in previous:
+            done, block = previous[iid]
+        else:
+            done, block = False, render_item(iid)
+        blocks.append(block)
+        if not done:
+            open_ids.append(iid)
+    for iid, block in ambiguous:
+        if iid in previous:
+            done, block = previous[iid]
+        else:
+            done = False
+        blocks.append(block)
+        if not done:
+            open_ids.append(iid)
+    # Éléments d'un passage précédent qui ne sont plus détectés : gardés tels quels (preuve conservée).
+    for iid, (done, block) in previous.items():
+        if iid not in ids and iid not in {a for a, _ in ambiguous}:
+            blocks.append(block)
+            if not done and not iid.startswith("ambigu-"):
+                open_ids.append(iid)
+    passes = [x for x in _section(old, "Passages") if x.startswith("- ")]
+    summary = (f"{len(rewrites)} réécriture(s) appliquée(s)" if rewrites and not opts["dry_run"]
+               else "rien à migrer (aucune réécriture restante)")
+    passes.append(f"- {date} — {summary} ; {len(manual)} ligne(s) ambiguë(s) pour l'agent"
+                  + (" ; TLS 1.2 gardé (`--compat-tls12`)" if opts["compat"] else ""))
+    rows = [x for x in _section(old, "Réécritures appliquées") if x.startswith("| ") and not x.startswith("| Fichier")
+            and not x.startswith("|---")]
+    rows += [f"| `{r['path']}:{r['line']}` | {r['rule']} | `{_cell(r['before'])}` | `{_cell(r['after'])}` |"
+             for r in rewrites]
+    lines = [
+        "# Migration post-quantique", "",
+        f"<!-- kosmos:migration-pq date={date} {COMPAT_MARK if opts['compat'] else 'compat-tls12=non'} -->", "",
+        f"Écrit par Kosmos {version}. La sécurisation est **appliquée par défaut** : les réécritures sûres sont "
+        "faites, chaque fichier modifié est d'abord copié dans `docs/security/migration-pq/sauvegarde/`. Le reste "
+        "est une **liste d'exécution** que l'agent fait tout de suite à l'étape 6 : implémenter, tester, cocher "
+        "avec la preuve, journaliser. Un point impossible (pas de backend, code absent) est noté « sans objet » "
+        "avec la raison. Rien ne reste « recommandé ».", "",
+        "Guide : `references/post-quantique.md` de la skill Kosmos.", "",
+        "## Passages", "", *passes, "",
+        "## Réécritures appliquées", "",
+        "| Fichier:ligne | Règle | Avant | Après |", "|---|---|---|---|", *(rows or ["| — | — | — | — |"]), "",
+    ]
+    if kept:
+        lines += ["## Gardé par choix : TLS 1.2 (`--compat-tls12`)", "",
+                  "TLS 1.2 reste permis à la demande de l'utilisateur ; sans échange post-quantique sur ces liens. "
+                  "Relancer sans `--compat-tls12` pour passer en TLS 1.3 seul.", ""]
+        lines += [f"- `{k['path']}:{k['line']}` : `{_cell(k['before'])}`" for k in kept] + [""]
+    lines += ["## Liste d'exécution", "", *(blocks or ["- rien à exécuter"]), ""]
+    if not backend:
+        lines += ["Aucun backend repéré par Kosmos : verrouillage, leurres, rotation des secrets et sauvegardes hors "
+                  "ligne ne sont pas listés (à confirmer par l'agent ; à ajouter dès qu'un backend existe).", ""]
+    lines += ["## Dépendances", "",
+              "Kosmos n'ajoute ni ne télécharge aucune dépendance. Celles qu'exige la migration (ex. `aws-lc-rs`, "
+              "`ml-dsa`, `chacha20poly1305`) sont ajoutées au projet par l'agent : vérifier la version courante et "
+              "les failles (`cargo audit` / `npm audit`), puis noter le choix dans `.agents/memory/decisions.md`.", "",
+              "## Hors de contrôle (suivi, non appliqué)", "",
+              "- JWT imposés par un tiers (ex. RS256 de GitHub).",
+              "- Algorithmes des clés WebAuthn des utilisateurs.",
+              "- Date à laquelle les autorités publiques émettront des certificats ML-DSA ou en arbre de Merkle (MTC) : "
+              "dès que c'est disponible, `migrate-pq` l'applique au passage suivant (la règle `pq-ca-p256` reste "
+              "active).", ""]
+    return "\n".join(lines), open_ids
+
+
+def _cell(s):
+    return s.replace("|", "\\|").replace("`", "'")[:140]
+
+
+NEXT_PREFIX = "- Migration post-quantique"
+
+
+def update_etat(root, open_ids):
+    etat = root / ".agents" / "memory" / "etat.md"
+    if not etat.is_file():
+        return False
+    text = etat.read_text(encoding="utf-8")
+    text = "\n".join(x for x in text.split("\n") if not x.startswith(NEXT_PREFIX))
+    if open_ids:
+        line = (f"{NEXT_PREFIX} : exécuter tout de suite la liste d'exécution de `{REPORT}` ({len(open_ids)} point(s) "
+                "ouvert(s)) — implémenter, tester, cocher avec la preuve, journaliser")
+        m = re.search(r"^## Prochaine étape[^\n]*\n", text, re.M)
+        if m:
+            text = text[:m.end()] + line + "\n" + text[m.end():]
+        else:
+            text = text.rstrip("\n") + f"\n\n## Prochaine étape exacte\n{line}\n"
+    etat.write_text(text, encoding="utf-8", newline="\n")
+    return True
+
+
+def migrate(target, opts, walk, code_ext, guard, version):
+    """Exécute la migration. Renvoie (code, résultat). `guard(root)` → vrai si la cible est un export brut."""
+    root = Path(target).resolve()
+    if not root.is_dir():
+        return 1, {"error": f"Dossier introuvable : {root}"}
+    export = guard(root)
+    files, manual, kept, tls_server = plan(root, walk, code_ext, opts["compat"])
+    rewrites = []
+    new_content = {}
+    for rel, (p, lines, hits) in files.items():
+        out, changes = apply_file(lines, hits)
+        for idx, before, after, rules in changes:
+            rewrites.append({"path": rel, "line": idx + 1, "rule": "+".join(rules), "rules": rules,
+                             "before": before.strip(),
+                             "after": after.strip()})
+        if changes:
+            new_content[rel] = (p, "".join(out))
+    result = {"root": str(root), "rewrites": rewrites, "manual": manual, "kept": kept, "dry_run": opts["dry_run"],
+              "compat_tls12": opts["compat"], "export": export}
+    if export and not opts["dry_run"]:
+        result["message"] = ("export de design brut détecté : la source n'est jamais modifiée. Migrer dans la copie "
+                             "rangée (étape 5 de Kosmos), puis relancer `migrate-pq` sur cette copie. Rien n'a été "
+                             "écrit.")
+        result["refused"] = True
+        return 2, result
+    if opts["dry_run"]:
+        result["message"] = (f"aperçu : {len(rewrites)} réécriture(s) possible(s), rien n'a été écrit"
+                             if rewrites else "rien à migrer (aperçu)")
+        if export:
+            result["message"] += " ; export de design brut : la migration se fera dans la copie rangée, jamais ici"
+        result["open_items"] = None
+        return 0, result
+    backup = root / BACKUP_DIR
+    for rel, (p, text) in new_content.items():
+        dest = backup / rel
+        if not dest.exists():           # la première sauvegarde (l'original) est conservée
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(p, dest)
+        with open(p, "w", encoding="utf-8", newline="") as f:
+            f.write(text)
+    backend = has_backend(root, walk) or tls_server
+    ids = wanted_items(rewrites, manual, tls_server, backend)
+    groups = {}
+    for m in manual:
+        groups.setdefault((m["path"], m["rule"]), []).append(m)
+    ambiguous = [render_ambiguous(path, rule, entries) for (path, rule), entries in sorted(groups.items())]
+    report = root / REPORT
+    old = report.read_text(encoding="utf-8") if report.is_file() else ""
+    date = time.strftime("%Y-%m-%d")
+    text, open_ids = render_report(old, date, version, opts, rewrites, manual, kept, ids, ambiguous, backend)
+    report.parent.mkdir(parents=True, exist_ok=True)
+    report.write_text(text, encoding="utf-8", newline="\n")
+    result["report"] = str(report)
+    result["backup"] = str(backup) if new_content else None
+    result["open_items"] = len(open_ids)
+    result["open_ids"] = open_ids
+    result["memory"] = update_etat(root, open_ids)
+    result["message"] = (f"{len(rewrites)} réécriture(s) appliquée(s)" if rewrites
+                         else "rien à migrer (aucune réécriture restante)") + \
+        (f" ; {len(open_ids)} point(s) de la liste d'exécution à faire par l'agent" if open_ids else "")
+    return 0, result
+
+
+def print_result(code, res):
+    if res.get("error"):
+        print(res["error"])
+        return
+    head = "Aperçu (--dry-run)" if res["dry_run"] else "Migration post-quantique"
+    print(f"{head} — {res['root']}")
+    for r in res["rewrites"][:40]:
+        print(f"  {r['path']}:{r['line']} [{r['rule']}]\n    avant : {r['before']}\n    après : {r['after']}")
+    if len(res["rewrites"]) > 40:
+        print(f"  … +{len(res['rewrites']) - 40}")
+    for k in res["kept"][:10]:
+        print(f"  gardé (--compat-tls12) : {k['path']}:{k['line']}  {k['before']}")
+    for m in res["manual"][:20]:
+        print(f"  pour l'agent : {m['path']}:{m['line']} [{m['rule']}]  {m['before'][:100]}")
+    if len(res["manual"]) > 20:
+        print(f"  … +{len(res['manual']) - 20}")
+    print(("⚠ " if res.get("refused") else "→ ") + res["message"])
+    if res.get("report"):
+        print(f"→ {res['report']}" + (" (mémoire : etat.md)" if res.get("memory") else ""))
+
+
+def as_json(res):
+    return json.dumps(res, ensure_ascii=False, indent=2)

@@ -1,0 +1,394 @@
+#!/usr/bin/env python3
+"""Tests de la sécurité post-quantique : règles pq-*, Argon2 faible, exigences et migration appliquée par défaut
+(`security_check.py migrate-pq`). Stdlib uniquement ; chaque projet est écrit dans un dossier temporaire.
+
+Les motifs recherchés sont assemblés à l'exécution : ce fichier ne déclenche pas les règles qu'il teste quand
+Kosmos se scanne lui-même.
+
+    python tests/test_security_pq.py
+"""
+import importlib.util
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+SKILL = Path(__file__).resolve().parent.parent
+SECURITY = SKILL / "scripts" / "security_check.py"
+CLI = SKILL / "bin" / "cli.js"
+PY = sys.executable
+NO_PROFILE = {**os.environ, "DESIGN_TO_DEV_STACK": str(SKILL / "tests" / "profil-inexistant.json")}
+
+# Fragments assemblés à l'exécution (voir l'en-tête).
+ECDH = "ssl_ecdh" + "_curve"
+GROUPS = "ssl_conf_command" + " Groups"
+PROTOS = "ssl_" + "protocols"
+HYB = "X25519" + "MLKEM768"
+RING = "rustls::crypto::" + "ring"
+AWS = "rustls::crypto::" + "aws_lc_rs"
+TLS12_RS = "rustls::version::" + "TLS12"
+TLS13_RS = "rustls::version::" + "TLS13"
+P256K = "PKCS_ECDSA_" + "P256_SHA256"
+P384K = "PKCS_ECDSA_" + "P384_SHA384"
+PRIME = "prime" + "256v1"
+SECP384 = "secp" + "384r1"
+AGE = "age::" + "x25519"
+SEAL = "crypto_box" + "_seal"
+DALEK = "ed25519" + "_dalek"
+CURVES = "Curve" + "Preferences"
+MINV = "Min" + "Version"
+ARGON = "argon" + "2"
+PARAMS = "Params::" + "new"
+NOTES_RS = 'const CURVE: &str = "P-' + '256";\n'       # nom de courbe seul : P-256 ambigu (hors appel reconnu)
+
+
+def run(args, env=None, cwd=None):
+    return subprocess.run([PY, "-I", *map(str, args)], capture_output=True, text=True, encoding="utf-8",
+                          timeout=120, env=env or NO_PROFILE, cwd=cwd)
+
+
+def write(root, rel, text):
+    p = Path(root) / rel
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(text, encoding="utf-8")
+    return p
+
+
+def load_security():
+    spec = importlib.util.spec_from_file_location("kosmos_security_check", SECURITY)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+SEC = load_security()
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
+        self.root = self.tmp / "proj"
+        self.root.mkdir()
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def rules(self, root=None):
+        return [f["rule"] for f in SEC.collect(root or self.root)]
+
+    def has(self, rule, rel, text):
+        root = self.tmp / f"case-{len(list(self.tmp.iterdir()))}"
+        write(root, rel, text)
+        return rule in self.rules(root)
+
+
+class RulesTest(Base):
+    def test_tls_classic(self):
+        self.assertTrue(self.has("pq-tls-classic", "nginx.conf", f"  {ECDH} {PRIME};\n"))
+        self.assertFalse(self.has("pq-tls-classic", "nginx.conf", f"  {ECDH} {HYB}:X25519;\n"))
+        self.assertTrue(self.has("pq-tls-classic", "nginx.conf", f"  {GROUPS} X25519:P-384;\n"))
+        self.assertTrue(self.has("pq-tls-classic", "src/main.rs", f"let p = {RING}::default_provider();\n"))
+        self.assertFalse(self.has("pq-tls-classic", "src/main.rs", f"let p = {AWS}::default_provider();\n"))
+        self.assertTrue(self.has("pq-tls-classic", "Cargo.toml",
+                                 '[dependencies]\nrustls = { version = "0.23", default-features = false, '
+                                 'features = ["ring", "std"] }\n'))
+        self.assertFalse(self.has("pq-tls-classic", "Cargo.toml",
+                                  '[dependencies]\nrustls = { version = "0.23", features = ["aws_lc_rs"] }\n'))
+        self.assertTrue(self.has("pq-tls-classic", "server.go",
+                                 f"cfg := &tls.Config{{{CURVES}: []tls.CurveID{{tls.X25519}}}}\n"))
+        self.assertFalse(self.has("pq-tls-classic", "server.go",
+                                  f"cfg := &tls.Config{{{CURVES}: []tls.CurveID{{tls.{HYB}, tls.X25519}}}}\n"))
+        self.assertTrue(self.has("pq-tls-classic", "server.js", "const o = { ecdh" "Curve: 'X25519' };\n"))
+        self.assertFalse(self.has("pq-tls-classic", "server.js", f"const o = {{ ecdh" f"Curve: '{HYB}:X25519' }};\n"))
+
+    def test_tls12(self):
+        self.assertTrue(self.has("pq-tls12", "nginx.conf", f"{PROTOS} TLSv1.2 TLSv1.3;\n"))
+        self.assertFalse(self.has("pq-tls12", "nginx.conf", f"{PROTOS} TLSv1.3;\n"))
+        self.assertTrue(self.has("pq-tls12", "src/tls.rs", f"b.with_protocol_versions(&[&{TLS13_RS}, &{TLS12_RS}])\n"))
+        self.assertTrue(self.has("pq-tls12", "server.go", f"c := tls.Config{{{MINV}: tls.VersionTLS12}}\n"))
+        self.assertFalse(self.has("pq-tls12", "server.go", f"c := tls.Config{{{MINV}: tls.VersionTLS13}}\n"))
+        self.assertTrue(self.has("pq-tls12", "server.ts", "const o = { min" "Version: 'TLSv1.2' };\n"))
+
+    def test_asym_at_rest(self):
+        self.assertTrue(self.has("pq-asym-at-rest", "src/vault.rs", f"let id = {AGE}::Identity::generate();\n"))
+        self.assertTrue(self.has("pq-asym-at-rest", "vault.py", f"box = nacl_{SEAL}(data)\n"))
+        self.assertFalse(self.has("pq-asym-at-rest", "src/vault.rs", "let c = XChaCha20Poly1305::new(&key);\n"))
+
+    def test_sign_classic(self):
+        self.assertTrue(self.has("pq-sign-classic", "src/update.rs",
+                                 f"use {DALEK}::VerifyingKey;\nfn verify_update(b: &[u8]) {{}}\n"))
+        self.assertFalse(self.has("pq-sign-classic", "src/chat.rs", f"use {DALEK}::SigningKey;\nfn hello() {{}}\n"))
+        self.assertTrue(self.has("pq-sign-classic", "src-tauri/tauri.conf.json",
+                                 '{"plugins": {"updater": {"pub' 'key": "dW50cnVzdGVk"}}}\n'))
+        self.assertFalse(self.has("pq-sign-classic", "src/update.rs",
+                                  f"use {DALEK}::VerifyingKey;\nuse ml_dsa::MlDsa65;\nfn verify_update() {{}}\n"))
+
+    def test_ca_p256_and_p256(self):
+        ca = f"let mut p = CertificateParams::default();\np.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);\n" \
+             f"let k = KeyPair::generate_for(&rcgen::{P256K})?;\n"
+        self.assertTrue(self.has("pq-ca-p256", "src/ca.rs", ca))
+        self.assertFalse(self.has("pq-ca-p256", "src/ca.rs", ca.replace(P256K, P384K)))
+        self.assertTrue(self.has("pq-ca-p256", "make-ca.sh",
+                                 f"openssl ecparam -name {PRIME} -genkey -out ca.key\n"))
+        self.assertTrue(self.has("pq-p256", "src/key.rs", f"let k = KeyPair::generate_for(&rcgen::{P256K})?;\n"))
+        self.assertFalse(self.has("pq-ca-p256", "src/key.rs", f"let k = KeyPair::generate_for(&rcgen::{P256K})?;\n"))
+
+    def test_long_ca(self):
+        self.assertTrue(self.has("pq-long-ca", "make-ca.sh",
+                                 "openssl req -x509 -new -key ca.key -days 36" "50 -out ca.crt\n"))
+        self.assertFalse(self.has("pq-long-ca", "make-ca.sh",
+                                  "openssl req -x509 -new -key ca.key -days 365 -out ca.crt\n"))
+        self.assertFalse(self.has("pq-long-ca", "make-cert.sh", "openssl x509 -req -in s.csr -days 36" "50 -out s.crt\n"))
+
+    def test_argon2_low_memory(self):
+        head = f"use {ARGON}::{{Argon2, Params}};\n"
+        self.assertTrue(self.has("argon2-low-memory", "src/auth.rs", head + f"let p = {PARAMS}(19456, 2, 1, None)?;\n"))
+        self.assertFalse(self.has("argon2-low-memory", "src/auth.rs", head + f"let p = {PARAMS}(65536, 3, 1, None)?;\n"))
+        self.assertTrue(self.has("argon2-low-memory", "auth.js",
+                                 f"import {ARGON} from '{ARGON}';\nawait {ARGON}.hash(p, {{ memory" "Cost: 4096 }});\n"))
+        self.assertFalse(self.has("argon2-low-memory", "auth.js",
+                                  f"import {ARGON} from '{ARGON}';\nawait {ARGON}.hash(p, {{ memory" "Cost: 2 ** 16 }});\n"))
+
+    def test_pq_deploy_once_with_tls_server(self):
+        write(self.root, "nginx.conf", f"server {{ listen 443 ssl; ssl_certificate a.pem; {ECDH} {HYB}:X25519; }}\n")
+        write(self.root, "src/main.rs", "use axum_server::tls_rustls::RustlsConfig;\n")
+        self.assertEqual(self.rules().count("pq-deploy"), 1)
+        status = [f["status"] for f in SEC.collect(self.root) if f["rule"] == "pq-deploy"]
+        self.assertEqual(status, ["needs_validation"])
+
+    def test_pq_deploy_absent_without_tls_server(self):
+        write(self.root, "index.html", "<html><body>ok</body></html>\n")
+        self.assertNotIn("pq-deploy", self.rules())
+
+    def test_findings_have_french_fix_and_cwe(self):
+        write(self.root, "nginx.conf", f"{ECDH} {PRIME};\n")
+        f = next(x for x in SEC.collect(self.root) if x["rule"] == "pq-tls-classic")
+        self.assertEqual(f["status"], "candidate")
+        self.assertIn(f["cwe"], ("CWE-327", "CWE-326", "CWE-324"))
+        self.assertIn(HYB, f["fix"])
+
+    def test_kosmos_itself_has_no_pq_candidate(self):
+        found = [f for f in SEC.collect(SKILL) if f["rule"].startswith("pq-") and f["status"] == "candidate"
+                 or f["rule"] == "argon2-low-memory"]
+        self.assertEqual(found, [], found[:5])
+
+
+class RequirementsTest(Base):
+    def test_post_quantum_section_applied_by_default(self):
+        out = self.tmp / "exigences.md"
+        r = run([SECURITY, "requirements", "--intent", "dashboard", "--out", out])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        text = out.read_text(encoding="utf-8")
+        for needle in ("## Post-quantique", "15 mars 2027", HYB, "ML-DSA", "Merkle", "appliqué par défaut",
+                       "riposte"):
+            self.assertIn(needle, text)
+
+    def test_no_section_for_pure_mobile(self):
+        r = run([SECURITY, "requirements", "--intent", "ios"])
+        self.assertNotIn("## Post-quantique", r.stdout)
+
+
+class MigrateBase(Base):
+    def project(self):
+        w = lambda rel, text: write(self.root, rel, text)  # noqa: E731
+        w("deploy/nginx.conf", f"server {{\n    listen 443 ssl;\n    {ECDH} {PRIME};\n    {GROUPS} X25519;\n"
+                               f"    {PROTOS} TLSv1.2 TLSv1.3;\n}}\n")
+        w("src/main.rs", f"fn main() {{\n    let p = {RING}::default_provider();\n"
+                         f"    let v = &[&{TLS13_RS}, &{TLS12_RS}];\n}}\n")
+        w("Cargo.toml", '[package]\nname = "app"\n\n[dependencies]\n'
+                        'rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }\n'
+                        f'{ARGON} = "0.5"\n')
+        w("Cargo.lock", "# lock\n")
+        w("server.go", f"package main\nvar c = tls.Config{{{CURVES}: []tls.CurveID{{tls.X25519, tls.CurveP256}}, "
+                       f"{MINV}: tls.VersionTLS12}}\n")
+        w("server.js", "const o = { ecdh" "Curve: 'X25519:P-256', min" "Version: 'TLSv1.2' };\n")
+        w("src/ca.rs", f"fn ca() {{\n    p.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);\n"
+                       f"    let k = KeyPair::generate_for(&rcgen::{P256K})?;\n"
+                       f"    p.not_after = now + time::Duration::days(3650);\n}}\n")
+        w("scripts/make-ca.sh", f"#!/bin/sh\nopenssl ecparam -name {PRIME} -genkey -out ca.key\n"
+                                "openssl req -x509 -new -key ca.key \\\n  -days 36" "50 -out ca.crt\n")
+        w("src/auth.rs", f"use {ARGON}::Params;\nfn p() {{ let p = {PARAMS}(19456, 2, 1, None); }}\n")
+        w("auth.js", f"import {ARGON} from '{ARGON}';\nawait {ARGON}.hash(p, {{ memory" "Cost: 4096 }});\n")
+        w("src/key.go", "package main\nk, _ := ecdsa.GenerateKey(elliptic.P2" "56(), rand.Reader)\n")
+        w("src/notes.rs", NOTES_RS)
+        w("src/vault.rs", f"let id = {AGE}::Identity::generate();\n")
+        return self.root
+
+    def migrate(self, *extra, root=None):
+        r = run([SECURITY, "migrate-pq", root or self.root, "--json", *extra])
+        self.assertIn(r.returncode, (0, 2), r.stdout + r.stderr)
+        return r, (json.loads(r.stdout) if r.stdout.strip().startswith("{") else None)
+
+    def read(self, rel):
+        return (self.root / rel).read_text(encoding="utf-8")
+
+    def snapshot(self, root):
+        return {p.relative_to(root).as_posix(): p.read_bytes() for p in Path(root).rglob("*") if p.is_file()}
+
+
+
+class MigrateTest(MigrateBase):
+    def test_writes_by_default_with_backup_report_and_second_pass(self):
+        self.project()
+        before = {rel: self.read(rel) for rel in ("deploy/nginx.conf", "src/main.rs")}
+        r, data = self.migrate()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertGreater(len(data["rewrites"]), 0)
+        nginx = self.read("deploy/nginx.conf")
+        self.assertIn(f"    {ECDH} {HYB}:X25519;", nginx)
+        self.assertIn(f"    {GROUPS} {HYB}:X25519;", nginx)
+        self.assertIn(f"    {PROTOS} TLSv1.3;", nginx)
+        main = self.read("src/main.rs")
+        self.assertIn(f"{AWS}::default_provider()", main)
+        self.assertNotIn(TLS12_RS, main)
+        cargo = self.read("Cargo.toml")
+        self.assertIn('"aws_lc_rs"', cargo)
+        self.assertIn('"prefer-post-quantum"', cargo)
+        self.assertNotIn('"ring"', cargo)
+        go = self.read("server.go")
+        self.assertIn(f"[]tls.CurveID{{tls.{HYB}, tls.X25519, tls.CurveP256}}", go)
+        self.assertIn("tls.VersionTLS13", go)
+        js = self.read("server.js")
+        self.assertIn(f"'{HYB}:X25519'", js)
+        self.assertIn("'TLSv1.3'", js)
+        ca = self.read("src/ca.rs")
+        self.assertIn(P384K, ca)
+        self.assertIn("Duration::days(365)", ca)
+        sh = self.read("scripts/make-ca.sh")
+        self.assertIn(f"-name {SECP384}", sh)
+        self.assertIn("-days 365", sh)
+        self.assertIn("  -days 365 -out ca.crt\n", sh)          # la continuation « \ » reste valide
+        self.assertIn("docs/security/migration-pq.md", sh)       # commentaire qui renvoie à la rotation
+        self.assertIn(f"{PARAMS}(65536, 2, 1, None)", self.read("src/auth.rs"))
+        self.assertIn("Cost: 65536", self.read("auth.js"))
+        self.assertIn("elliptic." "P384()", self.read("src/key.go"))
+        # sauvegardes
+        bak = self.root / "docs" / "security" / "migration-pq" / "sauvegarde"
+        for rel, text in before.items():
+            self.assertEqual((bak / rel).read_text(encoding="utf-8"), text)
+        report = self.read("docs/security/migration-pq.md")
+        self.assertIn("Liste d'exécution", report)
+        self.assertIn("coffre-aead", report)
+        self.assertIn("src/notes.rs", report)          # ligne P-256 ambiguë → pour l'agent
+        self.assertIn("cargo audit", report)
+        self.assertIn("decisions.md", report)
+        # second passage
+        r2, data2 = self.migrate()
+        self.assertEqual(data2["rewrites"], [])
+        self.assertIn("rien à migrer", data2["message"])
+        self.assertGreater(data2["open_items"], 0)
+
+    def test_dry_run_changes_nothing(self):
+        self.project()
+        before = self.snapshot(self.root)
+        r, data = self.migrate("--dry-run")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertGreater(len(data["rewrites"]), 0)
+        self.assertEqual(self.snapshot(self.root), before)
+
+    def test_compat_tls12_keeps_tls12(self):
+        self.project()
+        r, data = self.migrate("--compat-tls12")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn(f"{PROTOS} TLSv1.2 TLSv1.3;", self.read("deploy/nginx.conf"))
+        self.assertIn("tls.VersionTLS12", self.read("server.go"))
+        self.assertIn(f"{ECDH} {HYB}:X25519;", self.read("deploy/nginx.conf"))
+        self.assertIn("--compat-tls12", self.read("docs/security/migration-pq.md"))
+        self.assertTrue(data["kept"])
+
+    def test_ambiguous_p256_untouched_and_listed(self):
+        write(self.root, "src/notes.rs", NOTES_RS)
+        write(self.root, "src/prose.rs", "// cette cle etait en P-" "256 avant la migration\n")
+        write(self.root, "src/sign.rs", "let k = p" "256::ecdsa::SigningKey::random(&mut OsRng);\n")
+        r, data = self.migrate()
+        self.assertEqual(self.read("src/notes.rs"), NOTES_RS)
+        self.assertNotIn("src/prose.rs", {m["path"] for m in data["manual"]})   # une mention en prose n'est pas un constat
+        self.assertIn("p" "256::ecdsa", self.read("src/sign.rs"))
+        paths = {m["path"] for m in data["manual"]}
+        self.assertIn("src/notes.rs", paths)
+        self.assertIn("src/sign.rs", paths)
+
+    def test_raw_export_is_never_modified(self):
+        self.project()
+        write(self.root, "_ds_manifest.json", '{"design": true}')
+        before = self.snapshot(self.root)
+        r, _ = self.migrate()
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("copie rangée", r.stdout + r.stderr)
+        self.assertEqual(self.snapshot(self.root), before)
+        r, _ = self.migrate("--dry-run")
+        self.assertEqual(self.snapshot(self.root), before)
+
+    def test_etat_next_step_lists_execution(self):
+        self.project()
+        write(self.root, ".agents/memory/etat.md", "# État\n\n## Prochaine étape exacte\n- Écrire le backend\n\n"
+                                                   "## Points de vigilance\n- rien\n")
+        self.migrate()
+        etat = self.read(".agents/memory/etat.md")
+        nxt = etat.split("## Prochaine étape exacte\n", 1)[1].splitlines()
+        self.assertTrue(nxt[0].startswith("- Migration post-quantique"), nxt[:2])
+        self.assertIn("- Écrire le backend", etat)
+        self.migrate()
+        self.assertEqual(self.read(".agents/memory/etat.md").count("- Migration post-quantique"), 1)
+
+    def test_checked_items_survive_a_second_pass(self):
+        self.project()
+        self.migrate()
+        rep = self.root / "docs" / "security" / "migration-pq.md"
+        text = rep.read_text(encoding="utf-8").replace("- [ ] **coffre-aead**", "- [x] **coffre-aead**", 1)
+        rep.write_text(text + "", encoding="utf-8")
+        _, data = self.migrate()
+        self.assertIn("- [x] **coffre-aead**", rep.read_text(encoding="utf-8"))
+        self.assertNotIn("coffre-aead", data["open_ids"])
+
+    def test_backups_are_not_scanned(self):
+        self.project()
+        self.migrate()
+        bak = [f for f in SEC.collect(self.root) if f["path"].startswith("docs/security/migration-pq/")]
+        self.assertEqual(bak, [])
+
+    def test_cli_relay(self):
+        write(self.root, "nginx.conf", f"{ECDH} {PRIME};\n")
+        r = subprocess.run(["node", str(CLI), "security", "migrate-pq", str(self.root), "--dry-run"],
+                           capture_output=True, text=True, encoding="utf-8", timeout=120, env=NO_PROFILE)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn(HYB, r.stdout)
+        self.assertIn(f"{ECDH} {PRIME};", (self.root / "nginx.conf").read_text(encoding="utf-8"))
+
+
+class FoundationsTest(MigrateBase):
+    def foundations(self):
+        r = run([SECURITY, "foundations", self.root, "--json"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return json.loads(r.stdout)
+
+    def test_block_before_and_ok_after_migration(self):
+        write(self.root, "deploy/nginx.conf", f"server {{\n    {ECDH} {PRIME};\n    {PROTOS} TLSv1.2 TLSv1.3;\n}}\n")
+        write(self.root, "src/auth.rs", f"use {ARGON}::Params;\nfn p() {{ let p = {PARAMS}(19456, 2, 1, None); }}\n")
+        data = self.foundations()
+        block = " ".join(data["items"]["❌"])
+        self.assertIn("deploy/nginx.conf:2", block)
+        self.assertIn("src/auth.rs:2", block)
+        self.assertIn("migrate-pq", block + " ".join(data.get("port", [])))
+        ok = " ".join(data["items"]["✅"])
+        self.assertNotIn("post-quantique", ok.lower())
+        self.migrate()
+        data = self.foundations()
+        self.assertEqual([t for t in data["items"]["❌"] if "nginx" in t or "auth.rs" in t], [])
+        self.assertIn("post-quantique", " ".join(data["items"]["✅"]).lower())
+
+    def test_compat_tls12_is_a_warning(self):
+        write(self.root, "deploy/nginx.conf", f"server {{\n    {ECDH} {PRIME};\n    {PROTOS} TLSv1.2 TLSv1.3;\n}}\n")
+        self.migrate("--compat-tls12")
+        data = self.foundations()
+        self.assertEqual([t for t in data["items"]["❌"] if "nginx" in t], [])
+        self.assertIn("compat-tls12", " ".join(data["items"]["⚠️"]))
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
