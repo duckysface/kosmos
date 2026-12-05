@@ -39,14 +39,34 @@ class ScriptsTest(unittest.TestCase):
                 self.assertRegex(text, r"KOSMOS_REF\s*=\s*['\"]?main", "le message de refus doit proposer KOSMOS_REF=main")
 
     def test_checksum_verified_before_extraction(self):
-        for name, text in (("install.sh", SH), ("install.ps1", PS1)):
+        # La comparaison (qui refuse) doit précéder l'extraction de la branche vérifiée,
+        # pas seulement la définition de la fonction de hachage.
+        cases = (
+            ("install.sh", SH, '[ "$expected" = "$actual" ]', 'tar -xz -C "$tmp/x" -f'),
+            ("install.ps1", PS1, "$Expected -ne $Actual", "Expand-Archive"),
+        )
+        for name, text, compare, extract in cases:
             with self.subTest(script=name):
                 self.assertIn("SHA256SUMS", text)
-                self.assertRegex(text, r"sha256sum|Get-FileHash")
-                extract = re.search(r"tar -xz|tar -xzf|Expand-Archive", text).start()
-                verify = re.search(r"sha256sum|Get-FileHash", text).start()
-                self.assertLess(verify, extract, "l'empreinte doit être vérifiée avant l'extraction")
                 self.assertRegex(text, r"[Ee]mpreinte")
+                self.assertEqual(text.count(compare), 1)
+                c = text.index(compare)
+                self.assertIn("fail" if name == "install.sh" else "throw", text[c:c + 200], "la différence doit refuser")
+                e = text.index(extract)
+                self.assertLess(c, e, "l'empreinte doit être comparée avant l'extraction")
+
+    def test_order_check_detects_a_swap(self):
+        # protection du test : avec l'extraction placée avant la comparaison, le contrôle d'ordre échoue
+        compare, extract = '[ "$expected" = "$actual" ]', 'tar -xz -C "$tmp/x" -f'
+        swapped = SH.replace(compare, "@@C@@").replace(extract, compare).replace("@@C@@", extract)
+        self.assertGreater(swapped.index(compare), swapped.index(extract))
+
+    def test_api_error_distinct_from_no_release(self):
+        for name, text in (("install.sh", SH), ("install.ps1", PS1)):
+            with self.subTest(script=name):
+                self.assertIn("impossible de joindre l'API GitHub (limite ou réseau)", text)
+                self.assertIn("aucune version publiée", text)
+                self.assertIn("404", text)
 
     def test_signature_optional_and_empty_key(self):
         for name, text in (("install.sh", SH), ("install.ps1", PS1)):
@@ -81,6 +101,21 @@ class WorkflowsTest(unittest.TestCase):
         self.assertIn("npm publish --provenance", text)
         self.assertIn("SHA256SUMS", text)
         self.assertIn("id-token: write", text)
+
+    def test_release_checks_tag_matches_package_version(self):
+        text = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
+        check = text.index("require('./package.json').version")
+        self.assertIn("exit 1", text[check:check + 400])
+        self.assertLess(check, text.index("gh release create"))
+        self.assertLess(check, text.index("npm publish"))
+
+    def test_release_is_draft_until_assets_uploaded(self):
+        text = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
+        create, upload, edit = (text.index(k) for k in ("gh release create", "gh release upload", "gh release edit"))
+        self.assertIn("--draft", text[create:create + 120])
+        self.assertLess(create, upload)
+        self.assertLess(upload, edit)
+        self.assertIn("--draft=false", text[edit:edit + 80])
 
     def test_actions_pinned_by_full_sha(self):
         for f in self.files():

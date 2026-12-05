@@ -30,11 +30,24 @@ if [ -n "$REF" ]; then
   echo "Téléchargement de $REPO ($REF)…"
   curl -fsSL "https://codeload.github.com/$REPO/tar.gz/$REF" | tar -xz -C "$tmp/x"
 else
-  TAG=$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" 2>/dev/null \
-    | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1 || true)
-  if [ -z "$TAG" ]; then
-    TAG=$(curl -fsSL "https://api.github.com/repos/$REPO/tags?per_page=1" 2>/dev/null \
-      | sed -n 's/.*"name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1 || true)
+  api_err=0
+  # code HTTP : 200 = réponse, 404 = rien de publié, autre (403 limite, 000 réseau) = API injoignable
+  code=$(curl -sSL -o "$tmp/rel.json" -w '%{http_code}' "https://api.github.com/repos/$REPO/releases/latest" 2>/dev/null || echo 000)
+  TAG=""
+  case "$code" in
+    200) TAG=$(sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$tmp/rel.json" | head -n 1) ;;
+    404) ;;
+    *) api_err=1 ;;
+  esac
+  if [ -z "$TAG" ] && [ "$api_err" = 0 ]; then
+    code=$(curl -sSL -o "$tmp/tags.json" -w '%{http_code}' "https://api.github.com/repos/$REPO/tags?per_page=1" 2>/dev/null || echo 000)
+    case "$code" in
+      200) TAG=$(sed -n 's/.*"name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$tmp/tags.json" | head -n 1) ;;
+      *) api_err=1 ;;
+    esac
+  fi
+  if [ -z "$TAG" ] && [ "$api_err" = 1 ]; then
+    fail "impossible de joindre l'API GitHub (limite ou réseau) : installation refusée. Réessayer plus tard, ou, non vérifié : KOSMOS_REF=main sh install.sh"
   fi
   [ -n "$TAG" ] || fail "aucune version publiée trouvée pour $REPO. Pour installer quand même la branche principale (non vérifié) : KOSMOS_REF=main sh install.sh"
   case "$TAG" in *[!A-Za-z0-9._-]*) fail "nom de version inattendu : $TAG" ;; esac

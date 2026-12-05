@@ -9,7 +9,7 @@ All notable changes to this project are documented here. The format follows
 ### Security
 
 - **Verified installation chain (audit S-03).** `install.sh` and `install.ps1` now install the latest published release (GitHub `releases/latest`, falling back to the tag list) instead of `main`, download its `SHA256SUMS` and refuse to extract the archive if the SHA-256 differs or the file is missing, and refuse with a clear message when no release exists (`KOSMOS_REF=main` installs a chosen ref, warns that it is unverified, and is never used silently). Optional minisign check of `SHA256SUMS.minisig` when `minisign` is installed and a public key is written in the scripts (none published yet; creating and signing is the maintainer's step, see `RELEASING.md`).
-- **CI hardening.** Every GitHub Action is pinned by full commit SHA (tag in a comment); new tag-triggered `release.yml` builds the archives and `SHA256SUMS`, attaches them to the release and runs `npm publish --provenance`; `ci.yml` gets read-only permissions and runs all test files. The repository is now `duckysface/kosmos`.
+- **CI hardening.** Every GitHub Action is pinned by full commit SHA (tag in a comment); new tag-triggered `release.yml` builds the archives and `SHA256SUMS`, attaches them to the release and runs `npm publish --provenance`; `ci.yml` gets read-only permissions and runs all test files. The repository is now `duckysface/kosmos`. The release workflow refuses a tag that differs from `package.json`, and publishes the release as a draft until its assets are uploaded. The install scripts tell an unreachable or rate-limited GitHub API apart from "no release published" (both refuse).
 
 ### Fixed
 

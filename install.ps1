@@ -31,9 +31,16 @@ try {
         Invoke-WebRequest -UseBasicParsing "https://codeload.github.com/$Repo/zip/$Ref" -OutFile $Zip
     } else {
         $Tag = $null
-        try { $Tag = (Invoke-RestMethod -UseBasicParsing "https://api.github.com/repos/$Repo/releases/latest").tag_name } catch { }
-        if (-not $Tag) {
-            try { $Tag = @(Invoke-RestMethod -UseBasicParsing "https://api.github.com/repos/$Repo/tags?per_page=1")[0].name } catch { }
+        $ApiErr = $false
+        # 404 = rien de publié ; toute autre erreur (403 limite, réseau) = API injoignable
+        try { $Tag = (Invoke-RestMethod -UseBasicParsing "https://api.github.com/repos/$Repo/releases/latest").tag_name }
+        catch { if ($_.Exception.Response -and [int]$_.Exception.Response.StatusCode -eq 404) { } else { $ApiErr = $true } }
+        if (-not $Tag -and -not $ApiErr) {
+            try { $Tag = @(Invoke-RestMethod -UseBasicParsing "https://api.github.com/repos/$Repo/tags?per_page=1")[0].name }
+            catch { $ApiErr = $true }
+        }
+        if (-not $Tag -and $ApiErr) {
+            throw "impossible de joindre l'API GitHub (limite ou réseau) : installation refusée. Réessayer plus tard, ou, non vérifié : `$env:KOSMOS_REF = 'main'"
         }
         if (-not $Tag) {
             throw "aucune version publiée trouvée pour $Repo. Pour installer quand même la branche principale (non vérifié) : `$env:KOSMOS_REF = 'main'"

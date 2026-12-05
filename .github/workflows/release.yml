@@ -15,6 +15,15 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Check the tag matches package.json
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          expected="v$(node -p "require('./package.json').version")"
+          if [ "$TAG" != "$expected" ]; then
+            echo "Le tag $TAG ne correspond pas à package.json ($expected) : publication refusée." >&2
+            exit 1
+          fi
       - name: Build archives and SHA256SUMS
         env:
           TAG: ${{ github.ref_name }}
@@ -31,8 +40,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "$TAG" --notes "Voir CHANGELOG.md"
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --draft --title "$TAG" --notes "Voir CHANGELOG.md"
           gh release upload "$TAG" dist/* --clobber
+          gh release edit "$TAG" --draft=false
 
   npm:
     needs: archives
