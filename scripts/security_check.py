@@ -470,7 +470,8 @@ def render_socle(previous=None):
     previous = previous or {}
     lines = ["## Socle de sécurité — liste d'exécution (appliqué par défaut)", "",
              "Ce n'est pas une liste de conseils : l'agent **implémente** chaque point, le **teste** et le **coche avec "
-             "la preuve** (commande de test et résultat), dès la **première tâche backend**, qui est ce socle. "
+             "la preuve** (commande de test et résultat) ; c'est la **première tâche backend**, permise seulement quand "
+             "tous les ❌ restants sont des ❌ « socle ». "
              "`foundations` met ❌ tant qu'un point reste ouvert. Un point qui ne s'applique pas est coché avec "
              "« sans objet : <raison> » comme preuve. Les points qui dépendent du déploiement restent "
              "`needs_validation` : jamais ❌, jamais ✅ sans preuve prise sur l'environnement déployé.", ""]

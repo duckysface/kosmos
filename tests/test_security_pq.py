@@ -988,6 +988,42 @@ class ReviewRound1Test(MigrateBase):
         self.assertFalse(asvs["electron-node"].startswith("V15.1.1"), asvs["electron-node"])
 
 
+class ReviewRound2Test(MigrateBase):
+    def kinds(self, data, path):
+        out = {(m["line"], m["rule"]) for m in data["manual"] if m["path"] == path}
+        return out | {(w["line"], w["rule"]) for w in data["watch"] if w["path"] == path}
+
+    def test_1_only_the_enclosing_sign_call_counts(self):
+        write(self.root, "e.js", "const jwt = require('jsonwebtoken');\n"
+                                 f"const a = jwt.sign(claims, githubAppPrivateKey, {{algorithm:'{ALG_RS}'}});\n"
+                                 "\n"
+                                 f"const b = jwt.sign({{sub:user.id}}, ourKey, {{algorithm:'{ALG_RS}'}});\n")
+        _, data = self.migrate()
+        self.assertEqual(self.kinds(data, "e.js"), {(2, "pq-jwt-third"), (4, "pq-jwt-classic")})
+        reason = {m["line"]: m["reason"] for m in data["manual"] if m["path"] == "e.js"}[4]
+        self.assertNotIn("tiers possible", reason)       # le fournisseur appartient à un autre appel
+
+    def test_2_provider_after_the_call_on_the_same_line_is_not_in_the_call(self):
+        write(self.root, "a.js", f"const t = jwt.sign(c, k, {{ algorithm: '{ALG_RS}' }}); "
+                                 "const url = 'https://x.test/github-like';\n")
+        _, data = self.migrate()
+        self.assertEqual(self.kinds(data, "a.js"), {(1, "pq-jwt-classic")})
+
+    def test_3_all_caps_word_is_not_a_provider(self):
+        write(self.root, "s.js", f"const t = jwt.sign(c, APPLESAUCE_KEY, {{ algorithm: '{ALG_RS}' }});\n")
+        write(self.root, "g.js", f"const t = jwt.sign(c, GITHUB_APP_KEY, {{ algorithm: '{ALG_RS}' }});\n")
+        _, data = self.migrate()
+        self.assertEqual(self.kinds(data, "s.js"), {(1, "pq-jwt-classic")})
+        self.assertEqual(self.kinds(data, "g.js"), {(1, "pq-jwt-third")})
+
+    def test_4_socle_intro_uses_the_bounded_exception(self):
+        out = self.tmp / "exigences.md"
+        run([SECURITY, "requirements", "--intent", "backend", "--out", out])
+        intro = out.read_text(encoding="utf-8").split("## Socle de sécurité", 1)[1].split("### ", 1)[0]
+        self.assertIn("permise seulement quand tous les ❌ restants sont des ❌ « socle »", intro)
+        self.assertNotIn("qui est ce socle", intro)
+
+
 class ChromeVerifiedTest(unittest.TestCase):
     def test_chrome_post_cited_and_no_longer_unverified(self):
         doc = (SKILL / "references" / "post-quantique.md").read_text(encoding="utf-8")

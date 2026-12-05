@@ -212,15 +212,19 @@ JWT_SIGN_RES = (
     re.compile(r"\bHeader::new\(\s*(?:jsonwebtoken::)?Algorithm::" + JWT_ALGS + r"\b"),          # Rust : encode
     re.compile(r"\bjwt\.encode\([^\n]*\balgorithm\s*=\s*['\"]" + JWT_ALGS + r"['\"]"),            # PyJWT
     re.compile(r"\bjwt\.New(?:WithClaims)?\(\s*jwt\.SigningMethod" + JWT_ALGS + r"\b"),            # Go
+    re.compile(r"\bjwt\.sign\([^\n]*\b(?:algorithm|alg)\s*:\s*['\"`]" + JWT_ALGS + r"['\"`]"),      # jsonwebtoken
+    re.compile(r"\bnew\s+Sign" r"JWT\([^\n]*\balg\s*:\s*['\"`]" + JWT_ALGS + r"['\"`]"),            # jose
 )
+# Début d'un appel qui signe un JWT : seul l'appel qui englobe la ligne (ou, options à part, le plus proche) compte.
+JWT_CALL_RE = re.compile(r"\b(?:jwt\.)?encode\(|\bjwt\.New(?:WithClaims)?\(|\bjwt\.sign\(|\bnew\s+Sign" r"JWT\("
+                         r"|\bjose\.\w*[Ss]ign\w*\(|\.sign\(|\bsign\(|\bcreateSign\(")
 JWT_OPT_RE = re.compile(r"\b(?:algorithm|alg)\s*:\s*['\"`]" + JWT_ALGS + r"['\"`]")             # JS : sign()
-JWT_SIGN_CTX_RE = re.compile(r"\.sign\(|\bsign\(|SignJWT|setProtectedHeader|createSign")
 JWT_VERIFY_RE = re.compile(r"verify|decode|Validation::|algorithms", CI)
 # Fournisseur qui impose l'algorithme : nom entier (pas « pineapple »), cherché dans l'appel et ses arguments.
 # Bornes : début de mot ou de segment camelCase (`githubKey`, `vapidSubject`), jamais au milieu d'un mot.
 JWT_THIRD_RE = re.compile(r"(?:(?<![A-Za-z])|(?<=[a-z])(?=[A-Z]))(?i:github|apple|app[-_ ]?store|apns|google"
                           r"|firebase|fcm|okta|auth0|azure|entra|microsoft|keycloak|cognito|salesforce|slack"
-                          r"|docusign|vapid|web[-_ ]?push)(?![a-z])")
+                          r"|docusign|vapid|web[-_ ]?push)(?:(?![A-Za-z])|(?<=[a-z])(?=[A-Z]))")
 JWT_NOTE = "JWT signé ici : sessions serveur ou jetons opaques, sinon RS384/ES384"
 # Durée d'un certificat émis par rcgen (hors autorité, que `pq-long-ca` couvre).
 NOT_AFTER_RE = re.compile(r"\bnot_" r"after\b")
@@ -522,17 +526,20 @@ def _jwt(ctx, i, body):
     """JWT signé ici en RS256 / ES256 / EdDSA : pour l'agent ; imposé par un tiers (GitHub…) : « suivi »."""
     if JWT_VERIFY_RE.search(body):
         return None
-    found = any(rx.search(body) for rx in JWT_SIGN_RES)
-    if not found and JWT_OPT_RE.search(body):
-        found = bool(JWT_SIGN_CTX_RE.search("".join(ctx.lines[max(0, i - 5):i + 6])))
-    if not found:
+    m = next((m for m in (rx.search(body) for rx in JWT_SIGN_RES) if m), None)
+    opt = m or JWT_OPT_RE.search(body)
+    if not opt:
         return None
-    call = _code(ctx, body) + "".join(_code(ctx, x) for x in _statement(ctx.lines, i)[1:])
-    if not any(rx.search(body) for rx in JWT_SIGN_RES):        # options à part : l'appel sign() voisin compte aussi
-        call += "".join(_code(ctx, x) for x in ctx.lines[max(0, i - 5):i + 6] if JWT_SIGN_CTX_RE.search(x))
-    if JWT_THIRD_RE.search(call):
+    code = [_code(ctx, x.rstrip("\r\n")) for x in ctx.lines]
+    call = _sign_call(code, i, opt.start(1))
+    if call is None and not m:
+        return None                                # options sans appel qui signe à proximité
+    if JWT_THIRD_RE.search(call if call is not None else code[i]):
         return _hit("pq-jwt-third", i, body, kind="watch", note="algorithme imposé par un tiers : suivi")
-    if JWT_THIRD_RE.search("".join(ctx.lines[max(0, i - 10):i + 4])):
+    # Doute : fournisseur nommé près de l'appel (commentaire, ligne voisine), hors des autres appels qui signent.
+    near = [x for j, x in enumerate(ctx.lines[max(0, i - 10):i + 4], max(0, i - 10))
+            if j == i or not JWT_CALL_RE.search(code[j])]
+    if JWT_THIRD_RE.search("".join(near)):
         return _hit("pq-jwt-classic", i, body, note=JWT_NOTE + " ; tiers possible (fournisseur nommé près de "
                                                               "l'appel, pas dedans) : à confirmer")
     return _hit("pq-jwt-classic", i, body, note=JWT_NOTE)
@@ -548,15 +555,45 @@ def _code(ctx, line):
     return re.sub(r"(?<![:\w'\"])//.*$", "", line)
 
 
-def _statement(lines, i, limit=8):
-    """Lignes de l'appel qui commence en i, jusqu'aux parenthèses refermées."""
-    out, depth = [], 0
-    for line in lines[i:i + limit]:
-        out.append(line)
-        depth += line.count("(") - line.count(")")
-        if depth <= 0:
-            break
-    return out
+def _call_from(code, j, start, limit=8):
+    """(texte, (ligne, colonne) de fin) de l'appel qui commence en code[j][start] : parenthèses suivies, appels
+    chaînés compris (`.setProtectedHeader(…).sign(…)`), arrêt au `;` hors parenthèses."""
+    out, depth, opened = [], 0, False
+    for k in range(j, min(len(code), j + limit)):
+        base = start if k == j else 0
+        line = code[k][base:]
+        for c_i, ch in enumerate(line):
+            if ch == ";" and depth == 0:
+                return "".join(out), (k, base + c_i)
+            out.append(ch)
+            if ch == "(":
+                depth, opened = depth + 1, True
+            elif ch == ")":
+                depth -= 1
+                if opened and depth == 0:
+                    rest = line[c_i + 1:].lstrip()
+                    nxt = rest or next((code[n].lstrip() for n in range(k + 1, min(len(code), k + 3))
+                                        if code[n].strip()), "")
+                    if not nxt.startswith("."):
+                        return "".join(out), (k, base + c_i)
+        out.append("\n")
+    return "".join(out), (min(len(code), j + limit) - 1, 10 ** 6)
+
+
+def _sign_call(code, i, pos):
+    """Texte de l'appel qui signe : celui qui englobe la position `pos` de la ligne i (le plus proche), sinon le
+    premier appel qui suit (options déclarées à part) ; None si aucun."""
+    for j in range(i, max(-1, i - 6), -1):
+        starts = [mm.start() for mm in JWT_CALL_RE.finditer(code[j]) if j < i or mm.start() < pos]
+        for st in reversed(starts):
+            text, end = _call_from(code, j, st)
+            if end >= (i, pos):
+                return text
+    for j in range(i, min(len(code), i + 6)):
+        for mm in JWT_CALL_RE.finditer(code[j]):
+            if j > i or mm.start() > pos:
+                return _call_from(code, j, mm.start())[0]
+    return None
 
 
 def _cert_long(i, body):
