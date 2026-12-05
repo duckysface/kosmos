@@ -19,7 +19,7 @@ and removes AI traces. Every change must preserve these invariants:
 ## Setting up
 
 ```sh
-git clone https://github.com/duckysface/design-to-dev
+git clone https://github.com/duckysface/kosmos
 cd design-to-dev
 npm test        # runs the CLI version check + the three Python test suites
 ```

@@ -513,8 +513,8 @@ every project Kosmos prepares, so these fixes protect generated projects too.
 - Project security kit: pinned, scanned third-party security skills in `.claude/skills`.
 - Dependency, runtime and API audit (`deps`, `--online`).
 
-[3.1.0]: https://github.com/duckysface/design-to-dev/compare/v3.0.0...v3.1.0
-[3.0.0]: https://github.com/duckysface/design-to-dev/compare/v2.7.0...v3.0.0
-[2.7.0]: https://github.com/duckysface/design-to-dev/compare/v2.6.0...v2.7.0
-[2.6.0]: https://github.com/duckysface/design-to-dev/compare/v2.5.0...v2.6.0
-[2.5.0]: https://github.com/duckysface/design-to-dev/releases/tag/v2.5.0
+[3.1.0]: https://github.com/duckysface/kosmos/compare/v3.0.0...v3.1.0
+[3.0.0]: https://github.com/duckysface/kosmos/compare/v2.7.0...v3.0.0
+[2.7.0]: https://github.com/duckysface/kosmos/compare/v2.6.0...v2.7.0
+[2.6.0]: https://github.com/duckysface/kosmos/compare/v2.5.0...v2.6.0
+[2.5.0]: https://github.com/duckysface/kosmos/releases/tag/v2.5.0

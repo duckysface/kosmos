@@ -65,4 +65,4 @@ Si ton design contient des données personnelles réelles (clients, utilisateurs
 
 ## Contact
 
-Une question sur la confidentialité : ouvre une [issue sur GitHub](https://github.com/duckysface/design-to-dev/issues). Pour un problème de sécurité, suis plutôt [SECURITY.md](SECURITY.md).
+Une question sur la confidentialité : ouvre une [issue sur GitHub](https://github.com/duckysface/kosmos/issues). Pour un problème de sécurité, suis plutôt [SECURITY.md](SECURITY.md).
