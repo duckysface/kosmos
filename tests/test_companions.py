@@ -203,7 +203,10 @@ class CompanionsTest(unittest.TestCase):
         r, data = self.skills()  # lancé depuis un autre dossier : --project fait foi
         self.assertTrue(data["superpowers"]["installed"], data)
         self.assertTrue(data["security-audit"]["installed"], data)
-        self.assertTrue(data["superpowers"]["paths"]["brainstorming"].startswith(str(self.root)))
+        # `skills` résout --project : comparer au chemin résolu (macOS : /var → /private/var ; Windows en CI : TEMP
+        # en nom court 8.3, RUNNER~1 → runneradmin).
+        self.assertTrue(Path(data["superpowers"]["paths"]["brainstorming"]).is_relative_to(self.root.resolve()),
+                        (data["superpowers"]["paths"], self.root.resolve()))
 
     def test_organize_accepts_target_with_only_companions(self):
         self.skills("--install", self.root)

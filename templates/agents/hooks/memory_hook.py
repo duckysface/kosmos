@@ -491,7 +491,8 @@ def archive():
         prefix = "" if dst.exists() else f"# Journal archivé — {month}\n\n"
         with dst.open("a", encoding="utf-8", newline="\n") as f:
             f.write(prefix + "".join(es))
-    p.write_text(head + "".join(keep), encoding="utf-8", newline="\n")
+    with p.open("w", encoding="utf-8", newline="\n") as f:  # write_text(newline=) : Python 3.10+
+        f.write(head + "".join(keep))
     print(f"ok — {len(moved)} entrée(s) archivée(s) dans archives/ ({', '.join(sorted(by_month))})")
 
 

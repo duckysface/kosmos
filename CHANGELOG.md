@@ -126,6 +126,21 @@ every project Kosmos prepares, so these fixes protect generated projects too.
 
 ### Fixed
 
+- **Python 3.9 works again, and CI tests it on every OS.** Several scripts used calls that only exist in Python
+  3.10+. `Path.write_text(newline=…)` crashed the memory hook's `archive` command, `foundations` reports,
+  `ai_traces clean --out` and `preprod_log`. They now open the file with `newline="\n"`, and a test rejects any new
+  `write_text(newline=…)`. `preprod_log` read text placed after options as an argparse error on 3.9; it now uses
+  `parse_intermixed_args`. Backend detection read `Cargo.toml` and `pyproject.toml` with `tomllib`, which only
+  exists from Python 3.11. On 3.9 and 3.10 no backend was found, so the security baseline (« socle ») was never
+  required. A small built-in TOML reader now takes over when `tomllib` is missing. Ubuntu 26.04
+  (`ubuntu-latest`) has no Python 3.9 in `setup-python`, so the 3.9 job runs on `ubuntu-24.04`. The 3.9+
+  floor is unchanged.
+- **Two tests that only passed on some runners.** `test_skills_report_project_paths` compared the resolved path of
+  the skill with the temporary folder as written, so it failed on macOS (`/var` → `/private/var`) and on Windows
+  CI (8.3 short `TEMP`). It now compares resolved paths; the code was already right. On Linux and macOS,
+  `test_interpreter_inside_project_is_refused` filtered the report on `bin/python`, which also matched the
+  legitimate interpreter (`/usr/bin/python3`, `/opt/…/bin/python`). The two hooks under test were already
+  refused (⚠️), as on Windows.
 - **Contrast check (`G01-CONTRAST`, QA `A1`) resolves the background through the cascade.** It used to measure
   only when `color` and `background` sat in the same CSS rule, so pale text in a rule without a background passed
   as ✅ and scored A1 = 10/10. The background now comes from the rule itself, another rule with the same selector

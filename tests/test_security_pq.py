@@ -1153,5 +1153,54 @@ class ChromeVerifiedTest(unittest.TestCase):
         self.assertNotIn("non vérifié directement", doc)
         self.assertNotIn("non vérifiée directement", (SKILL / "scripts" / "pq_check.py").read_text(encoding="utf-8"))
 
+
+class TomlFallbackTest(unittest.TestCase):
+    """Python 3.9 et 3.10 n'ont pas `tomllib` : le lecteur de secours doit lire les tables de dépendances comme lui."""
+
+    CASES = (
+        ('[package]\nname = "x"\n[dependencies]\naxum = "0.8"\n',
+         {"package": {"name": "x"}, "dependencies": {"axum": "0.8"}}),
+        ('[workspace.dependencies]\nweb = { package = "actix-web", version = "4" }\n',
+         {"workspace": {"dependencies": {"web": {"package": "actix-web", "version": "4"}}}}),
+        ('# commentaire\n[dependencies.axum]\nversion = "0.8" # fin\nfeatures = ["macros", \'ws\']\n'
+         '[dependencies]\n"tokio" = { version = "1", features = ["full"] }\nserde.workspace = true\n',
+         {"dependencies": {"axum": {"version": "0.8", "features": ["macros", "ws"]},
+                           "tokio": {"version": "1", "features": ["full"]}, "serde": {"workspace": True}}}),
+        ('[project]\nname = "a"\ndependencies = [\n  "fastapi[all]>=0.115", # web\n  "uvicorn",\n]\n'
+         '[project.optional-dependencies]\ndev = ["pytest>=8"]\n[[tool.x]]\nn = 1\n[[tool.x]]\nn = 2\n'
+         '[tool.poetry.dependencies]\npython = "^3.9"\nFlask = {version = "3"}\n',
+         {"project": {"name": "a", "dependencies": ["fastapi[all]>=0.115", "uvicorn"],
+                      "optional-dependencies": {"dev": ["pytest>=8"]}},
+          "tool": {"x": [{"n": 1}, {"n": 2}], "poetry": {"dependencies": {"python": "^3.9", "Flask": {"version": "3"}}}}}),
+        ('a = """multi\nligne"""\nb = \'C:\\chemin\'\nc = "t\\"x\\u00e9"\nd = [ [1, 2], [] ]\ne = 1.5\nf = false\n',
+         {"a": "multi\nligne", "b": "C:\\chemin", "c": 't"xé', "d": [[1, 2], []], "e": 1.5, "f": False}),
+    )
+
+    def test_fallback_matches_expected(self):
+        for text, want in self.CASES:
+            self.assertEqual(pq._toml_fallback(text), want, text)
+
+    def test_fallback_rejects_broken_toml(self):
+        for text in ('[dependencies\naxum = "1"\n', 'a = "ouvert\n', 'a = [1, 2\n', "= 1\n"):
+            with self.assertRaises(ValueError, msg=text):
+                pq._toml_fallback(text)
+
+    def test_manifest_deps_without_tomllib(self):
+        real_import = __import__
+
+        def no_tomllib(name, *args, **kwargs):
+            if name == "tomllib":
+                raise ImportError(name)
+            return real_import(name, *args, **kwargs)
+
+        from unittest import mock
+        with mock.patch("builtins.__import__", no_tomllib):
+            fam, names = pq.manifest_deps(Path("Cargo.toml"), self.CASES[1][0])
+            self.assertEqual((fam, names), ("cargo", {"web", "actix-web"}))
+            fam, names = pq.manifest_deps(Path("pyproject.toml"), self.CASES[3][0])
+            self.assertEqual(fam, "py")
+            self.assertTrue({"fastapi", "uvicorn", "pytest", "flask"} <= names, names)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

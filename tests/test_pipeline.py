@@ -738,5 +738,22 @@ class DedupeTest(Base):
         self.assertIn("Button.jsx", files["ButtonAlt.jsx"]["similar_to"])
 
 
+class Python39CompatTest(unittest.TestCase):
+    """Kosmos promet Python 3.9+ : repère, même sous un Python récent, les appels apparus après 3.9."""
+
+    def test_no_write_text_newline(self):
+        import ast
+        files = sorted((SKILL / "scripts").glob("*.py")) + sorted((SKILL / "templates").rglob("*.py")) \
+            + sorted((SKILL / "tests").glob("*.py"))
+        bad = []
+        for f in files:
+            for node in ast.walk(ast.parse(f.read_text(encoding="utf-8"), str(f))):
+                # Path.write_text(newline=...) n'existe qu'à partir de Python 3.10
+                if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) \
+                        and node.func.attr == "write_text" and any(k.arg == "newline" for k in node.keywords):
+                    bad.append(f"{f.relative_to(SKILL).as_posix()}:{node.lineno}")
+        self.assertEqual(bad, [])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

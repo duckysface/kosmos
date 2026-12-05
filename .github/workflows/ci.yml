@@ -15,6 +15,14 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
         python-version: ["3.9", "3.13"]
+        # setup-python ne fournit plus Python 3.9 pour Ubuntu 26.04 (ubuntu-latest) : le plancher 3.9 promis par
+        # le README est testé sur ubuntu-24.04, la dernière image Linux qui l'a (versions-manifest.json).
+        exclude:
+          - os: ubuntu-latest
+            python-version: "3.9"
+        include:
+          - os: ubuntu-24.04
+            python-version: "3.9"
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0

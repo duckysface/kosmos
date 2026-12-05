@@ -862,6 +862,202 @@ def _py_name(spec):
     return m.group(1).lower().replace("_", "-") if m else None
 
 
+_TOML_BARE = re.compile(r"[A-Za-z0-9_-]+")
+_TOML_ESC = {"b": "\b", "t": "\t", "n": "\n", "f": "\f", "r": "\r", '"': '"', "\\": "\\"}
+
+
+def _toml_fallback(text):
+    """Lecteur TOML réduit pour Python 3.9 et 3.10 (sans `tomllib`) : tables, tableaux de tables, clés pointées ou
+    entre guillemets, chaînes (simples, littérales, multilignes), tableaux, tables en ligne, nombres et booléens.
+    Les dates restent du texte. Lève ValueError sur un fichier mal formé, comme `tomllib`."""
+    s, i, n = text, 0, len(text)
+
+    def skip(nl=False):
+        nonlocal i
+        while i < n:
+            if s[i] in " \t" or (nl and s[i] in "\r\n"):
+                i += 1
+            elif s[i] == "#":
+                while i < n and s[i] != "\n":
+                    i += 1
+            else:
+                break
+
+    def string():
+        nonlocal i
+        q = s[i]
+        multi = s.startswith(q * 3, i)
+        i += 3 if multi else 1
+        if multi and s.startswith("\r\n", i):
+            i += 2
+        elif multi and s.startswith("\n", i):
+            i += 1
+        out = []
+        while True:
+            if i >= n or (not multi and s[i] in "\r\n"):
+                raise ValueError("chaîne non fermée")
+            if s.startswith(q * 3 if multi else q, i):
+                i += 3 if multi else 1
+                return "".join(out)
+            c = s[i]
+            if c == "\\" and q == '"':
+                e = s[i + 1:i + 2]
+                if e in _TOML_ESC:
+                    out.append(_TOML_ESC[e])
+                    i += 2
+                elif e in ("u", "U"):
+                    size = 4 if e == "u" else 8
+                    out.append(chr(int(s[i + 2:i + 2 + size], 16)))
+                    i += 2 + size
+                elif multi and e in ("\n", "\r", " ", "\t"):
+                    i += 1
+                    while i < n and s[i] in " \t\r\n":
+                        i += 1
+                else:
+                    raise ValueError("échappement invalide")
+            else:
+                out.append(c)
+                i += 1
+
+    def key():
+        nonlocal i
+        parts = []
+        while True:
+            skip()
+            if i < n and s[i] in "\"'":
+                parts.append(string())
+            else:
+                m = _TOML_BARE.match(s, i)
+                if not m:
+                    raise ValueError("clé attendue")
+                parts.append(m.group())
+                i = m.end()
+            skip()
+            if i < n and s[i] == ".":
+                i += 1
+                continue
+            return parts
+
+    def value():
+        nonlocal i
+        skip()
+        if i >= n:
+            raise ValueError("valeur attendue")
+        c = s[i]
+        if c in "\"'":
+            return string()
+        if c == "[":
+            i += 1
+            arr = []
+            while True:
+                skip(True)
+                if i < n and s[i] == "]":
+                    i += 1
+                    return arr
+                arr.append(value())
+                skip(True)
+                if i < n and s[i] == ",":
+                    i += 1
+                elif i < n and s[i] == "]":
+                    i += 1
+                    return arr
+                else:
+                    raise ValueError("tableau non fermé")
+        if c == "{":
+            i += 1
+            tbl = {}
+            skip()
+            if i < n and s[i] == "}":
+                i += 1
+                return tbl
+            while True:
+                k = key()
+                if i >= n or s[i] != "=":
+                    raise ValueError("« = » attendu")
+                i += 1
+                put(tbl, k, value())
+                skip()
+                if i < n and s[i] == ",":
+                    i += 1
+                elif i < n and s[i] == "}":
+                    i += 1
+                    return tbl
+                else:
+                    raise ValueError("table en ligne non fermée")
+        m = re.compile(r"[^\s,\]\}#]+").match(s, i)
+        if not m:
+            raise ValueError("valeur attendue")
+        i = m.end()
+        raw = m.group()
+        if raw in ("true", "false"):
+            return raw == "true"
+        try:
+            return int(raw.replace("_", ""), 0) if re.fullmatch(r"[+-]?(0[xob])?[0-9A-Fa-f_]+", raw) else \
+                float(raw.replace("_", ""))
+        except ValueError:
+            if re.match(r"\d{4}-\d\d-\d\d|\d\d:\d\d", raw):
+                return raw          # date ou heure : gardée telle quelle
+            raise
+
+    def descend(tbl, parts, last_array=False):
+        for j, part in enumerate(parts):
+            nxt = tbl.get(part)
+            if nxt is None:
+                nxt = tbl[part] = [] if (last_array and j == len(parts) - 1) else {}
+            if isinstance(nxt, list) and nxt and isinstance(nxt[-1], dict) and not (last_array and j == len(parts) - 1):
+                nxt = nxt[-1]
+            if not isinstance(nxt, (dict, list)):
+                raise ValueError(f"clé « {part} » déjà définie")
+            tbl = nxt
+        return tbl
+
+    def put(tbl, parts, v):
+        tbl = descend(tbl, parts[:-1])
+        if not isinstance(tbl, dict) or parts[-1] in tbl:
+            raise ValueError(f"clé « {parts[-1]} » déjà définie")
+        tbl[parts[-1]] = v
+
+    root = cur = {}
+    while True:
+        skip(True)
+        if i >= n:
+            return root
+        if s[i] == "[":
+            arr = s.startswith("[[", i)
+            i += 2 if arr else 1
+            parts = key()
+            if not s.startswith("]]" if arr else "]", i):
+                raise ValueError("en-tête de table non fermé")
+            i += 2 if arr else 1
+            if arr:
+                lst = descend(root, parts, last_array=True)
+                if not isinstance(lst, list):
+                    raise ValueError("tableau de tables attendu")
+                lst.append({})
+                cur = lst[-1]
+            else:
+                cur = descend(root, parts)
+                if not isinstance(cur, dict):
+                    raise ValueError("table attendue")
+        else:
+            k = key()
+            if i >= n or s[i] != "=":
+                raise ValueError("« = » attendu")
+            i += 1
+            put(cur, k, value())
+        skip()
+        if i < n and s[i] not in "\r\n":
+            raise ValueError("fin de ligne attendue")
+
+
+def _toml_loads(text):
+    try:
+        import tomllib
+    except ImportError:         # Python 3.9 et 3.10
+        return _toml_fallback(text)
+    return tomllib.loads(text)
+
+
 def manifest_deps(p, text):
     """Noms des dépendances déclarées (tables de dépendances seulement : jamais le nom, la description ou les
     mots-clés du projet). Renvoie (famille, ensemble de noms) ; ensemble vide si le fichier ne se lit pas."""
@@ -871,8 +1067,7 @@ def manifest_deps(p, text):
             data = json.loads(text)
             return "npm", {k for key in NPM_DEP_KEYS if isinstance(data.get(key), dict) for k in data[key]}
         if n == "cargo.toml":
-            import tomllib
-            data = tomllib.loads(text)
+            data = _toml_loads(text)
             tables = [data.get("dependencies"), (data.get("workspace") or {}).get("dependencies")]
             names = set()
             for t in tables:
@@ -883,8 +1078,7 @@ def manifest_deps(p, text):
                             names.add(v["package"])     # dépendance renommée
             return "cargo", names
         if n == "pyproject.toml":
-            import tomllib
-            data = tomllib.loads(text)
+            data = _toml_loads(text)
             proj = data.get("project") or {}
             specs = list(proj.get("dependencies") or [])
             for group in (proj.get("optional-dependencies") or {}).values():

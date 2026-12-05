@@ -562,7 +562,8 @@ def write_safe(root, dest, text, refuse_quietly=False):
             raise SystemExit(f"{e} : rien n'a été écrit, supprimer le lien puis relancer")
         return True
     dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_text(text, encoding="utf-8", newline="\n")
+    with dest.open("w", encoding="utf-8", newline="\n") as f:  # write_text(newline=) : Python 3.10+
+        f.write(text)
     return True
 
 

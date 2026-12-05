@@ -724,7 +724,8 @@ def main(argv=None):
         if not out.is_relative_to(root):
             raise SystemExit(f"--out doit rester dans le projet : {out}")
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(render(res, time.strftime("%Y-%m-%d"), False), encoding="utf-8", newline="\n")
+        with out.open("w", encoding="utf-8", newline="\n") as f:  # write_text(newline=) : Python 3.10+
+            f.write(render(res, time.strftime("%Y-%m-%d"), False))
         res["out"] = str(out)
     if a.json:
         print(json.dumps({**res, "items": [{"level": lv, "check": c, "text": t} for lv, c, t in found]},

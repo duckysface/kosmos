@@ -108,7 +108,8 @@ def step_label(step, title):
 
 def append(path, text):
     if not path.exists():
-        path.write_text(HEADERS.get(path.name, ""), encoding="utf-8", newline="\n")
+        with path.open("w", encoding="utf-8", newline="\n") as f:  # write_text(newline=) : Python 3.10+
+            f.write(HEADERS.get(path.name, ""))
     old = path.read_text(encoding="utf-8")
     sep = "" if old.endswith("\n\n") or path.name == "changements.md" else ("\n" if old.endswith("\n") else "\n\n")
     with open(path, "a", encoding="utf-8", newline="\n") as f:
@@ -182,7 +183,8 @@ def cmd_etat(a, d, stamp):
                            "\n".join(f"- `{one_line(f)}`" for f in a.files))
     if a.commands:
         text = set_section(text, "Commandes pour reprendre", "\n".join(f"- {one_line(c)}" for c in a.commands))
-    p.write_text(text, encoding="utf-8", newline="\n")
+    with p.open("w", encoding="utf-8", newline="\n") as f:  # write_text(newline=) : Python 3.10+
+        f.write(text)
 
 
 def main():
@@ -211,7 +213,9 @@ def main():
     ap.add_argument("--question", action="append")
     ap.add_argument("--files", action="append")
     ap.add_argument("--commands", action="append", help="etat : remplace « Commandes pour reprendre » (une par option)")
-    a = ap.parse_args()
+    # parse_intermixed_args : avec `parse_args`, Python 3.9 donne `text` (nargs="*") vide dès le premier
+    # positionnel et refuse le texte placé après des options (« unrecognized arguments »).
+    a = ap.parse_intermixed_args()
     if a.at and not re.fullmatch(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}", a.at):
         sys.exit("--at attend AAAA-MM-JJ HH:MM")
     if a.kind in ("decision", "probleme", "changement") and not a.text:
