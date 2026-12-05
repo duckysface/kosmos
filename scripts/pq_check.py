@@ -308,15 +308,21 @@ def analyze_lines(rel, ext, name, lines, compat=False):
 def _argon(ctx, i, body):
     """Argon2 sous 64 Mio : toutes les occurrences de la ligne ; seulement les appels qui sont bien Argon2 ;
     jamais de réécriture quand Argon2 dérive une clé de chiffrement (le changer rendrait les données illisibles)."""
-    spans = []
+    spans, unsure = [], False
     for m in ARGON_PARAMS_RE.finditer(body):
         prefix = m.group(1)
         if prefix and not prefix.lower().endswith("argon2::"):
             continue                               # scrypt::Params, pbkdf2::Params… : pas Argon2
+        if int(m.group(3).replace("_", "")) >= 65536:
+            continue
         if not prefix and not (ctx.argon_import and not ctx.other_params):
-            continue                               # Params::new sans qualification et autre crate possible
-        if int(m.group(3).replace("_", "")) < 65536:
-            spans.append((m.start(3), m.end(3)))
+            unsure = True                          # Params::new sans qualification : Argon2 probable, pas certain
+            continue
+        spans.append((m.start(3), m.end(3)))
+    if unsure:
+        # Jamais ignoré (un réglage faible non mesuré ne doit pas passer ✅) ; jamais réécrit : l'agent tranche.
+        return _hit("argon2-low-memory", i, body,
+                    note="`Params::new` sans qualification : Argon2 probable, non attribuable avec certitude")
     for m in ARGON_COST_RE.finditer(body):
         if int(m.group(2).replace("_", "")) < 65536:
             spans.append((m.start(2), m.end(2)))
@@ -787,7 +793,7 @@ def render_report(old, date, version, opts, rewrites, manual, kept, ids, ambiguo
         lines += ["## Ignoré : lien ou jonction", "",
                   "Fichiers atteints par un lien symbolique ou une jonction, ou hors de la cible : jamais écrits.", ""]
         lines += [f"- `{x}`" for x in extra["links"]] + [""]
-    dated = [x for x in _section(old, "Retour arrière") if x.startswith(f"- `{BACKUP_DIR}-")]
+    dated = [x for x in _section(old, "Retour arrière") if re.match(rf"- `{re.escape(BACKUP_DIR)}-\d{{8}}-\d", x)]
     dated += [f"- `{d}/` : état d'avant le passage du {date}" for d in extra.get("dated", [])]
     lines += ["## Retour arrière", "",
               f"- `{BACKUP_DIR}/<chemin>` : l'original, avant la toute première réécriture (jamais écrasé).",

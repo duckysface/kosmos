@@ -392,6 +392,27 @@ class ReviewFixesTest(MigrateBase):
         self.assertIn("src/vault.rs", {m["path"] for m in data["manual"]})
         self.assertIn("argon2-low-memory", self.rules())              # reste ❌ tant que l'agent ne l'a pas traité
 
+    def test_2b_unattributed_params_is_ambiguous_not_dropped(self):
+        glob = f"use {ARGON}::*;\nfn p() {{ let p = {PARAMS}(19456, 2, 1, None); }}\n"
+        mixed = f"use {ARGON}::{{Argon2, Params}};\nuse scrypt::Params as S;\nlet p = {PARAMS}(19456, 2, 1, None);\n"
+        write(self.root, "src/glob.rs", glob)
+        write(self.root, "src/mixed.rs", mixed)
+        found = [(f["path"], f["rule"]) for f in SEC.collect(self.root)]
+        self.assertIn(("src/glob.rs", "argon2-low-memory"), found)       # jamais ✅ sans mesure
+        self.assertIn(("src/mixed.rs", "argon2-low-memory"), found)
+        _, data = self.migrate()
+        self.assertEqual(self.read("src/glob.rs"), glob)                  # ambigu : jamais réécrit
+        self.assertEqual(self.read("src/mixed.rs"), mixed)
+        manual = {m["path"] for m in data["manual"] if m["rule"] == "argon2-low-memory"}
+        self.assertEqual(manual, {"src/glob.rs", "src/mixed.rs"})
+
+    def test_6b_rollback_explanation_not_duplicated(self):
+        write(self.root, "nginx.conf", f"{ECDH} {PRIME};\n")
+        for _ in range(3):
+            self.migrate()
+        report = self.read("docs/security/migration-pq.md")
+        self.assertEqual(report.count("sauvegarde-<horodatage>/<chemin>"), 1)
+
     def _outside(self):
         out = self.tmp / "outside"
         write(out, "shared.conf", f"{ECDH} {PRIME};\n")
