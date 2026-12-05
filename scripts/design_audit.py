@@ -1230,14 +1230,24 @@ def score(root, tokens=None):
             "a11y_auto": sum(c["points"] for k, c in out.items() if c["auto"] and k[0] == "A"),
             "non_verifie": sum(c["max"] - c["max_mesure"] for c in auto_crit),
             "a_noter": [k for k, c in out.items() if not c["auto"]],
-            "statut": qa_status(sum(c["max"] - c["max_mesure"] for c in auto_crit))}
+            "max_atteignable": _reachable(out),
+            "statut": qa_status(_reachable(out))}
 
 
-def qa_status(non_verifie):
-    """« non noté » dès qu'un point reste non vérifié : il ne rapporte rien et la revue ne le note pas, le total /100
-    ne peut donc pas être calculé (la décision de livrer revient à l'utilisateur). Sinon, total à compléter par la
-    revue (critères « à noter »)."""
-    return "non noté" if non_verifie else "à compléter par la revue"
+SEUIL_LIVRABLE = 85   # seuil « livrable » de la grille /100 (references/design-qa.md)
+
+
+def _reachable(criteres):
+    """Meilleure note possible : max mesuré des critères mesurés + max des critères à noter par la revue. Les points
+    « non vérifié » n'en font pas partie."""
+    return sum(c["max_mesure"] if c["auto"] else c["max"] for c in criteres.values())
+
+
+def qa_status(reachable):
+    """« non noté » quand le seuil de livraison ne peut plus être tranché : même une note parfaite sur tout ce qui est
+    vérifiable (mesuré + à noter) resterait sous 85. Sinon, total à compléter par la revue, points non vérifiés
+    listés."""
+    return "non noté" if reachable < SEUIL_LIVRABLE else "à compléter par la revue"
 
 
 def render_qa(root, result, date):
@@ -1261,8 +1271,12 @@ def render_qa(root, result, date):
               "RESTE": "%d points à noter (%s)" % (rest, ", ".join("%s %d" % (k, crit[k]["max"])
                                                                    for k in result["a_noter"]) or "aucun"),
               "STATUT": result["statut"],
-              "STATUT_DETAIL": (" : %d point(s) non vérifiés, total /100 impossible à calculer ; la décision "
-                                "de livrer revient à l'utilisateur" % result["non_verifie"]
+              "STATUT_DETAIL": ((" : %d point(s) non vérifiés, au mieux %d / 100, sous le seuil de %d : livraison "
+                                 "impossible à trancher, la décision revient à l'utilisateur"
+                                 % (result["non_verifie"], result["max_atteignable"], SEUIL_LIVRABLE))
+                                if result["statut"] == "non noté" else
+                                (" (%d point(s) non vérifiés, au mieux %d / 100 ; détail dans le tableau)"
+                                 % (result["non_verifie"], result["max_atteignable"]))
                                 if result["non_verifie"] else ""),
               "ESTHETIQUE": "%d / %d" % (result["esthetique_auto"], e_max),
               "A11Y": "%d / %d" % (result["a11y_auto"], measured - e_max),

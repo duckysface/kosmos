@@ -398,12 +398,26 @@ class TestDesignAudit(unittest.TestCase):
         self.assertIn("mesurés", text)
         self.assertNotIn("{{", text)
         self.assertEqual(sum(1 for l in text.splitlines() if l.startswith("| E") or l.startswith("| A")), 13)
-        # des points restent « non vérifié » : le total /100 ne peut pas être calculé -> statut « non noté »
-        self.assertIn("Statut : **non noté**", text)
-        self.assertIn("non noté", r.stdout)
+        # graine : quelques points non vérifiés, mais 85 reste atteignable -> statut normal, points listés
         s = score(out)
         self.assertGreater(s["non_verifie"], 0)
+        self.assertLessEqual(s["non_verifie"], 15)
+        self.assertEqual(s["statut"], "à compléter par la revue")
+        self.assertIn("Statut : **à compléter par la revue**", text)
+        self.assertIn("%d point(s) non vérifiés" % s["non_verifie"], text)
+        self.assertNotIn("non noté", r.stdout)
+
+    def test_qa_not_rated_when_85_unreachable(self):
+        proj = self.tmp / "qa-non-note"
+        write(proj / "a.css", "p { margin: 0; }\n")
+        s = score(proj)
+        self.assertGreater(s["non_verifie"], 15)          # mesuré + à noter < 85 : seuil de livraison indécidable
         self.assertEqual(s["statut"], "non noté")
+        out = self.tmp / "qa-non-note-out" / "qa.md"
+        r = run(["qa", proj, "--out", out])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("Statut : **non noté**", out.read_text(encoding="utf-8"))
+        self.assertIn("non noté", r.stdout)
 
     def test_qa_json_writes_nothing(self):
         proj = self.tmp / "qa-json"

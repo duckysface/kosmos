@@ -10,7 +10,7 @@ backend (seule la sécurité bloque le backend).
 `templates/design/qa.md`) ; le sous-agent `critique` note le reste, avec une justification d'une ligne par point.
 Rien n'est noté sans mesure : un sous-critère dont l'échantillon est vide (aucune couleur, aucun champ, pas de
 jetons…) est marqué « non vérifié », ne rapporte aucun point et sort du total mesuré ; un critère sans aucune mesure
-passe « à noter ». Dès qu'un point reste « non vérifié », le total /100 ne peut pas être calculé : `design qa` écrit le statut « non noté » (sinon « à compléter par la revue ») ; la décision de livrer revient à l'utilisateur, avec la liste des points non vérifiés. De même, l'audit ne met ✅ que sur une règle dont au moins un fichier visé a été lu.
+passe « à noter ». Le statut est « non noté » seulement quand le seuil de livraison ne peut plus être tranché : max mesuré + max à noter < 85, c'est-à-dire plus de 15 points « non vérifié » (même une note parfaite sur tout le vérifiable n'atteindrait pas 85). `design qa` écrit alors « non noté » (sinon « à compléter par la revue », avec les points non vérifiés listés) ; la décision de livrer revient à l'utilisateur, avec la liste des points non vérifiés. De même, l'audit ne met ✅ que sur une règle dont au moins un fichier visé a été lu.
 
 ### 1.1 Esthétique et système (/70)
 

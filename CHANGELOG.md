@@ -86,8 +86,10 @@ All notable changes to this project are documented here. The format follows
 - **`scan` sees a seeded design system**: `design-system/tokens.json` (or `DESIGN.md` with a root `tokens.json`)
   makes the state `design-system`, so the path comes from the audit; the « aucun » reason now names what was found
   (`DESIGN.md`, `design-system`).
-- **`design qa` writes the status** promised by the docs: « non noté » as soon as a point stays « non vérifié »
-  (the /100 cannot be computed), otherwise « à compléter par la revue »; also in `--json` (`statut`).
+- **`design qa` writes the status** promised by the docs: « non noté » only when the delivery threshold can no
+  longer be decided (measured max + max left to the review < 85, i.e. more than 15 points « non vérifié »),
+  otherwise « à compléter par la revue » with the unverified points listed; also in `--json` (`statut`,
+  `max_atteignable`).
 - The `design doc` / `seed` tokens block lists `type.weight-display` (« Graisses display ») when the group exists.
 - `kosmos --help` lists every `design` subcommand (`doc`, `package`, `qa` were missing).
 - Tests no longer leave `kosmos-*` report folders in the system temp folder.
