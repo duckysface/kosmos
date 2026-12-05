@@ -159,12 +159,13 @@ In a few seconds, without touching your code: `.agents/` memory, Claude Code and
 
 | You're building | Recommended stack |
 |---|---|
-| Showcase site | Astro + Tailwind, Svelte or React islands |
-| Dashboard | SvelteKit or Next.js · Rust Axum + PostgreSQL |
-| Desktop app | Tauri 2 |
-| iOS / Android | SwiftUI / Jetpack Compose |
+| Showcase site | Leptos (SSR, static rendering possible) or Zola for a purely static site |
+| Dashboard | Leptos full-stack on Axum + SQLx + PostgreSQL |
+| Desktop app | Tauri 2 with a Leptos interface |
+| iOS / Android | Dioxus mobile or Tauri 2 mobile, Rust core (SwiftUI / Compose only if a native API is required) |
+| Command-line tool | Rust (clap) |
 
-Already using a framework in your mockups, or a backend like Supabase? It's kept. You can also enforce your own choices with a stack profile (`KOSMOS_STACK`). Details: `references/stacks.md`.
+Everything Kosmos has you build is Rust-first. Already using React/Svelte screens in your mockups, or a backend like Supabase? They're kept, and porting the screens to Leptos becomes a plan task. You can also enforce your own choices with a stack profile (`KOSMOS_STACK`). Details: `references/stacks.md`.
 
 ## Design: create, improve, repair
 

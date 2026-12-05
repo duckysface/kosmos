@@ -263,9 +263,9 @@ class ProjectTest(unittest.TestCase):
     def test_design_export_is_fresh_with_concrete_next_step(self):
         r = self.scan()
         self.assertEqual(r["project"]["mode"], "fresh")
-        self.assertIn("SvelteKit", r["next_step"])
+        self.assertIn("Leptos", r["next_step"])
         self.assertIn("login.html", r["next_step"])
-        self.assertIn("(auth)/login", r["next_step"])
+        self.assertIn("pages/login", r["next_step"])
 
     def test_started_project_is_existing(self):
         app = self.make_existing()
@@ -361,6 +361,66 @@ class ProjectTest(unittest.TestCase):
         self.assertIn("Argon2id", text)
         self.assertIn("POST /api/auth/login", text)
         self.assertIn("V2.2.1", text)
+
+    # ---- Rust en priorité (tâche 7)
+
+    RUST_FIRST = {
+        "vitrine": "Leptos", "dashboard": "Leptos plein-stack", "backend": "Axum + Tower + SQLx + PostgreSQL",
+        "desktop": "Tauri 2", "ios": "Dioxus mobile", "android": "Dioxus mobile", "cli": "Rust (clap)",
+    }
+
+    def test_recommended_stack_rust_first(self):
+        sys.path.insert(0, str(SKILL / "scripts"))
+        import detect_project
+        for intent, first in self.RUST_FIRST.items():
+            self.assertTrue(detect_project.STACKS[intent].startswith(first), (intent, detect_project.STACKS[intent]))
+            self.assertIn(intent, detect_project.INTENTS)
+        for intent in ("ios", "android"):                      # repli justifié, jamais le choix par défaut
+            self.assertIn("UniFFI", detect_project.STACKS[intent])
+        for banned in ("Astro", "SvelteKit", "Next.js", "Svelte/React"):
+            self.assertFalse(any(banned in s for s in detect_project.STACKS.values()), banned)
+        # de bout en bout : le dashboard du design d'exemple et le site vitrine neuf
+        data = self.scan()
+        self.assertTrue(data["recommended_stack"]["dashboard"].startswith("Leptos plein-stack"),
+                        data["recommended_stack"])
+        self.assertIn("Axum + SQLx + PostgreSQL", data["recommended_stack"]["dashboard"])
+        vitrine = self.tmp / "vitrine"
+        vitrine.mkdir()
+        (vitrine / "index.html").write_text(
+            '<html><body><section class="hero"><h1>Studio</h1></section><section class="pricing">Tarifs</section>'
+            "</body></html>", encoding="utf-8")
+        r = run([DETECT, "scan", vitrine, "--out", self.inv])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        stack = json.loads(self.inv.read_text(encoding="utf-8"))["recommended_stack"]["vitrine"]
+        self.assertTrue(stack.startswith("Leptos"), stack)
+        self.assertIn("Zola", stack)
+
+    def test_cli_intent_detected(self):
+        cli = self.tmp / "outil"
+        (cli / "src").mkdir(parents=True)
+        (cli / "Cargo.toml").write_text('[package]\nname = "outil"\n[dependencies]\nclap = "x"\n', encoding="utf-8")
+        (cli / "README.md").write_text("Outil en ligne de commande (CLI) basé sur clap.\n", encoding="utf-8")
+        (cli / "src" / "main.rs").write_text("use clap::Parser;\nfn main() {}\n", encoding="utf-8")
+        data = json.loads(run([DETECT, "scan", cli, "--out", self.inv]).returncode == 0 and
+                          self.inv.read_text(encoding="utf-8"))
+        self.assertEqual(data["intent"]["primary"], "cli")
+        self.assertTrue(data["recommended_stack"]["cli"].startswith("Rust (clap)"))
+
+    def test_existing_js_screens_kept(self):
+        app = self.tmp / "react-app"
+        (app / "src" / "pages").mkdir(parents=True)
+        (app / "package.json").write_text(json.dumps({"dependencies": {"react": "x"}}), encoding="utf-8")
+        (app / "src" / "pages" / "Dashboard.tsx").write_text(
+            "<aside className='sidebar'></aside><h1>Tableau de bord</h1><table><tr><th>Nom</th></tr></table>",
+            encoding="utf-8")
+        r = run([DETECT, "scan", app, "--out", self.inv])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        data = json.loads(self.inv.read_text(encoding="utf-8"))
+        stack = data["recommended_stack"]["dashboard"]
+        self.assertIn("react", stack)                          # les écrans existants sont gardés
+        self.assertIn("non redessinés", stack)
+        self.assertIn("Axum + SQLx + PostgreSQL", stack)       # le reste passe en Rust
+        self.assertIn("porter ces écrans vers des composants Leptos, à l'identique", stack)
 
 
 if __name__ == "__main__":

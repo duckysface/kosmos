@@ -46,14 +46,18 @@ INTENTS = {
     "ios": "Application iOS / macOS",
     "android": "Application Android",
     "backend": "API backend",
+    "cli": "Outil en ligne de commande",
 }
 STACKS = {
-    "vitrine": "Astro + Tailwind CSS + Motion/GSAP (îlots Svelte ou React) ; Rust Axum si routes dynamiques",
-    "dashboard": "SvelteKit (ou Next.js) + TanStack Query + shadcn/ui + Tailwind ; Rust Axum + SQLx + PostgreSQL",
-    "desktop": "Tauri 2 (backend Rust, UI Svelte/React) + SQLite (rusqlite/sqlx) + keyring",
-    "ios": "Swift + SwiftUI + SwiftData + Keychain ; cœur Rust partagé via UniFFI",
-    "android": "Kotlin + Jetpack Compose + Room/DataStore + Android Keystore ; cœur Rust via UniFFI",
-    "backend": "Rust Axum + Tower + SQLx + PostgreSQL + Redis/Valkey",
+    "vitrine": "Leptos (SSR, rendu statique possible) ou Zola pour un site purement statique ; Axum seulement si routes dynamiques",
+    "dashboard": "Leptos plein-stack (SSR + hydratation) sur Axum + SQLx + PostgreSQL",
+    "desktop": "Tauri 2 avec une interface Leptos (ou Dioxus desktop) + SQLite (rusqlite/sqlx) + keyring",
+    "ios": ("Dioxus mobile ou Tauri 2 mobile (interface Leptos), cœur Rust ; repli seulement si une API native est imposée : "
+            "SwiftUI avec cœur Rust via UniFFI"),
+    "android": ("Dioxus mobile ou Tauri 2 mobile (interface Leptos), cœur Rust ; repli seulement si une API native est imposée : "
+                "Jetpack Compose avec cœur Rust via UniFFI"),
+    "backend": "Axum + Tower + SQLx + PostgreSQL + Redis/Valkey",
+    "cli": "Rust (clap)",
 }
 # (motif, poids) cherchés dans les noms de fichiers et le texte des écrans
 SIGNALS = {
@@ -75,6 +79,7 @@ SIGNALS = {
                 (r"\b(360|412)\s*[x×]\s*(800|915|892)\b", 3), (r"\bfab\b|floating action|bottom-?nav", 1)],
     "backend": [(r"cargo\.toml|\baxum\b|actix", 4), (r"openapi|swagger", 4), (r"migrations?/|\.sql\b", 2),
                 (r"\b(api|endpoint|webhook)s?\b", 1)],
+    "cli": [(r"\bclap\b", 4), (r"ligne de commande|command[- ]line|\bcli\b", 3), (r"\[\[bin\]\]|fn main\(", 1)],
 }
 SIGNAL_RE = {k: [(re.compile(p, re.I), w) for p, w in v] for k, v in SIGNALS.items()}
 QUESTIONS = {
@@ -84,6 +89,7 @@ QUESTIONS = {
     "ios": "iPhone seul ou aussi iPad / macOS ? Hors-ligne nécessaire ?",
     "android": "Version Android minimale ? Application liée au même backend que le web ?",
     "backend": "Le backend sert-il plusieurs clients (web + mobile + desktop) ?",
+    "cli": "Quelles commandes et quels arguments ? Sortie lisible par un humain, par un script (JSON), ou les deux ?",
 }
 
 # --------------------------------------------------------------------------- écrans
@@ -495,17 +501,19 @@ def project_state(root):
 
 
 FIRST_STEP = {
-    "vitrine": "Initialiser Astro + Tailwind dans `site/`, convertir les tokens du design system en "
-               "`site/src/styles/tokens.css`, puis porter {screen} en `site/src/pages/index.astro`",
-    "dashboard": "Créer `web/` (SvelteKit + Tailwind) et `api/` (Rust Axum + SQLx), brancher les tokens dans "
-                 "`web/src/app.css`, puis porter {screen} en {route}",
-    "desktop": "Initialiser Tauri 2 dans `app/` (`npm create tauri-app@latest`), brancher les tokens, "
-               "puis porter {screen} dans `app/src/`",
-    "ios": "Créer le projet Xcode SwiftUI dans `ios/`, traduire les tokens en `Theme.swift`, puis porter {screen} "
-           "en première vue SwiftUI",
-    "android": "Créer le projet Jetpack Compose dans `android/`, traduire les tokens en `Theme.kt`, puis porter "
-               "{screen} en premier écran Compose",
-    "backend": "Initialiser `api/` (Rust Axum + SQLx + PostgreSQL), écrire la première migration et l'endpoint {endpoint}",
+    "vitrine": "Initialiser Leptos (rendu statique) dans `site/` (Zola si le site est purement statique), convertir les tokens "
+               "du design system en `site/style/tokens.css` (et `theme.rs` avec `design build --targets rust`), puis porter "
+               "{screen} en page Leptos",
+    "dashboard": "Créer `web/` (Leptos SSR + hydratation) et `api/` (Axum + SQLx), brancher les tokens dans "
+                 "`web/style/tokens.css`, puis porter {screen} en {route}",
+    "desktop": "Initialiser Tauri 2 dans `app/` avec une interface Leptos, brancher les tokens (`tokens.css`, `theme.rs`), "
+               "puis porter {screen} en composant Leptos dans `app/src/`",
+    "ios": "Créer le cœur Rust (`core/`) et l'application Dioxus mobile (ou Tauri 2 mobile avec interface Leptos) dans `app/`, "
+           "générer `theme.rs` avec `design build --targets rust`, puis porter {screen} en première vue",
+    "android": "Créer le cœur Rust (`core/`) et l'application Dioxus mobile (ou Tauri 2 mobile avec interface Leptos) dans "
+               "`app/`, générer `theme.rs` avec `design build --targets rust`, puis porter {screen} en premier écran",
+    "backend": "Initialiser `api/` (Axum + SQLx + PostgreSQL), écrire la première migration et l'endpoint {endpoint}",
+    "cli": "Initialiser le crate Rust (`cargo new`, clap) dans `cli/`, écrire la première commande et son test",
 }
 
 
@@ -540,16 +548,17 @@ def next_step(state, intent, frameworks, screens, contract, backend=(), first_st
         return ("Confirmer ce que tu construis (site vitrine, dashboard, desktop, iOS, Android), "
                 "puis relancer `detect_project.py scan` pour fixer la stack")
     screen = f"`{first['path']}`" if first else "le premier écran du design"
-    route = "`web/src/routes/(auth)/login`" if auth else "première route de `web/src/routes/`"
+    route = "`web/src/pages/login.rs`" if auth else "une nouvelle page de `web/src/pages/`"
     endpoint = (endpoint_for(first, contract) if first else None) or \
         (contract["endpoints"][0] if contract["endpoints"] else "GET /api/health")
-    kept = [f for f in frameworks if f in ("react", "next", "svelte", "sveltekit", "vue", "nuxt", "astro")]
+    kept = [f for f in frameworks if f in JS_SCREEN_FRAMEWORKS]
     if backend and intent["primary"] in ("dashboard", "backend"):
         return KEEP_BACKEND_STEP.format(backend=", ".join(backend), front=", ".join(kept) or "celui du design",
                                         screen=screen, endpoint=f"`{endpoint}`")
     step = first_steps[intent["primary"]].format_map(_Keep(screen=screen, route=route, endpoint=f"`{endpoint}`"))
     if kept:
-        step += f" (ou garder {', '.join(kept)} déjà utilisé par le design — à confirmer)"
+        step += (f" ; garder les écrans {', '.join(kept)} déjà faits (non redessinés) et ajouter au plan la tâche « "
+                 f"{PORT_TASK} »")
     return step
 
 
@@ -627,20 +636,34 @@ def backend_contract(screens):
     }
 
 
-VITRINE_LIGHT = ("Astro + Tailwind CSS + Motion/GSAP (site statique, déployé en CDN) — pas de backend dédié ; "
-                 "îlots Svelte/React seulement pour l'interactif")
+VITRINE_LIGHT = ("Leptos (rendu statique) ou Zola pour un site purement statique, déployé en CDN — pas de backend dédié ; "
+                 "interactivité par hydratation Leptos seulement là où elle sert")
+# écrans JS déjà faits : gardés tels quels (Kosmos ne redessine pas) ; tout le reste passe en Rust
+JS_SCREEN_FRAMEWORKS = ("react", "next", "svelte", "sveltekit", "vue", "nuxt", "astro")
+KEEP_SCREENS = {
+    "vitrine": "le reste en Rust : Zola ou Leptos pour les pages neuves, Axum seulement si vraie logique serveur",
+    "dashboard": "tout le reste en Rust : Axum + SQLx + PostgreSQL (backend, cœur)",
+    "desktop": "tout le reste en Rust : Tauri 2 (cœur et commandes)",
+}
+PORT_TASK = "porter ces écrans vers des composants Leptos, à l'identique"
 
 
 def vitrine_stack(contract, base):
     """Un site vitrine sans auth ni données n'a pas besoin d'un backend : formulaire de contact
-    en fonction serverless ou service de formulaires. Rust Axum seulement si vraie logique serveur."""
+    en fonction serverless ou service de formulaires. Axum seulement si vraie logique serveur."""
     if contract["auth"] or contract["payments"] or contract["uploads"] or contract["entities"]:
         return base
     forms = [e for e in contract["endpoints"] if e.startswith("POST /api/")]
     if not forms:
         return VITRINE_LIGHT
-    return (VITRINE_LIGHT + " ; " + ", ".join(forms[:3]) + " via fonction serverless (endpoint Astro, "
-            "Vercel/Netlify) ou service de formulaires (Formspree, Web3Forms)")
+    return (VITRINE_LIGHT + " ; " + ", ".join(forms[:3]) + " via fonction serverless (en Rust) ou service de "
+            "formulaires (Formspree, Web3Forms)")
+
+
+def keep_screens_stack(intent, kept, stack):
+    """Projet qui a déjà des écrans JS : on les garde, le reste passe en Rust, le portage devient une tâche du plan."""
+    return (f"Garder les écrans {', '.join(kept)} existants (non redessinés) ; {KEEP_SCREENS[intent]}. "
+            f"Tâche du plan : {PORT_TASK} (jamais de conversion automatique). Pile Rust visée : {stack}")
 
 
 def analyse(root):
@@ -665,9 +688,13 @@ def analyse(root):
     state = project_state(root)
     contract = backend_contract([s for s in screens if s["kind"] != "component"] or screens)
 
+    kept_js = [f for f in frameworks if f in JS_SCREEN_FRAMEWORKS]
+
     def recommend(i):
         if backend and i in ("dashboard", "backend"):
             return f"Garder {', '.join(backend)} (déjà en place) — alternative : {stacks[i]}"
+        if i in KEEP_SCREENS and i not in profile["stacks"] and kept_js:
+            return keep_screens_stack(i, kept_js, vitrine_stack(contract, stacks[i]) if i == "vitrine" else stacks[i])
         if i == "vitrine" and i not in profile["stacks"]:
             return vitrine_stack(contract, stacks[i])
         return stacks[i]

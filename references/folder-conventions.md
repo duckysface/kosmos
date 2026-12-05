@@ -81,10 +81,11 @@ apps/{web,api,admin}/   packages/{ui,shared,config,database}/   pnpm-workspace.y
 
 | Intention | Racine cible | Les maquettes deviennent |
 |---|---|---|
-| Site vitrine | `site/` (Astro) [+ `api/`] | `site/src/pages/*.astro` |
-| Dashboard | `web/` (SvelteKit/Next) + `api/` (Axum) | `web/src/routes/(auth)/…`, `(app)/…`, `(admin)/…` |
-| Desktop | `app/src/` + `app/src-tauri/` | vues de `app/src/` |
-| Mobile | `core/` (Rust UniFFI) + `ios/` + `android/` | vues SwiftUI / écrans Compose |
+| Site vitrine | `site/` (Leptos ou Zola) [+ `api/`] | pages Leptos de `site/src/` (ou `site/content/` pour Zola) |
+| Dashboard | `web/` (Leptos) + `api/` (Axum) | `web/src/pages/login.rs`, `web/src/pages/…` (routes protégées par rôle) |
+| Desktop | `app/src/` + `app/src-tauri/` | composants Leptos de `app/src/` |
+| Mobile | `core/` (Rust) + `app/` (Dioxus ou Tauri 2 mobile) ; `ios/` + `android/` seulement pour le repli natif | vues Dioxus / composants Leptos (repli : SwiftUI / Compose) |
+| Outil en ligne de commande | `cli/` (crate Rust, clap) | — |
 | Plusieurs | `apps/{site,web,desktop}/` + `api/` + `packages/ui/` | idem par app |
 
 Toujours : `prototypes/` garde les maquettes d'origine (référence visuelle) tant qu'elles ne sont pas portées ; `docs/design/screens.md` fait le lien écran → route → endpoint ; `docs/security/` reçoit les exigences et rapports d'audit.

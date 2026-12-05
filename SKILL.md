@@ -17,6 +17,7 @@ Ce fichier est le **noyau** : règles, modes, journalisation, vue d'ensemble. Le
 **Règles absolues :**
 - Le dossier source n'est JAMAIS modifié. Le résultat est construit dans un nouveau dossier cible (rollback = supprimer la cible). Les rapports ne s'écrivent jamais dans un export de design brut (voir étape 6).
 - **On réutilise le design existant.** Une page ou une démo déjà faite est adaptée à la stack et branchée au backend, jamais redessinée, **sauf parcours Améliorer ou Réparer validé par l'utilisateur et tracé en décision** (`references/design-parcours.md` § 6). Voir `references/design-reuse.md`.
+- **Rust d'abord pour tout ce que Kosmos fait construire** (web, exécutables, mobile, backend, outils en ligne de commande ; Kosmos lui-même reste en Python standard). Les écrans JS déjà faits sont gardés et le portage vers Leptos devient une tâche du plan ; un repli hors Rust s'écrit en décision avec sa raison (`references/stacks.md`).
 - **La mémoire s'écrit au fil de l'eau** : chaque étape est notée avant (EN COURS) et après (résultat), jamais en fin de session.
 
 Scripts (Python 3.9+, stdlib uniquement) dans `scripts/` à côté de ce fichier. Sur Windows, utiliser `python` ; ailleurs `python3`. Noté `$SKILL` ci-dessous = dossier qui contient ce `SKILL.md` (ex. `~/.claude/skills/kosmos`). Installé via npm : `kosmos path` l'affiche. Les mêmes outils existent en raccourci : `kosmos scan|skills|inventory|foundations|security|requirements …`.
@@ -45,7 +46,7 @@ Une étape non faite en mode rapide est quand même tracée (`journal --step N -
 
 Le parcours se confirme à l'étape 0 ; tableaux détaillés et exception « redessiner » : `references/design-parcours.md`. Les parcours n'ajoutent que des sous-étapes lettrées (1c, 5b, 6c), jamais d'étape numérotée.
 
-Après une retouche de `design-system/tokens.json` : `kosmos design build <cible>/design-system/tokens.json --split --out <cible>/design-system` (les fichiers retouchés à la main sont gardés et signalés). À l'étape 9 : `kosmos design doc <cible> --write` régénère le bloc des valeurs de `DESIGN.md`. `design audit` et `design qa` n'écrivent dans un dossier que s'il est déjà un projet Kosmos (`.agents/`, `DESIGN.md` ou `docs/design/`).
+Pour les interfaces natives ou Rust : `kosmos design build <tokens.json> --out <dossier> --targets rust` écrit `theme.rs` (constantes de couleurs, tailles, espaces, rayons, durées). Après une retouche de `design-system/tokens.json` : `kosmos design build <cible>/design-system/tokens.json --split --out <cible>/design-system` (les fichiers retouchés à la main sont gardés et signalés). À l'étape 9 : `kosmos design doc <cible> --write` régénère le bloc des valeurs de `DESIGN.md`. `design audit` et `design qa` n'écrivent dans un dossier que s'il est déjà un projet Kosmos (`.agents/`, `DESIGN.md` ou `docs/design/`).
 
 ## Mémoire en direct : 2 appels par étape
 

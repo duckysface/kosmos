@@ -3,7 +3,7 @@
 
     python scripts/design_audit.py audit <dossier> [--tokens f.json] [--out f.md] [--json] [--strict] [--write]
     python scripts/design_audit.py tokens <dossier> [--out f.json] [--write]
-    python scripts/design_audit.py build <tokens.json> --out <dossier> [--targets css,tailwind,swift,kotlin] [--split]
+    python scripts/design_audit.py build <tokens.json> --out <dossier> [--targets css,tailwind,swift,kotlin,rust] [--split]
     python scripts/design_audit.py doc <projet> [--tokens f.json] [--write]
     python scripts/design_audit.py seed --famille a|b|c|d --name NOM --out <dossier>
     python scripts/design_audit.py qa <dossier> [--tokens f.json] [--out f.md] [--json] [--write]
@@ -31,7 +31,7 @@ from design_check import (BLOCK, LOADER, MARKUP_EXT, MAX_UI_WEIGHTS, RULES, WARN
                           JS_EXT, _files as _check_files, _interactive, _style_only, check_all,
                           motion_var_report, pair_report)
 from design_color import luminance, parse_color, to_oklab  # noqa: E402
-from design_dtcg import (_css_name, build_css, build_kotlin, build_swift, build_tailwind,  # noqa: E402
+from design_dtcg import (_css_name, build_css, build_kotlin, build_rust, build_swift, build_tailwind,  # noqa: E402
                          contrast_matrix, leaves, load, resolve_value, validate)
 from design_tokens import (SKIP_DIRS, STYLE_EXT, _is_token_file, _read, _style_files, cluster_colors,  # noqa: E402
                            _VAR_USE as _VAR_CALL, duration_ms, expand_vars, px_of, scan_styles, to_dtcg)
@@ -43,7 +43,7 @@ SKILL = HERE.parent
 TEMPLATES = SKILL / "templates" / "design"
 OK = "✅"
 MEMORY_LINE_RE = re.compile(r"^- Design audité le .*$", re.M)
-TARGETS = ("css", "tailwind", "swift", "kotlin")
+TARGETS = ("css", "tailwind", "swift", "kotlin", "rust")
 CSS_PARTS = ("colors", "typography", "spacing", "effects", "motion", "breakpoints")
 # Première ligne de chaque tokens/*.css écrit par seed ou build --split : sans elle, le fichier est tenu pour
 # retouché à la main et n'est jamais écrasé.
@@ -356,7 +356,8 @@ def cmd_build(args):
         return 2
     out = Path(args.out)
     makers = {"css": ("tokens.css", build_css), "tailwind": ("theme.css", build_tailwind),
-              "swift": ("Theme.swift", build_swift), "kotlin": ("Theme.kt", build_kotlin)}
+              "swift": ("Theme.swift", build_swift), "kotlin": ("Theme.kt", build_kotlin),
+              "rust": ("theme.rs", build_rust)}
     kept = []
     for t in targets:
         if t == "css" and args.split:
@@ -1366,7 +1367,7 @@ def parser():
     t.add_argument("--out", metavar="FICHIER", help="défaut : <dossier>/docs/design/tokens-extraits.json")
     t.add_argument("--write", action="store_true", help="écrire dans un export brut sans --out")
     t.set_defaults(fn=cmd_tokens)
-    b = sub.add_parser("build", help="génère tokens.css, theme.css, Theme.swift, Theme.kt depuis un tokens.json")
+    b = sub.add_parser("build", help="génère tokens.css, theme.css, Theme.swift, Theme.kt, theme.rs depuis un tokens.json")
     b.add_argument("tokens")
     b.add_argument("--out", required=True, metavar="DOSSIER")
     b.add_argument("--targets", default=None, help="liste parmi : " + ", ".join(TARGETS)

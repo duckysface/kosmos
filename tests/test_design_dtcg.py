@@ -4,15 +4,18 @@
     python tests/test_design_dtcg.py
 """
 import copy
+import re
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 
-from design_dtcg import (build_css, build_kotlin, build_swift, build_tailwind,  # noqa: E402
-                         contrast_matrix, load, validate)
+from design_dtcg import (build_css, build_kotlin, build_rust, build_swift, build_tailwind,  # noqa: E402
+                         contrast_matrix, leaves, load, validate)
 
 PRESETS = ROOT / "templates" / "design" / "presets"
 
@@ -262,6 +265,47 @@ class TestDesignDtcg(unittest.TestCase):
                  if not k.startswith("$") and str(v["$value"]).endswith("px")]
         self.assertEqual(min(fixed), 12)
         self.assertEqual(d["breakpoint"]["mobile"]["$value"], "768px")
+
+    # --- Rust : theme.rs -----------------------------------------------------------------------------------------
+
+    def test_build_rust_target(self):
+        for f in "abcd":
+            t = preset(f)
+            rs = build_rust(t)
+            consts = re.findall(r"^pub const ([A-Z][A-Z0-9_]*): ([^=]+?) = ", rs, re.M)
+            names = [n for n, _ in consts]
+            self.assertEqual(len(names), len(set(names)), "noms uniques " + f)
+            self.assertEqual(len(consts), len(re.findall(r"^pub const ", rs, re.M)), "tout en SCREAMING_SNAKE_CASE")
+            types = dict(consts)
+            for path, node in leaves(t):
+                if path[0] == "role" and node["$type"] == "color":
+                    self.assertEqual(types.get("_".join(p.replace("-", "_") for p in path[1:]).upper()), "Rgba", path)
+                elif path[0] in ("type", "space", "radius") and node["$type"] == "dimension" \
+                        and str(node["$value"]).endswith("px"):
+                    self.assertEqual(types.get("_".join(p.replace("-", "_").replace(".", "_") for p in path).upper()),
+                                     "f32", path)
+                elif path[0] == "motion" and node["$type"] == "duration":
+                    self.assertEqual(types.get("_".join(p.replace("-", "_") for p in path).upper() + "_MS"), "u32", path)
+            self.assertIn("SURFACE_PAGE", names)
+            self.assertIn("SPACE_8", names)
+            self.assertIn("RADIUS_CARD", names)
+            self.assertIn("MOTION_DUR_1_MS", names)
+            self.assertEqual(validate(t), [])                  # générer ne change rien aux jetons
+        self.assertIn("pub const SPACE_8: f32 = 8.0;", build_rust(preset("a")))
+        self.assertIn("pub const MOTION_DUR_1_MS: u32 = 120;", build_rust(preset("a")))
+
+    def test_build_rust_compiles(self):
+        import shutil
+        rustc = shutil.which("rustc")
+        if not rustc:
+            self.skipTest("rustc absent : compilation non vérifiée")
+        with tempfile.TemporaryDirectory() as d:
+            for f in "abcd":
+                src = Path(d) / ("theme_%s.rs" % f)
+                src.write_text(build_rust(preset(f)), encoding="utf-8")
+                r = subprocess.run([rustc, "--crate-type", "lib", "--edition", "2021", "--out-dir", d, str(src)],
+                                   capture_output=True, text=True, timeout=120)
+                self.assertEqual(r.returncode, 0, r.stderr)
 
 
 if __name__ == "__main__":

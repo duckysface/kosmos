@@ -219,8 +219,13 @@ class TestDesignAudit(unittest.TestCase):
         out = self.tmp / "built"
         r = run(["build", PRESET_B, "--out", out])
         self.assertEqual(r.returncode, 0, r.stderr)
-        for n in ("tokens.css", "theme.css", "Theme.swift", "Theme.kt"):
+        for n in ("tokens.css", "theme.css", "Theme.swift", "Theme.kt", "theme.rs"):
             self.assertTrue((out / n).is_file(), n)
+        self.assertIn("pub const SURFACE_PAGE: Rgba", (out / "theme.rs").read_text(encoding="utf-8"))
+        rust = self.tmp / "built-rust"
+        r = run(["build", PRESET_B, "--out", rust, "--targets", "rust"])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual([p.name for p in rust.iterdir()], ["theme.rs"])
         self.assertIn("Color(0xFF", (out / "Theme.kt").read_text(encoding="utf-8"))
         only = self.tmp / "built-css"
         run(["build", PRESET_B, "--out", only, "--targets", "css"])

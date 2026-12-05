@@ -532,5 +532,41 @@ def build_kotlin(tokens, package="design"):
     return "\n".join(lines + ["}", ""])
 
 
+# --- Rust ---------------------------------------------------------------------------------------------------
+
+def _rust_name(path):
+    """Chemin -> constante en SCREAMING_SNAKE_CASE (`role.text.muted` -> TEXT_MUTED, `space.8` -> SPACE_8)."""
+    path = path[1:] if path[0] == "role" else path
+    return "_".join(p for seg in path for p in re.split(r"[-.]", seg) if p).upper()
+
+
+def _rust_float(x):
+    return repr(round(float(x), 4))
+
+
+def build_rust(tokens):
+    """theme.rs : constantes (couleurs de rôle, tailles, espaces, rayons, seuils, durées) pour Leptos, Dioxus, egui ou Slint.
+    Couleurs : struct `Rgba` (octets 0-255). Les ombres, bordures et familles de police restent dans tokens/*.css."""
+    lines = ["// kosmos:tokens — fichier généré par `design build --targets rust` : ne pas modifier à la main.",
+             "// Les composants Leptos utilisent les variables CSS de tokens/*.css ; ce module sert aux interfaces natives",
+             "// (Dioxus, egui, Slint) et aux calculs. Tailles en pixels (f32), durées en millisecondes (u32).",
+             "#![allow(dead_code)]", "",
+             "#[derive(Clone, Copy, Debug, PartialEq, Eq)]",
+             "pub struct Rgba {", "    pub r: u8,", "    pub g: u8,", "    pub b: u8,", "    pub a: u8,", "}", "",
+             "impl Rgba {", "    pub const fn new(r: u8, g: u8, b: u8, a: u8) -> Self {", "        Self { r, g, b, a }",
+             "    }", "}", ""]
+    for path, node in leaves(tokens):
+        name = _rust_name(path)
+        if path[0] == "role" and node["$type"] == "color":
+            r, g, b, a = _rgba(tokens, node)
+            lines.append("pub const %s: Rgba = Rgba::new(%d, %d, %d, %d);"
+                         % (name, round(r), round(g), round(b), round(a * 255)))
+        elif path[0] in ("type", "size", "space", "radius", "breakpoint") and _numeric(tokens, node) is not None:
+            lines.append("pub const %s: f32 = %s;" % (name, _rust_float(_numeric(tokens, node))))
+        elif path[0] == "motion" and node["$type"] == "duration" and _durations_ms(node) is not None:
+            lines.append("pub const %s_MS: u32 = %d;" % (name, round(_durations_ms(node))))
+    return "\n".join(lines + [""])
+
+
 def _num_clean(x):
     return str(int(x)) if float(x).is_integer() else repr(round(x, 4))

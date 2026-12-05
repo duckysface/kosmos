@@ -96,6 +96,16 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **Rust first for everything Kosmos has projects build.** Default stacks are now Rust: Leptos (SSR, static
+  rendering possible) or Zola for a showcase site, Leptos full-stack on Axum + SQLx + PostgreSQL for a dashboard,
+  Axum + Tower + SQLx for a backend, Tauri 2 with a Leptos interface for desktop, Dioxus mobile or Tauri 2 mobile
+  for iOS / Android (SwiftUI / Compose via UniFFI only if a native API is required), and a new `cli` intent (clap).
+  Existing React/Svelte/Vue screens are kept as they are, the backend and core go to Rust, and « port these
+  screens to Leptos, identically » is proposed as a plan task, never converted automatically. New target
+  `design build --targets rust` writes `theme.rs` (colour, size, spacing, radius, breakpoint and duration
+  constants in `SCREAMING_SNAKE_CASE`; colours as a small `Rgba` struct). `references/stacks.md` gains « Pourquoi
+  Rust » and the Rust security equivalents. Kosmos itself stays Python stdlib. No crate version is written
+  anywhere: current version checked at install time + `cargo audit`.
 - **`scan` suggests the design path from an audit.** When a design exists, `check_all` runs: at least one
   accessibility ❌ → `reparer`, else at least 3 slop findings → `ameliorer`, else `organiser`. The new
   `design.parcours_raison` gives the counts (« 2 ❌ d'accessibilité ») or « audit impossible ».

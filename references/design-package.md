@@ -43,6 +43,8 @@ design-system/
 └─ thumbnail.html            vignette 1280×854, capture vérifiée (pas de rectangle vide)
 ```
 
+**Stack Rust** (le défaut de Kosmos, voir `stacks.md`) : la règle « 1 composant = 3 fichiers » (`.jsx`, `.d.ts`, `.prompt.md`) devient **`X.rs` (composant Leptos) + `X.prompt.md`** : les props sont typées par le langage lui-même, le `.d.ts` n'a plus de raison d'être. Le composant lit les variables CSS de `tokens/*.css` ; `theme.rs` (`design build --targets rust`) ne sert qu'aux interfaces natives et aux calculs. Le format JSX reste pour un projet JS existant. Limite : `design package` (index, lint d'adhérence, manifeste) ne lit que le format JSX ; sur des composants `.rs` ces contrôles ne sont pas faits, et le rapport les marque « non vérifié ».
+
 Les écrans générés n'ont qu'une place : `design-system/ui_kits/<plateforme>/`. Un `ui_kits/` trouvé dans un export brut est autre chose (des maquettes) : la règle de rangement le déplace dans `prototypes/` (`classification-rules.md`).
 
 `@media` ne lit pas les variables CSS : écrire la valeur du point de rupture en dur, avec un commentaire qui nomme le token (`@media (max-width: 768px) { /* --bp-mobile */ … }`).

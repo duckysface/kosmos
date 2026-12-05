@@ -159,12 +159,13 @@ En quelques secondes, sans toucher à ton code : mémoire `.agents/`, hooks Clau
 
 | Tu construis | Stack conseillée |
 |---|---|
-| Site vitrine | Astro + Tailwind, îlots Svelte ou React |
-| Dashboard | SvelteKit ou Next.js · Rust Axum + PostgreSQL |
-| App desktop | Tauri 2 |
-| iOS / Android | SwiftUI / Jetpack Compose |
+| Site vitrine | Leptos (SSR, rendu statique possible) ou Zola pour un site purement statique |
+| Dashboard | Leptos plein-stack sur Axum + SQLx + PostgreSQL |
+| App desktop | Tauri 2 avec une interface Leptos |
+| iOS / Android | Dioxus mobile ou Tauri 2 mobile, cœur Rust (SwiftUI / Compose seulement si une API native est imposée) |
+| Outil en ligne de commande | Rust (clap) |
 
-Tes maquettes utilisent déjà un framework, ou un backend comme Supabase ? Il est gardé. Tu peux aussi imposer tes propres choix avec un profil de stack (`KOSMOS_STACK`). Détails : `references/stacks.md`.
+Tout ce que Kosmos te fait construire est en Rust d'abord. Tes maquettes ont déjà des écrans React ou Svelte, ou un backend comme Supabase ? Ils sont gardés, et porter les écrans vers Leptos devient une tâche du plan. Tu peux aussi imposer tes propres choix avec un profil de stack (`KOSMOS_STACK`). Détails : `references/stacks.md`.
 
 ## Design : créer, améliorer, réparer
 
