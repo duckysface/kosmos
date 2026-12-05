@@ -106,6 +106,9 @@ All notable changes to this project are documented here. The format follows
   constants in `SCREAMING_SNAKE_CASE`; colours as a small `Rgba` struct). `references/stacks.md` gains « Pourquoi
   Rust » and the Rust security equivalents. Kosmos itself stays Python stdlib. No crate version is written
   anywhere: current version checked at install time + `cargo audit`.
+  `design package` lists `.rs` components and says « composants .rs : index, lint et manifeste non vérifiés »; a
+  Rust-only folder no longer plans `components/index.js` or the JSX lint config. `theme.rs` constant names stay
+  unique when two tokens would map to the same name (the later one gets its full path, then a number).
 - **`scan` suggests the design path from an audit.** When a design exists, `check_all` runs: at least one
   accessibility ❌ → `reparer`, else at least 3 slop findings → `ameliorer`, else `organiser`. The new
   `design.parcours_raison` gives the counts (« 2 ❌ d'accessibilité ») or « audit impossible ».

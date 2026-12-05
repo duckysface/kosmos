@@ -203,6 +203,27 @@ class TestDesignPackage(unittest.TestCase):
         self.assertIn("export de design", r.stderr)
         self.assertFalse((raw / "manifest.json").exists())
 
+    def test_rust_only_components_not_verified_and_no_js_files(self):
+        ds = self.tmp / "ds-rust"
+        write(ds / "components" / "actions" / "Button.rs", "// composant Leptos"+chr(10))
+        write(ds / "components" / "actions" / "Button.prompt.md", "# Button"+chr(10))
+        r = run(["package", ds, "--tokens", PRESET_A_FILE])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("composants .rs : index, lint et manifeste non vérifiés", r.stdout)
+        self.assertIn("Button.rs", r.stdout)
+        planned = r.stdout.split("À écrire avec --write :")[1]
+        self.assertNotIn("index.js", planned)
+        self.assertNotIn("oxlintrc", planned)
+        r = run(["package", ds, "--tokens", PRESET_A_FILE, "--write"])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertFalse((ds / "components" / "index.js").exists())
+        self.assertFalse((ds / "adherence.oxlintrc.json").exists())
+        self.assertTrue((ds / "manifest.json").is_file())
+
+    def test_jsx_package_has_no_rust_warning(self):
+        r = run(["package", self.ds, "--tokens", PRESET_A_FILE])
+        self.assertNotIn("composants .rs", r.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

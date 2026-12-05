@@ -294,6 +294,16 @@ class TestDesignDtcg(unittest.TestCase):
         self.assertIn("pub const SPACE_8: f32 = 8.0;", build_rust(preset("a")))
         self.assertIn("pub const MOTION_DUR_1_MS: u32 = 120;", build_rust(preset("a")))
 
+    def test_build_rust_names_stay_unique_on_collision(self):
+        t = copy.deepcopy(preset("a"))
+        t["role"]["space"] = {"8": {"$type": "color", "$value": "#ffffff"}}   # ROLE space.8 et space.8 -> SPACE_8
+        rs = build_rust(t)
+        names = re.findall(r"^pub const ([A-Z][A-Z0-9_]*):", rs, re.M)
+        self.assertEqual(len(names), len(set(names)), [n for n in names if names.count(n) > 1])
+        self.assertIn("SPACE_8", names)
+        self.assertIn("SPACE_8_2", names)
+        self.assertIn("pub const SPACE_8: Rgba", rs)
+
     def test_build_rust_compiles(self):
         import shutil
         rustc = shutil.which("rustc")

@@ -141,6 +141,12 @@ def components(ds):
     return sorted(out, key=lambda c: (c["group"], c["component"]))
 
 
+def rust_components(ds):
+    """Composants Leptos (`components/**/*.rs`) : listés, jamais mesurés (index, lint et manifeste ne lisent que le JSX)."""
+    ds = Path(ds)
+    return [_rel(ds, p) for p in _files(ds, (".rs",)) if p.relative_to(ds).parts[0] == "components"]
+
+
 def _source_file(c):
     stem = c["dts"].name[:-len(".d.ts")]
     for ext in (".jsx", ".tsx", ".js"):

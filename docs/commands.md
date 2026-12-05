@@ -34,16 +34,16 @@ Measurable part of the Create / Improve / Repair paths (`references/design-parco
 |---|---|---|
 | `design audit <folder>` | `--tokens f.json` (adds the contrast matrix), `--out f.md`, `--json`, `--strict` (exit 1 on any ❌), `--write` | `<folder>/docs/design/audit.md` |
 | `design tokens <folder>` | `--out f.json`, `--write` | `<folder>/docs/design/tokens-extraits.json` |
-| `design build <tokens.json>` | `--out <dir>` (required), `--targets css,tailwind,swift,kotlin` | `tokens.css`, `theme.css`, `Theme.swift`, `Theme.kt` in `<dir>` |
+| `design build <tokens.json>` | `--out <dir>` (required), `--targets css,tailwind,swift,kotlin,rust` | `tokens.css`, `theme.css`, `Theme.swift`, `Theme.kt`, `theme.rs` in `<dir>` |
 | `design seed` | `--famille a\|b\|c\|d`, `--name <Name>`, `--out <dir>` (all required) | `design-system/`, `DESIGN.md`, `docs/design/brand.md` |
-| `design package <design-system dir>` | `--tokens f.json`, `--namespace <name>`, `--strict` (exit 1 on any finding), `--write` | `components/index.js`, `manifest.json`, `adherence.oxlintrc.json` (only with `--write`) |
+| `design package <design-system dir>` | `--tokens f.json`, `--namespace <name>`, `--strict` (exit 1 on any finding), `--write` | `components/index.js`, `manifest.json`, `adherence.oxlintrc.json` (only with `--write`; a folder with only `.rs` components gets just `manifest.json`, and the report says « non vérifié ») |
 | `design qa <folder>` | `--tokens f.json`, `--out f.md`, `--json` (prints the score, writes nothing), `--write` | `<folder>/docs/design/qa.md` |
 
 ```sh
 kosmos design seed --famille a --name Acme --out ./seed
 kosmos design audit ./my-project --tokens ./seed/design-system/tokens.json --strict
 kosmos design tokens ./my-project --out tokens-extraits.json
-kosmos design build ./seed/design-system/tokens.json --out ./build --targets css,tailwind,swift,kotlin
+kosmos design build ./seed/design-system/tokens.json --out ./build --targets css,tailwind,swift,kotlin,rust
 kosmos design package ./seed/design-system            # preview: nothing written
 kosmos design package ./seed/design-system --write
 kosmos design qa ./my-project --json

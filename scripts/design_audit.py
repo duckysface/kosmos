@@ -36,6 +36,7 @@ from design_dtcg import (_css_name, build_css, build_kotlin, build_rust, build_s
 from design_tokens import (SKIP_DIRS, STYLE_EXT, _is_token_file, _read, _style_files, cluster_colors,  # noqa: E402
                            _VAR_USE as _VAR_CALL, duration_ms, expand_vars, px_of, scan_styles, to_dtcg)
 from design_package import (build_index, build_lint, build_manifest, check_doc, contrast_error,  # noqa: E402
+                            components as _components, rust_components,  # noqa: E402
                             render_report)  # noqa: E402
 from foundations import guard_source, looks_like_design_export  # noqa: E402
 
@@ -670,11 +671,17 @@ def cmd_package(args):
     manifest = build_manifest(ds, tokens, args.namespace)
     findings = check_doc(ds, tokens, manifest["namespace"])
     lint = build_lint(ds, tokens)
-    outputs = {"components/index.js": build_index(ds),
-               "manifest.json": json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
-               "adherence.oxlintrc.json": json.dumps(lint, ensure_ascii=False, indent=2) + "\n"}
+    rust = rust_components(ds)
+    rust_only = bool(rust) and not _components(ds)         # pas de .d.ts : index.js et lint JSX n'ont rien à décrire
+    outputs = {"manifest.json": json.dumps(manifest, ensure_ascii=False, indent=2) + "\n"}
+    if not rust_only:
+        outputs = {"components/index.js": build_index(ds), **outputs,
+                   "adherence.oxlintrc.json": json.dumps(lint, ensure_ascii=False, indent=2) + "\n"}
     reason = contrast_error(tokens)
     warnings = [f"matrice de contraste non calculée (contrast: [] dans le manifest) : {reason}"] if reason else []
+    if rust:
+        warnings.append("composants .rs : index, lint et manifeste non vérifiés (%d fichier(s) : %s%s)"
+                        % (len(rust), ", ".join(rust[:5]), ", …" if len(rust) > 5 else ""))
     print(render_report(ds, manifest, findings, list(outputs), warnings))
     if args.write:
         for rel, text in outputs.items():

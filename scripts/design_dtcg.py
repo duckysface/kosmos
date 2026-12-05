@@ -555,16 +555,30 @@ def build_rust(tokens):
              "pub struct Rgba {", "    pub r: u8,", "    pub g: u8,", "    pub b: u8,", "    pub a: u8,", "}", "",
              "impl Rgba {", "    pub const fn new(r: u8, g: u8, b: u8, a: u8) -> Self {", "        Self { r, g, b, a }",
              "    }", "}", ""]
+    taken = set()
+
+    def const(path, suffix=""):
+        """Nom unique : le plus court d'abord ; sur collision, chemin complet (avec « role »), puis numéro."""
+        full = "_".join(p for seg in path for p in re.split(r"[-.]", seg) if p).upper() + suffix
+        for cand in (_rust_name(path) + suffix, full):
+            if cand not in taken:
+                taken.add(cand)
+                return cand
+        n = 2
+        while "%s_%d" % (full, n) in taken:
+            n += 1
+        taken.add("%s_%d" % (full, n))
+        return "%s_%d" % (full, n)
+
     for path, node in leaves(tokens):
-        name = _rust_name(path)
         if path[0] == "role" and node["$type"] == "color":
             r, g, b, a = _rgba(tokens, node)
             lines.append("pub const %s: Rgba = Rgba::new(%d, %d, %d, %d);"
-                         % (name, round(r), round(g), round(b), round(a * 255)))
+                         % (const(path), round(r), round(g), round(b), round(a * 255)))
         elif path[0] in ("type", "size", "space", "radius", "breakpoint") and _numeric(tokens, node) is not None:
-            lines.append("pub const %s: f32 = %s;" % (name, _rust_float(_numeric(tokens, node))))
+            lines.append("pub const %s: f32 = %s;" % (const(path), _rust_float(_numeric(tokens, node))))
         elif path[0] == "motion" and node["$type"] == "duration" and _durations_ms(node) is not None:
-            lines.append("pub const %s_MS: u32 = %d;" % (name, round(_durations_ms(node))))
+            lines.append("pub const %s: u32 = %d;" % (const(path, "_MS"), round(_durations_ms(node))))
     return "\n".join(lines + [""])
 
 
