@@ -269,12 +269,12 @@ class CompanionsTest(unittest.TestCase):
 
     def test_write_failures_leave_nothing(self):
         kit = self.load_kit()
-        real_write, real_rename = Path.write_bytes, Path.rename
+        real_write, real_rename = kit.SAFE_IO.safe_write_bytes, Path.rename
 
-        def bad_write(path, data):
-            if ".agents" in path.parts:
+        def bad_write(root, path, data):
+            if ".agents" in Path(path).parts:
                 raise OSError("disque plein (simulé)")
-            return real_write(path, data)
+            return real_write(root, path, data)
 
         def bad_rename(path, dest):
             if ".agents" in Path(dest).parts and not Path(dest).name.startswith("."):
@@ -282,7 +282,8 @@ class CompanionsTest(unittest.TestCase):
             return real_rename(path, dest)
 
         env = {k: self.env[k] for k in ("DESIGN_TO_DEV_KIT_BASE", "DESIGN_TO_DEV_KIT_CATALOG", "KOSMOS_KIT_TEST")}
-        for patch in (mock.patch.object(Path, "write_bytes", bad_write), mock.patch.object(Path, "rename", bad_rename)):
+        for patch in (mock.patch.object(kit.SAFE_IO, "safe_write_bytes", bad_write),
+                      mock.patch.object(Path, "rename", bad_rename)):
             with mock.patch.dict(os.environ, env), patch:
                 catalog = kit.load_catalog()
                 _, results = kit.install(self.root, catalog, kit.select(catalog, self.root, only=["brainstorming"]))
@@ -359,6 +360,50 @@ class CompanionsTest(unittest.TestCase):
         self.assertIn("SUPERPOWERS_DISABLE_TELEMETRY=1", r.stdout)
         self.assertFalse((self.root / ".claude" / "settings.json").exists())
         self.assertFalse(self.cfg.exists())
+
+
+def junction(link, target):
+    from test_security_pq import junction as make
+    return make(link, target)
+
+
+class InstallThroughLinkTest(unittest.TestCase):
+    """`security-kit install` n'écrit jamais à travers une jonction (skills, mémoire) : refus, rien dehors."""
+    setUp, serve, run_py = CompanionsTest.setUp, CompanionsTest.serve, CompanionsTest.run_py
+
+    def install(self):
+        return self.run_py(KIT, "install", self.root, "--only", "brainstorming,security-audit", "--yes", "--json")
+
+    def outside(self):
+        out = self.tmp / "dehors"
+        out.mkdir()
+        return out
+
+    def test_junction_at_claude_skills_refused(self):
+        out = self.outside()
+        if not junction(self.root / ".claude" / "skills", out):
+            self.skipTest("jonction indisponible")
+        r = self.install()
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("écriture refusée", r.stdout + r.stderr)
+        self.assertIn(".claude/skills", r.stdout + r.stderr)
+        self.assertEqual(list(out.rglob("*")), [])
+        self.assertFalse((self.root / ".claude" / "security-kit.lock.json").exists())
+        self.assertFalse((self.root / ".agents" / "skills").exists())
+
+    def test_junction_at_agents_memory_refused(self):
+        out = self.outside()
+        write(out, "decisions.md", "# Décisions\n")
+        if not junction(self.root / ".agents" / "memory", out):
+            self.skipTest("jonction indisponible")
+        r = self.install()
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("écriture refusée", r.stdout + r.stderr)
+        self.assertIn(".agents/memory", r.stdout + r.stderr)
+        self.assertEqual([x.name for x in out.iterdir()], ["decisions.md"])
+        self.assertEqual((out / "decisions.md").read_text(encoding="utf-8"), "# Décisions\n")
+        self.assertFalse((self.root / ".claude" / "skills").exists())       # rien d'installé à moitié
+        self.assertFalse((self.root / ".claude" / "security-kit.lock.json").exists())
 
 
 if __name__ == "__main__":

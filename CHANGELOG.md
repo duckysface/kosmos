@@ -105,6 +105,17 @@ every project Kosmos prepares, so these fixes protect generated projects too.
 - Companion install: when one skill of a companion is refused, the output now says which skills were installed
   and which were refused (partial set; each skill stays all-or-nothing). The `migrate-pq` hint of `foundations`
   uses the path as typed (`.` from inside the project).
+- **No write through a link, in every default writer.** The safe writer of `migrate-pq` moved to one shared module
+  (`scripts/safe_io.py`) now used by `foundations`, `security-kit install`, `design` (audit, qa, tokens, doc,
+  package, build, seed, memory line) and `scaffold_memory`: a file or folder on the way that is a symbolic link or
+  a Windows junction is refused (clear message naming the path, exit code 2, nothing written outside the project),
+  and missing folders are created one at a time, never through a link. `security-kit install` and
+  `scaffold_memory` check every path they will write before writing anything, so a refusal never leaves a half
+  install behind.
+- **A Kosmos copy inside the project no longer vouches for itself.** When the running Kosmos is the project's own
+  copy (`.claude/skills/kosmos/` or `.agents/skills/kosmos/`), none of its files are trusted as the reference:
+  they are all scanned, and `foundations` says so in one line. A file absent from the reference copy is never
+  trusted.
 
 ### Fixed
 

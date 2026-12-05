@@ -17,6 +17,7 @@ Codes de sortie : 0 ok · 1 échec en mode --strict · 2 erreur d'usage ou jeton
 import argparse
 import datetime
 import json
+import os
 import re
 import sys
 import tempfile
@@ -39,6 +40,7 @@ from design_package import (build_index, build_lint, build_manifest, check_doc, 
                             components as _components, rust_components,  # noqa: E402
                             render_report)  # noqa: E402
 from foundations import guard_source, looks_like_design_export  # noqa: E402
+import safe_io  # noqa: E402  (écriture sûre : jamais à travers un lien ou une jonction)
 
 SKILL = HERE.parent
 TEMPLATES = SKILL / "templates" / "design"
@@ -71,9 +73,13 @@ def today():
     return datetime.date.today().isoformat()
 
 
-def _write(path, text):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8", newline="\n")
+def _write(path, text, root):
+    """Écrit `text` (fins de ligne gardées). Sous `root` (projet audité, dossier de sortie choisi) : jamais à travers
+    un lien ou une jonction, le fichier comme ses dossiers ; refus par safe_io.UnsafeWrite, rien n'est écrit."""
+    root = Path(os.path.abspath(root))
+    if not root.exists():
+        root.mkdir(parents=True, exist_ok=True)
+    safe_io.write_in(root, path, text)
 
 
 def _root(target):
@@ -230,7 +236,7 @@ def update_memory(root, date, counts):
         text = MEMORY_LINE_RE.sub(lambda _m: line, text, count=1)
     else:
         text = text.rstrip("\n") + "\n" + line + "\n"
-    _write(index, text)
+    _write(index, text, root)
     return True
 
 
@@ -264,7 +270,11 @@ def cmd_audit(args):
     date = today()
     motion = motion_var_report(root, scan.get("vars_defined", {}))["unresolved"]
     text, counts = render_audit(root, findings, scan, tokens, date, files, pairs, motion)
-    _write(dest, text)
+    if warn is None and _inside(dest, root):    # mémoire mise à jour ensuite : refus avant d'écrire le rapport
+        bad = safe_io.first_unsafe(root, [".agents/memory/MEMORY.md"])
+        if bad:
+            raise safe_io.refused(root / bad)
+    _write(dest, text, root)
     # La mémoire du dossier audité n'est touchée que si le rapport y est écrit (jamais quand --out sort de la
     # source, ni quand l'écriture a été détournée : export brut ou dossier hors projet Kosmos).
     memory = update_memory(root, date, counts) if warn is None and _inside(dest, root) else False
@@ -286,7 +296,7 @@ def cmd_tokens(args):
     root = _root(args.dossier)
     dest = _guarded(root, args.out, "docs/design/tokens-extraits.json", args.write)
     scan = scan_styles(root)
-    _write(dest, json.dumps(to_dtcg(scan), ensure_ascii=False, indent=2) + "\n")
+    _write(dest, json.dumps(to_dtcg(scan), ensure_ascii=False, indent=2) + "\n", root)
     groups = cluster_colors(scan.get("colors", []))
     print(f"{len(scan.get('colors', []))} couleur(s), {len(groups)} groupe(s) proche(s), "
           f"couverture par tokens {round(scan['coverage']['colors'] * 100)} %")
@@ -322,16 +332,16 @@ def write_split(tokens, ds):
         if path.exists():
             first = path.read_text(encoding="utf-8", errors="replace").split("\n", 1)[0].rstrip("\r")
             if first in LEGACY_MARKS.get(path.name, LEGACY_MARKS["*"]):
-                _write(path, text)
+                _write(path, text, ds)
                 upgraded.append(path)
                 continue
             if first != GENERATED_MARK:
                 kept.append(path)
                 continue
-        _write(path, text)
+        _write(path, text, ds)
         written.append(path)
     if not (ds / "styles.css").exists():
-        _write(ds / "styles.css", STYLES_CSS)
+        _write(ds / "styles.css", STYLES_CSS, ds)
         written.append(ds / "styles.css")
     return written, kept, upgraded
 
@@ -369,7 +379,7 @@ def cmd_build(args):
                 print(f"→ {path} (mis à jour : ancien en-tête 3.0.0)")
             continue
         name, fn = makers[t]
-        _write(out / name, fn(tokens))
+        _write(out / name, fn(tokens), out)
         print(f"→ {out / name}")
     skipped = _skipped_by_audit(out)
     if skipped and not args.split:
@@ -576,11 +586,11 @@ def cmd_seed(args):
     tokens["$extensions"]["kosmos"]["name"] = args.name
     tokens["$extensions"]["kosmos"]["namespace"] = slug(args.name)
     ds = out / "design-system"
-    _write(ds / "tokens.json", json.dumps(tokens, ensure_ascii=False, indent=2) + "\n")
+    _write(ds / "tokens.json", json.dumps(tokens, ensure_ascii=False, indent=2) + "\n", out)
     write_split(tokens, ds)
     values = seed_values(args.name, args.famille, tokens)
-    _write(out / "DESIGN.md", fill("DESIGN.md", values))
-    _write(out / "docs" / "design" / "brand.md", fill("brand.md", values))
+    _write(out / "DESIGN.md", fill("DESIGN.md", values), out)
+    _write(out / "docs" / "design" / "brand.md", fill("brand.md", values), out)
     print(f"Graine famille {args.famille.upper()} « {args.name} » → {out}")
     return 0
 
@@ -636,8 +646,7 @@ def cmd_doc(args):
     if new == text:
         print(f"DESIGN.md déjà à jour ({tokens_path}) → {design}")
         return 0
-    with open(design, "w", encoding="utf-8", newline="") as f:
-        f.write(new)
+    _write(design, new, root)
     print(f"Bloc des tokens régénéré depuis {tokens_path} → {design}")
     if text.startswith("---"):
         print("L'en-tête YAML de DESIGN.md (tailles, graisses, espacements, rayons) n'est pas régénéré : "
@@ -685,7 +694,7 @@ def cmd_package(args):
     print(render_report(ds, manifest, findings, list(outputs), warnings))
     if args.write:
         for rel, text in outputs.items():
-            _write(ds / rel, text)
+            _write(ds / rel, text, ds)
         print(f"\n{len(outputs)} fichier(s) écrit(s) dans {ds}")
     else:
         print("\nRien n'a été écrit (relancer avec --write).")
@@ -1311,7 +1320,7 @@ def cmd_qa(args):
     dest, warn = _report_dest(root, args.out, "docs/design/qa.md", args.write)
     if warn:
         print(f"⚠ {warn}", file=sys.stderr)
-    _write(dest, render_qa(root, result, today()))
+    _write(dest, render_qa(root, result, today()), root)
     measured = sum(c["max_mesure"] for c in result["criteres"].values() if c["auto"])
     print(f"QA design : {result['esthetique_auto'] + result['a11y_auto']} / {measured} mesurés "
           f"(accessibilité {result['a11y_auto']}) ; {result['non_verifie']} point(s) non vérifiés ; "
@@ -1411,7 +1420,12 @@ def parser():
 
 def main(argv):
     args = parser().parse_args(argv)
-    return args.fn(args)
+    try:
+        return args.fn(args)
+    except safe_io.UnsafeWrite as e:
+        print(f"Écriture refusée : {e}. Rien n'a été écrit à travers ce lien : le supprimer puis relancer.",
+              file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":

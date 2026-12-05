@@ -99,8 +99,7 @@ def write_hooks_lock(project, version, stamp):
     if files == old.get("files"):
         return False
     data = {"kosmos": version, "updated": stamp, "algorithme": "sha256 (fins de ligne en LF)", "files": files}
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+    put(path, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
     return True
 
 
@@ -108,8 +107,7 @@ def write_new(path, text):
     if path.exists():
         skipped.append(path)
         return False
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8", newline="\n")
+    put(path, text)
     created.append(path)
     return True
 
@@ -119,8 +117,7 @@ def write_changed(path, text):
     if old == text:
         skipped.append(path)
         return False
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8", newline="\n")
+    put(path, text)
     (updated if old is not None else created).append(path)
     return True
 
@@ -141,11 +138,30 @@ def load_detect():
     return load_script("detect_project")
 
 
+SAFE_IO = load_script("safe_io")  # écriture sûre partagée : jamais à travers un lien ou une jonction
+ROOT = None                       # projet en cours : toute écriture dessous passe par SAFE_IO
+
+
+def put(path, data):
+    """Écrit `data` (texte UTF-8 tel quel, ou octets) ; sous ROOT, jamais à travers un lien ou une jonction."""
+    SAFE_IO.write_in(ROOT, path, data)
+
+
+def refuse_links(project, rels):
+    """Refus avant toute écriture si l'un des chemins à écrire passe par un lien ou une jonction."""
+    bad = SAFE_IO.first_unsafe(project, rels)
+    if bad:
+        print(f"Écriture refusée : `{bad}` passe par un lien ou une jonction (peut-être hors du projet). Rien n'a "
+              "été écrit ; supprimer le lien puis relancer.", file=sys.stderr)
+        sys.exit(2)
+
+
 def refresh_hook(project, version):
     """Mise à jour légitime : remet le hook et ses motifs de cette version de Kosmos, régénère le verrou et le
     manifeste. Ne touche ni à la mémoire, ni aux réglages des agents."""
     if not (project / ".agents").is_dir():
         sys.exit(f"Pas de dossier .agents/ dans {project} : lancer d'abord `kosmos init`.")
+    refuse_links(project, [*HOOK_FILES, HOOKS_LOCK_REL, ".agents/design-to-dev.json"])
     stamp = time.strftime("%Y-%m-%d %H:%M")
     for rel in HOOK_FILES:
         p = project / rel
@@ -164,7 +180,7 @@ def refresh_hook(project, version):
         m = json.loads(mf.read_text(encoding="utf-8"))
         m.setdefault("files", {}).update({rel: sha((project / rel).read_bytes()) for rel in HOOK_FILES})
         m["updated"] = stamp
-        mf.write_text(json.dumps(m, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        put(mf, json.dumps(m, ensure_ascii=False, indent=2) + "\n")
     print(f"ok — hook remis à la version {version}, verrou régénéré : {HOOKS_LOCK_REL}")
     return 0
 
@@ -341,7 +357,7 @@ def ensure_origin(index, block):
     at = next((i + 1 for i, line in enumerate(lines) if line.startswith("# ")), 0)
     rest = "".join(lines[at:]).lstrip("\n")
     new = "".join(lines[:at]) + "\n" + block + "\n" + rest
-    index.write_text(new, encoding="utf-8", newline="\n")
+    put(index, new)
     updated.append(index)
     return True
 
@@ -374,7 +390,7 @@ def merge_entries(dst, src, chronological):
         entries = [e for *_, e in ordered]
     else:
         entries = mine + new
-    dst.write_text(head.rstrip("\n") + "\n\n" + "\n".join(entries), encoding="utf-8", newline="\n")
+    put(dst, head.rstrip("\n") + "\n\n" + "\n".join(entries))
     return len(new)
 
 
@@ -391,8 +407,7 @@ def import_preprod(src, mem, fresh):
         lines = [x for x in (src / "changements.md").read_text(encoding="utf-8").splitlines()
                  if x.startswith("- [") and x not in have]
         if lines:
-            (mem / "changements.md").write_text(have.rstrip("\n") + "\n" + "\n".join(lines) + "\n",
-                                                encoding="utf-8", newline="\n")
+            put(mem / "changements.md", have.rstrip("\n") + "\n" + "\n".join(lines) + "\n")
         counts["changements.md"] = len(lines)
     if (src / "etat.md").is_file() and (mem / "etat.md").is_file():
         prev = (src / "etat.md").read_text(encoding="utf-8")
@@ -417,7 +432,7 @@ def import_preprod(src, mem, fresh):
                 etat = etat[:t.start(1)] + "\n".join(kept + new) + "\n\n" + etat[t.end(1):].lstrip("\n")
                 added += len(new)
         if added:
-            (mem / "etat.md").write_text(etat, encoding="utf-8", newline="\n")
+            put(mem / "etat.md", etat)
         counts["etat.md"] = added
     return counts
 
@@ -594,7 +609,7 @@ def merge_gitignore(path, private_memory):
     missing = [w for w in wanted if w not in (line.strip() for line in existing)]
     if missing:
         block = ([""] if existing and existing[-1].strip() else []) + ["# Mémoire des agents (Kosmos)"] + missing
-        path.write_text(eol.join(existing + block) + eol, encoding="utf-8", newline="")
+        put(path, eol.join(existing + block) + eol)
     return missing
 
 
@@ -606,6 +621,9 @@ def mirror_skills(project):
     mirrored = []
     for skill in sorted(p for p in src_root.iterdir() if (p / "SKILL.md").is_file()):
         dst = project / ".claude" / "skills" / skill.name
+        if SAFE_IO.unsafe_dest(project, dst):
+            notes.append(f".claude/skills/{skill.name} passe par un lien ou une jonction : skill non recopiée")
+            continue
         if not dst.exists():
             shutil.copytree(skill, dst, ignore=shutil.ignore_patterns("__pycache__", ".DS_Store", "Thumbs.db"))
             mirrored.append(skill.name)
@@ -636,9 +654,9 @@ def self_test(project, py_exe):
     if history is None:
         events.unlink(missing_ok=True)
     else:
-        events.write_bytes(history)
+        put(events, history)
     if graph_before is not None:
-        graph.write_bytes(graph_before)
+        put(graph, graph_before)
     return results
 
 
@@ -725,9 +743,11 @@ def main():
                     help="mémoire provisoire de preprod_log.py (étapes 0 à 4) à rejouer dans .agents/memory/")
     a = ap.parse_args()
 
+    global ROOT
     project = Path(a.project).resolve()
     if not project.is_dir():
         sys.exit(f"Dossier introuvable : {project}")
+    ROOT = project
     if a.check:
         sys.exit(check(project))
     if a.refresh_hook:
@@ -742,6 +762,17 @@ def main():
             sys.exit("Le projet est dans le dossier source de l'export, qui ne doit jamais être modifié.")
     name = a.name or project.name
     stamp = time.strftime("%Y-%m-%d %H:%M")
+    # aucun lien ni jonction sur ce qui sera écrit : refus avant toute écriture (jamais d'installation à moitié)
+    targets = [f".agents/memory/{f}" for f in ("MEMORY.md", "etat.md", "journal.md", "changements.md", "decisions.md",
+                                               "problemes.md", "PROTOCOLE.md", "GRAPHE.md", "archives/.gitkeep")]
+    targets += [*HOOK_FILES, HOOKS_LOCK_REL, ".agents/design-to-dev.json", ".agents/graph/graph.json",
+                ".agents/graph/events.jsonl", "AGENTS.md", ".gitignore"]
+    per_agent = {"claude": [".claude/settings.json", "CLAUDE.md"], "codex": [".codex/hooks.json"],
+                 "gemini": ["GEMINI.md"], "cursor": [".cursor/rules/memoire-projet.mdc"],
+                 "copilot": [".github/copilot-instructions.md"]}
+    for agent in agents:
+        targets += per_agent[agent]
+    refuse_links(project, targets)
     # valider les JSON existants avant toute écriture
     claude_settings = read_json(project / ".claude" / "settings.json") if "claude" in agents else None
     codex_hooks = read_json(project / ".codex" / "hooks.json") if "codex" in agents else None
@@ -793,7 +824,7 @@ def main():
         notes.append(f"{', '.join(differ)} diffère(nt) du modèle de cette version : non verrouillé(s) d'office "
                      f"({HOOKS_LOCK_REL}) — `kosmos security-kit verify .` dit si l'empreinte correspond ; après "
                      "relecture, `kosmos memory refresh-hook .` remet la version de Kosmos")
-    (project / ".agents" / "graph").mkdir(parents=True, exist_ok=True)
+    SAFE_IO.safe_mkdir(project, project / ".agents" / "graph")
 
     # 3. branchements par agent
     blocks, hooks_done = [], []
@@ -838,7 +869,7 @@ def main():
                 "files": {r: sha((project / r).read_bytes()) for r in tracked if (project / r).exists()}}
     if imported is not None or old_manifest.get("pipeline"):
         manifest["pipeline"] = True
-    manifest_path(project).write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    put(manifest_path(project), json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
 
     rel = lambda p: p.relative_to(project).as_posix()
     print(f"Mémoire multi-agents : {project}")
@@ -873,4 +904,8 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except SAFE_IO.UnsafeWrite as exc:           # dossier remplacé par un lien pendant l'exécution
+        print(f"Écriture refusée : {exc}. Supprimer le lien puis relancer.", file=sys.stderr)
+        sys.exit(2)

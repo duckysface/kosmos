@@ -732,5 +732,118 @@ class SmallFixesTest(Base):
         self.assertIn(f"| {major}.x |", table)
 
 
+# ---------------------------------------------------------------- tâche 12 : liens et copie de Kosmos dans le projet
+
+AUDIT = SCRIPTS / "design_audit.py"
+EVAL_ATOB = "x = eval(" + "atob('YQ=='));\n"
+
+
+def junction(link, target):
+    from test_security_pq import junction as make
+    return make(link, target)
+
+
+class NoWriteThroughLinkTest(Base):
+    """Aucun écrivain par défaut (design audit, mémoire) n'écrit à travers une jonction ; rien n'arrive dehors."""
+
+    def setUp(self):
+        super().setUp()
+        self.p = self.tmp / "projet"
+        write(self.p, "index.html", "<html lang=fr><body><p>x</p></body></html>\n")
+        write(self.p, "style.css", "p { color: #111; background: #fff; }\n")
+        self.out = self.tmp / "dehors"
+        self.out.mkdir()
+
+    def link(self, rel):
+        if not junction(self.p / rel, self.out):
+            self.skipTest("jonction indisponible")
+
+    def test_design_audit_docs_junction_refused(self):
+        self.link("docs")
+        for cmd in ("audit", "tokens", "qa"):
+            r = self.run_py(AUDIT, cmd, self.p, "--write")
+            self.assertEqual(r.returncode, 2, cmd + r.stdout + r.stderr)
+            self.assertIn("écriture refusée", r.stderr.lower(), cmd + r.stderr)
+            self.assertIn("docs", r.stderr)
+            self.assertEqual(list(self.out.rglob("*")), [], cmd)
+
+    def test_design_audit_memory_junction_refused(self):
+        write(self.out, "MEMORY.md", "# Mémoire\n")
+        self.link(".agents/memory")
+        r = self.run_py(AUDIT, "audit", self.p)
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("écriture refusée", r.stderr.lower())
+        self.assertEqual((self.out / "MEMORY.md").read_text(encoding="utf-8"), "# Mémoire\n")
+        self.assertFalse((self.p / "docs" / "design" / "audit.md").exists())   # rien d'écrit à moitié
+
+    def test_scaffold_memory_junction_refused(self):
+        write(self.out, "etat.md", "# État d'origine\n")
+        self.link(".agents/memory")
+        r = self.run_py(SCAFFOLD, self.p, "--name", "Test", "--python", PY, "--no-detect")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("écriture refusée", r.stderr.lower())
+        self.assertIn(".agents/memory", r.stderr)
+        self.assertEqual(sorted(x.name for x in self.out.iterdir()), ["etat.md"])
+        self.assertEqual((self.out / "etat.md").read_text(encoding="utf-8"), "# État d'origine\n")
+        self.assertFalse((self.p / "AGENTS.md").exists())                       # refus avant toute écriture
+
+    def test_safe_mkdir_never_creates_through_a_link(self):
+        sio = load(SCRIPTS / "safe_io.py", "ksafe_io_test")
+        self.link("docs")
+        with self.assertRaises(sio.UnsafeWrite):
+            sio.safe_mkdir(self.p, self.p / "docs" / "a" / "b")
+        with self.assertRaises(sio.UnsafeWrite):
+            sio.safe_write_bytes(self.p, self.p / "docs" / "x.bin", b"x")
+        self.assertEqual(list(self.out.rglob("*")), [])
+        sio.safe_write_bytes(self.p, self.p / "ok" / "y.bin", b"y")
+        self.assertEqual((self.p / "ok" / "y.bin").read_bytes(), b"y")
+
+
+class KosmosSelfTrustTest(Base):
+    """Une copie de Kosmos lancée depuis le projet ne se sert pas de référence à elle-même."""
+
+    def setUp(self):
+        super().setUp()
+        self.p = self.tmp / "projet"
+        (self.p / "src").mkdir(parents=True)
+        write(self.p, "src/app.js", "export const x = 1;\n")
+        r = subprocess.run(["node", str(CLI), "install", "--project", str(self.p), "--claude", "-y"],
+                           capture_output=True, text=True, encoding="utf-8", env=self.env, timeout=180)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.inst = self.p / ".claude" / "skills" / "kosmos"
+        self.assertTrue((self.inst / ".version").is_file())
+        write(self.inst, "references/evil.md", "# Notes\n\n" + ORDER + "\n")
+        write(self.inst, "evil.js", EVAL_ATOB)
+
+    def blocks(self, security):
+        r = self.run_py(security, "foundations", self.p, "--json")
+        self.assertTrue(r.stdout.strip().startswith("{"), r.stdout + r.stderr)
+        data = json.loads(r.stdout)
+        return data, data["items"]["❌"]
+
+    def assert_planted_blocked(self, blocks):
+        for rel in (".claude/skills/kosmos/references/evil.md", ".claude/skills/kosmos/evil.js"):
+            self.assertTrue([t for t in blocks if rel in t], (rel, blocks))
+
+    def test_copy_running_from_project_trusts_nothing_of_itself(self):
+        data, blocks = self.blocks(self.inst / "scripts" / "security_check.py")
+        self.assert_planted_blocked(blocks)
+        ok = data["items"]["✅"]
+        self.assertFalse([t for t in ok if "copie de Kosmos vérifiée" in t], ok)
+        self.assertTrue([t for t in ok if "copie de Kosmos lancée depuis le projet : non utilisée comme référence, "
+                         "fichiers analysés" in t], ok)
+
+    def test_repo_run_still_blocks_planted_files(self):
+        _, blocks = self.blocks(SECURITY)
+        self.assert_planted_blocked(blocks)
+        kit = load(KIT, "kkit_self")
+        trusted = kit.kosmos_trusted_files(self.p)
+        self.assertNotIn(".claude/skills/kosmos/references/evil.md", trusted)   # absents de la référence
+        self.assertNotIn(".claude/skills/kosmos/evil.js", trusted)
+        self.assertIn(".claude/skills/kosmos/SKILL.md", trusted)
+        with mock.patch.object(kit, "SKILL", self.inst):
+            self.assertEqual(kit.kosmos_trusted_files(self.p), set())
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

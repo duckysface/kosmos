@@ -102,6 +102,16 @@ def load_foundations():
     return mod
 
 
+def _load_safe_io():
+    spec = importlib.util.spec_from_file_location("kosmos_safe_io", Path(__file__).with_name("safe_io.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+SAFE_IO = _load_safe_io()  # écriture sûre partagée : jamais à travers un lien ou une jonction
+
+
 def test_mode():
     return os.environ.get(TEST_ENV) == "1"
 
@@ -352,6 +362,11 @@ def write_skill(root, name, files, bases=(CLAUDE_BASE,)):
     les copies déjà posées sont retirées, les anciennes remises et les dossiers temporaires effacés : jamais de copie
     partielle."""
     pid = os.getpid()
+    for base in bases:  # aucun lien ni jonction sur le chemin (copie, dossiers temporaires) : refus avant tout
+        dest = root / base / name
+        for p in (dest, dest.with_name(f".{name}.tmp-{pid}"), dest.with_name(f".{name}.old-{pid}")):
+            if SAFE_IO.unsafe_dest(root, p):
+                raise SAFE_IO.refused(p)
     staged, placed = [], []  # placed : [dest, ancien dossier mis de côté ou None, nouvelle copie posée ?]
     try:
         for base in bases:
@@ -361,9 +376,7 @@ def write_skill(root, name, files, bases=(CLAUDE_BASE,)):
             if tmp.exists():
                 shutil.rmtree(tmp)
             for rel, data in files.items():
-                p = tmp / rel
-                p.parent.mkdir(parents=True, exist_ok=True)
-                p.write_bytes(data)
+                SAFE_IO.safe_write_bytes(root, tmp / rel, data)
         for tmp, dest in staged:
             old = dest.with_name(f".{name}.old-{pid}") if dest.exists() else None
             if old:
@@ -405,9 +418,20 @@ def notices(catalog, lock, base=CLAUDE_BASE):
     return "\n".join(lines)
 
 
+def write_targets(chosen):
+    """Chemins qu'une installation écrit (copies, verrou, licences, mémoire), relatifs au projet."""
+    return ([f"{b}/{s['name']}" for s in chosen for b in skill_bases(s)]
+            + [LOCK_REL, NOTICE_REL, NOTICE_AGENTS_REL, "AGENTS.md", ".agents/memory/decisions.md"])
+
+
 def install(root, catalog, chosen, dry_run=False):
     lock = read_lock(root)
     results = []
+    bad = None if dry_run or not chosen else SAFE_IO.first_unsafe(root, write_targets(chosen))
+    if bad:  # refus avant tout téléchargement ni écriture : jamais d'installation à moitié
+        why = (f"écriture refusée : `{bad}` passe par un lien ou une jonction (peut-être hors du projet) — rien "
+               "n'a été écrit ; supprimer le lien puis relancer")
+        return lock, [{"name": s["name"], "status": "échec", "why": why, "refused": bad} for s in chosen]
     by_source = {}
     for s in chosen:
         by_source.setdefault(s["source"], []).append(s)
@@ -473,13 +497,10 @@ def install(root, catalog, chosen, dry_run=False):
                              "copies": bases, "findings": [list(x) for x in findings]})
     if not dry_run and any(r["status"] == "installée" for r in results):
         lock["catalog"] = catalog.get("checked")
-        (root / ".claude").mkdir(parents=True, exist_ok=True)
-        (root / LOCK_REL).write_text(json.dumps(lock, ensure_ascii=False, indent=2) + "\n", encoding="utf-8",
-                                     newline="\n")
-        (root / NOTICE_REL).write_text(notices(catalog, lock) + "\n", encoding="utf-8", newline="\n")
+        SAFE_IO.safe_write_text(root, root / LOCK_REL, json.dumps(lock, ensure_ascii=False, indent=2) + "\n")
+        SAFE_IO.safe_write_text(root, root / NOTICE_REL, notices(catalog, lock) + "\n")
         if any(AGENTS_BASE in skill_bases(e) for e in lock["skills"].values()):
-            (root / NOTICE_AGENTS_REL).write_text(notices(catalog, lock, AGENTS_BASE) + "\n", encoding="utf-8",
-                                                  newline="\n")
+            SAFE_IO.safe_write_text(root, root / NOTICE_AGENTS_REL, notices(catalog, lock, AGENTS_BASE) + "\n")
     return lock, results
 
 
@@ -512,7 +533,7 @@ def rules_block(catalog, lock):
     return "\n".join(lines)
 
 
-def upsert(path, body):
+def upsert(root, path, body):
     block = f"{START}\n{body.strip()}\n{END}"
     text = path.read_text(encoding="utf-8-sig") if path.exists() else ""
     if START in text and END in text and text.index(START) < text.index(END):
@@ -522,14 +543,14 @@ def upsert(path, body):
     else:
         new = (text.rstrip() + "\n\n" if text.strip() else "") + block + "\n"
     if new != text:
-        path.write_text(new, encoding="utf-8", newline="\n")
+        SAFE_IO.safe_write_text(root, path, new)
         return True
     return False
 
 
 def update_memory(root, catalog, lock, installed):
     touched = []
-    if lock["skills"] and upsert(root / "AGENTS.md", rules_block(catalog, lock)):
+    if lock["skills"] and upsert(root, root / "AGENTS.md", rules_block(catalog, lock)):
         touched.append("AGENTS.md")
     dec = root / ".agents" / "memory" / "decisions.md"
     if installed and dec.is_file():
@@ -541,7 +562,7 @@ def update_memory(root, catalog, lock, installed):
                  "- Alternatives écartées : skills de tests offensifs actifs, dépôts sans licence ou qui déclarent "
                  "des hooks ou des commandes exécutées au chargement.\n"
                  "- Validée par : l'utilisateur (accord avant installation).\n")
-        dec.write_text(dec.read_text(encoding="utf-8").rstrip() + "\n" + entry, encoding="utf-8", newline="\n")
+        SAFE_IO.safe_write_text(root, dec, dec.read_text(encoding="utf-8").rstrip() + "\n" + entry)
         touched.append(".agents/memory/decisions.md")
     return touched
 
@@ -928,7 +949,14 @@ def cmd_install(args, catalog):
         return 2
     lock, results = install(root, catalog, chosen, args.dry_run)
     installed = [r["name"] for r in results if r["status"] == "installée"]
-    touched = [] if args.dry_run else update_memory(root, catalog, lock, installed)
+    refused = next((r["refused"] for r in results if r.get("refused")), None)
+    if refused is None and not args.dry_run:
+        refused = SAFE_IO.first_unsafe(root, ["AGENTS.md", ".agents/memory/decisions.md"])
+        if refused:
+            results.append({"name": "mémoire", "status": "échec", "refused": refused,
+                            "why": f"écriture refusée : `{refused}` passe par un lien ou une jonction — mémoire non "
+                                   "mise à jour ; supprimer le lien puis relancer"})
+    touched = [] if args.dry_run or refused else update_memory(root, catalog, lock, installed)
     if args.json:
         print(json.dumps({"results": results, "memory": touched, "lock": LOCK_REL}, ensure_ascii=False, indent=2))
     else:
@@ -941,6 +969,10 @@ def cmd_install(args, catalog):
             print(f"Mémoire mise à jour : {', '.join(touched)}")
         if not args.dry_run and installed:
             print(f"Licences : {NOTICE_REL} — empreintes : {LOCK_REL}")
+    if refused:
+        print(f"Écriture refusée : {refused} passe par un lien ou une jonction. Rien n'a été écrit à travers ce lien.",
+              file=sys.stderr)
+        return 2
     return 1 if any(r["status"] in ("refusée", "échec") for r in results) else 0
 
 
@@ -998,13 +1030,26 @@ def kit_trusted_files(root):
 
 
 KOSMOS_NAMES = ("kosmos", "design-to-dev")
+SELF_IN_PROJECT = "copie de Kosmos lancée depuis le projet : non utilisée comme référence, fichiers analysés"
+
+
+def runs_from_project(root):
+    """Vrai si le Kosmos qui tourne est dans le projet analysé (sa propre copie) : il ne peut pas servir de
+    référence, chaque fichier se comparerait à lui-même."""
+    try:
+        return SKILL.resolve().is_relative_to(Path(root).resolve())
+    except OSError:
+        return True
 
 
 def kosmos_trusted_files(root):
     """Copie de Kosmos installée dans le projet (`kosmos install --project`) : SKILL.md nommé kosmos/design-to-dev
     et fichier `.version`. Seuls les fichiers identiques (fins de ligne LF) à ceux du Kosmos qui tourne sont
-    reconnus ; une copie modifiée ou d'une autre version reste scannée."""
+    reconnus ; une copie modifiée ou d'une autre version reste scannée, un fichier absent de la référence aussi.
+    Lancé depuis une copie du projet : rien n'est reconnu (`runs_from_project`)."""
     out = set()
+    if runs_from_project(root):
+        return out
     for base in (CLAUDE_BASE, AGENTS_BASE):
         skills = root / base
         if not skills.is_dir() or skills.is_symlink():

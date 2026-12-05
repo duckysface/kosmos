@@ -30,6 +30,7 @@ def _load(name, filename):
 
 
 PATTERNS = _load("kosmos_patterns", "patterns.py")
+SAFE_IO = _load("kosmos_safe_io", "safe_io.py")  # écriture sûre partagée (aucun lien, aucune jonction)
 STALE_DAYS = 60
 NPM_REGISTRY = "https://registry.npmjs.org"
 LIBS_FILE = SKILL / "references" / "vulnerable-libs.json"
@@ -118,8 +119,11 @@ def load_kit():
 def kit_trusted(root):
     """Fichiers intacts du kit de sécurité (empreintes épinglées, fichier par fichier) et d'une copie de Kosmos
     identique à celle qui tourne : leurs exemples d'attaque cités ont été revus. Renvoie (ensemble, lignes ✅)."""
-    kit, kosmos = load_kit().trusted_sets(root)
+    mod = load_kit()
+    kit, kosmos = mod.trusted_sets(root)
     lines = []
+    if mod.runs_from_project(root):
+        lines.append(("kit-copies", mod.SELF_IN_PROJECT))
     if kit:
         lines.append(("kit-copies", f"copies du kit vérifiées ({len(kit)} fichiers) : empreintes du verrou, non "
                                     "rescannées"))
@@ -549,10 +553,9 @@ def write_safe(root, dest, text, refuse_quietly=False):
     temporaire) : écriture normale. Renvoie True si le fichier a été écrit."""
     dest = Path(os.path.abspath(dest))
     if dest.is_relative_to(root):
-        pq = load_pq()
         try:
-            pq.safe_write_text(root, dest, text)
-        except pq.UnsafeWrite as e:
+            SAFE_IO.safe_write_text(root, dest, text)
+        except SAFE_IO.UnsafeWrite as e:
             if refuse_quietly:
                 print(f"⚠ {e} : non écrit", file=sys.stderr)
                 return False

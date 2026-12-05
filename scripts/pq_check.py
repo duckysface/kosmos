@@ -10,9 +10,7 @@ au projet par l'agent, après contrôle de version et de failles.
 """
 import datetime
 import json
-import os
 import re
-import shutil
 import time
 from pathlib import Path
 
@@ -729,92 +727,22 @@ def is_third_party(rel):
     return parts[0] in (".claude", ".agents") or any(x in THIRD_PARTY_DIRS for x in parts[:-1])
 
 
-def _is_junction(p):
-    fn = getattr(os.path, "isjunction", None)
-    if fn:
-        return fn(p)
-    try:                                           # Python < 3.12 : point de réanalyse sans être un lien
-        st = os.lstat(p)
-        return bool(getattr(st, "st_file_attributes", 0) & 0x400) and not os.path.islink(p)
-    except OSError:
-        return False
+def _load_safe_io():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("kosmos_safe_io", Path(__file__).with_name("safe_io.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 
 
-def outside(root, p):
-    """Vrai si `p` est un lien, passe par un lien ou une jonction, ou sort de la cible : jamais lu pour écrire."""
-    if p.is_symlink() or _is_junction(p):
-        return True
-    cur = p.parent
-    while cur != root and root in cur.parents:
-        if cur.is_symlink() or _is_junction(cur):
-            return True
-        cur = cur.parent
-    try:
-        return not p.resolve().is_relative_to(root.resolve())
-    except OSError:
-        return True
-
-
-class UnsafeWrite(OSError):
-    """Destination refusée : lien symbolique, jonction, ou chemin qui sort de la cible."""
-
-
-def unsafe_dest(root, dest):
-    """Vrai si écrire `dest` passerait par un lien ou une jonction (le fichier ou un dossier parent jusqu'à la
-    racine), ou sortirait de la cible. `is_symlink()` repère aussi un lien cassé (pour lui, exists() est faux)."""
-    root = Path(root).resolve()
-    dest = Path(dest)
-    if not dest.is_absolute():
-        dest = root / dest
-    return dest.is_symlink() or outside(root, dest)
-
-
-_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
-_BINARY = getattr(os, "O_BINARY", 0)
-
-
-def _check_dirs(root, dest):
-    if unsafe_dest(root, dest):
-        raise UnsafeWrite(f"destination refusée (lien, jonction ou hors de la cible) : {dest}")
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    if unsafe_dest(root, dest):                     # un dossier a pu être remplacé entre-temps
-        raise UnsafeWrite(f"destination refusée (lien, jonction ou hors de la cible) : {dest}")
-
-
-def safe_backup(root, src, dest):
-    """Copie `src` vers `dest` sans jamais suivre de lien : création exclusive (O_EXCL, O_NOFOLLOW si dispo).
-    Lève UnsafeWrite (lien, jonction, hors cible) ou FileExistsError (destination déjà là)."""
-    dest = Path(dest)
-    _check_dirs(root, dest)
-    data = Path(src).read_bytes()
-    fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NOFOLLOW | _BINARY, 0o644)
-    with os.fdopen(fd, "wb") as f:
-        f.write(data)
-    try:
-        shutil.copystat(src, dest, follow_symlinks=False)
-    except OSError:
-        pass
-
-
-def safe_write_text(root, dest, text):
-    """Écrit `text` dans `dest` (dans la cible) sans suivre de lien : fichier temporaire créé exclusivement dans le
-    même dossier, puis remplacement atomique (un remplacement ne suit pas un lien, il remplace l'entrée)."""
-    dest = Path(dest)
-    _check_dirs(root, dest)
-    tmp = dest.with_name(f".{dest.name}.{os.getpid()}.{int(time.time() * 1000)}.tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NOFOLLOW | _BINARY, 0o644)
-    try:
-        with os.fdopen(fd, "wb") as f:
-            f.write(text.encode("utf-8"))
-        if unsafe_dest(root, dest):
-            raise UnsafeWrite(f"destination refusée (lien, jonction ou hors de la cible) : {dest}")
-        os.replace(tmp, dest)
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
+# Écriture sûre (aucun lien, aucune jonction, rien hors de la cible) : module partagé `safe_io.py`.
+SAFE_IO = _load_safe_io()
+_is_junction = SAFE_IO.is_junction
+outside = SAFE_IO.outside
+UnsafeWrite = SAFE_IO.UnsafeWrite
+unsafe_dest = SAFE_IO.unsafe_dest
+safe_backup = SAFE_IO.safe_backup
+safe_write_text = SAFE_IO.safe_write_text
 
 
 def plan(root, walk, code_ext, compat=False):
