@@ -198,6 +198,29 @@ class ProjectTest(unittest.TestCase):
         self.assertEqual(design["parcours_suggere"], "ameliorer")
         self.assertIn("3 constats", design["parcours_raison"])
 
+    def test_plain_check_marks_do_not_suggest_ameliorer(self):
+        page = ('<html lang="fr"><head><title>Offre</title></head><body><h1>Offre</h1><ul>'
+                '<li>\u2713 Export PDF</li><li>\u2713 Partage</li><li>\u2713 Historique</li></ul></body></html>\n')
+        design, _ = self._design_of("coches", {"index.html": page})
+        self.assertEqual((design["state"], design["parcours_suggere"]), ("ecrans", "organiser"), design)
+
+    def test_seeded_design_system_is_a_design(self):
+        out = self.tmp / "graine-scan"
+        r = run([SKILL / "scripts" / "design_audit.py", "seed", "--famille", "a", "--name", "Demo", "--out", out])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        r = run([DETECT, "scan", out, "--out", self.inv])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        design = json.loads(self.inv.read_text(encoding="utf-8"))["design"]
+        self.assertEqual(design["state"], "design-system", design)
+        self.assertNotEqual(design["parcours_suggere"], "creer", design)
+        self.assertNotIn("aucun design", design["parcours_raison"])
+
+    def test_design_md_alone_reason_says_so(self):
+        design, _ = self._design_of("design-md-seul", {"DESIGN.md": "# Design\n\nÀ écrire.\n"})
+        self.assertEqual((design["state"], design["parcours_suggere"]), ("aucun", "creer"))
+        self.assertIn("DESIGN.md", design["parcours_raison"])
+        self.assertNotIn("aucun design trouvé", design["parcours_raison"])
+
     def test_parcours_suggere_organiser(self):
         page = ('<html lang="fr"><head><title>Accueil</title></head><body><h1>Accueil</h1>'
                 '<p>Bienvenue sur le site.</p></body></html>\n')

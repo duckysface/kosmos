@@ -41,6 +41,10 @@ _URL = re.compile(r"^(?:[a-zA-Z][a-zA-Z0-9+.-]*:|//|#)")
 _DUR_NUM = r"\d+(?:[.,]\d+)?"
 _DUR_RUN = re.compile(r"(?<![\w.,])((?:%s(?:\s*,\s+|\s+et\s+|\s+à\s+|\s*[-–]\s*))*%s)\s*(ms|s)(?![\w])"
                       % (_DUR_NUM, _DUR_NUM))
+# Seuils (« ≤ 900 ms », « plus de 500 ms ») et fourchettes (« entre 120 et 420 ms ») : pas des durées citées.
+_DUR_BOUND = re.compile(r"(?:[<>≤≥]=?|\bau\s+plus|\bau\s+moins|\bmoins\s+de|\bplus\s+de|\bjusqu['’]\s*à|\bmax(?:imum)?\.?"
+                        r"\s*:?)\s*$", re.I)
+_DUR_BETWEEN = re.compile(r"\bentre\s*$", re.I)
 
 
 def _read(path):
@@ -343,9 +347,17 @@ def _doc_durations(text):
             continue
         if fenced:
             continue
-        for m in _DUR_RUN.finditer(_LINK_STRIP.sub("](", line)):
+        line = _LINK_STRIP.sub("](", line)
+        for m in _DUR_RUN.finditer(line):
+            before = line[:m.start()]
+            if _DUR_BOUND.search(before):
+                continue
+            if _DUR_BETWEEN.search(before) and re.search(r"\set\s", m.group(1)):
+                continue
             for num in re.findall(_DUR_NUM, m.group(1)):
-                out.append((_ms(num, m.group(2)), n))
+                ms = _ms(num, m.group(2))
+                if ms > 1:
+                    out.append((ms, n))
     return out
 
 

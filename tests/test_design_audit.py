@@ -4,6 +4,7 @@
     python tests/test_design_audit.py
 """
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -23,9 +24,19 @@ from design_dtcg import load  # noqa: E402
 GREYS = ["#777", "#7a7a7a", "#808080", "#858585", "#888", "#8c8c8c", "#909090", "#959595"]
 
 
+# Un dossier qui n'est pas un projet Kosmos (ou un export brut) reçoit son rapport dans un dossier temporaire
+# kosmos-* : pendant les tests, ce temporaire est le dossier TEMP du module, effacé à la fin.
+TEMP = Path(tempfile.mkdtemp(prefix="test-design-audit-"))
+ENV = {**os.environ, "TEMP": str(TEMP), "TMP": str(TEMP), "TMPDIR": str(TEMP)}
+
+
+def tearDownModule():
+    shutil.rmtree(TEMP, ignore_errors=True)
+
+
 def run(args):
     return subprocess.run([sys.executable, "-I", str(AUDIT), *map(str, args)], capture_output=True, text=True,
-                          encoding="utf-8")
+                          encoding="utf-8", env=ENV)
 
 
 def write(path, text):
@@ -247,6 +258,11 @@ class TestDesignAudit(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         for word in ("audit", "tokens", "build", "seed"):
             self.assertIn(word, r.stdout)
+        r = subprocess.run(["node", str(SKILL / "bin/cli.js"), "--help"], capture_output=True, text=True,
+                           encoding="utf-8")
+        line = next(l for l in r.stdout.splitlines() if "kosmos design tokens" in l)
+        for word in ("build", "seed", "doc", "package", "qa"):
+            self.assertRegex(line, r"[|\s]%s[|\s]" % word, line)
 
     def test_qa_seed_scores_high_on_auto_part(self):
         s = score(self.seed_a, load(self.seed_a / "design-system/tokens.json"))
@@ -327,6 +343,15 @@ class TestDesignAudit(unittest.TestCase):
               ".b { animation: fade var(--dur-slow) ease; }\n")
         self.assertIn("durées (2) 2/2", score(proj, None)["criteres"]["E7"]["justification"])
 
+    def test_qa_e7_delays_in_variables_not_counted(self):
+        proj = self.tmp / "qa-e7-delay"
+        write(proj / "tokens" / "motion.css", ":root {\n  --dur-fast: 200ms;\n  --dur-slow: .3s;\n"
+              "  --wait-1: 50ms;\n  --wait-2: 80ms;\n  --wait-3: 100ms;\n  --wait-4: 150ms;\n}\n")
+        write(proj / "a.css", ".a { transition: opacity var(--dur-fast) ease; transition-delay: var(--wait-1); }\n"
+              ".b { animation-delay: var(--wait-2); animation: fade var(--dur-slow) ease var(--wait-3); }\n"
+              ".c { transition: color var(--dur-fast) var(--wait-4), opacity var(--dur-slow); }\n")
+        self.assertIn("durées (2) 2/2", score(proj, None)["criteres"]["E7"]["justification"])
+
     def test_audit_motion_long_unverified_when_var_unresolved(self):
         proj = self.tmp / "audit-motion-nv"
         write(proj / "a.css", ".b { transition: opacity var(--absente) ease; }\n")
@@ -352,6 +377,10 @@ class TestDesignAudit(unittest.TestCase):
         self.assertLess(e1["max_mesure"], e1["max"])
         self.assertNotIn("(heuristique) (heuristique)", e1["justification"])
 
+    def test_qa_seed_a_field_floor_not_counted_in_sizes(self):
+        why = score(self.seed_a)["criteres"]["E2"]["justification"]
+        self.assertRegex(why, r"tailles \(\d+\) 2/2", why)     # 16 px des champs (base.css) hors du compte
+
     def test_qa_reduced_motion_partial(self):
         proj = self.tmp / "qa-partial"
         write(proj / "a.css", "a { transition: opacity 200ms; }\n"
@@ -369,6 +398,12 @@ class TestDesignAudit(unittest.TestCase):
         self.assertIn("mesurés", text)
         self.assertNotIn("{{", text)
         self.assertEqual(sum(1 for l in text.splitlines() if l.startswith("| E") or l.startswith("| A")), 13)
+        # des points restent « non vérifié » : le total /100 ne peut pas être calculé -> statut « non noté »
+        self.assertIn("Statut : **non noté**", text)
+        self.assertIn("non noté", r.stdout)
+        s = score(out)
+        self.assertGreater(s["non_verifie"], 0)
+        self.assertEqual(s["statut"], "non noté")
 
     def test_qa_json_writes_nothing(self):
         proj = self.tmp / "qa-json"
@@ -612,6 +647,23 @@ class TestDesignAudit(unittest.TestCase):
         self.assertIn("modifié à la main, gardé", r.stdout + r.stderr)
         self.assertEqual(spacing.read_text(encoding="utf-8"), edited)
 
+    # En-tête des fichiers écrits par la 3.0.0 (écrit en échappé : le texte ne doit apparaître nulle part ailleurs).
+    LEGACY_MARK = "/* G\u00e9n\u00e9r\u00e9 par Kosmos \u00e0 partir de tokens.json : ne pas \u00e9diter \u00e0 la main. */"
+
+    def test_build_split_upgrades_files_seeded_by_3_0_0(self):
+        out = self._fresh_seed("split-legacy")
+        ds = out / "design-system"
+        expected = {p.name: p.read_text(encoding="utf-8") for p in (ds / "tokens").glob("*.css")}
+        for p in (ds / "tokens").glob("*.css"):
+            lines = p.read_text(encoding="utf-8").splitlines()
+            old = lines[1:] if p.name == "base.css" else [self.LEGACY_MARK] + lines[1:]
+            p.write_text("\n".join(old) + "\n", encoding="utf-8")
+        r = run(["build", ds / "tokens.json", "--split", "--out", ds])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(r.stdout.count("ancien en-tête 3.0.0"), 7, r.stdout)
+        for p in (ds / "tokens").glob("*.css"):
+            self.assertEqual(p.read_text(encoding="utf-8"), expected[p.name], p.name)
+
     def test_build_split_with_targets(self):
         out = self.tmp / "split-targets"
         r = run(["build", PRESET_B, "--split", "--targets", "css,kotlin", "--out", out])
@@ -649,6 +701,16 @@ class TestDesignAudit(unittest.TestCase):
             r = run(["doc", out, "--write"])
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertEqual(design.read_bytes(), before, f)
+
+    def test_doc_block_lists_display_weights(self):
+        a = (self._fresh_seed("doc-weights-a", "a") / "DESIGN.md").read_text(encoding="utf-8")
+        self.assertIn("- Graisses display : 800 · 900", self._block(a))
+        b = (self._fresh_seed("doc-weights-b", "b") / "DESIGN.md").read_text(encoding="utf-8")
+        self.assertNotIn("Graisses display", b)
+
+    @staticmethod
+    def _block(text):
+        return text.split("<!-- kosmos:tokens:start -->")[1].split("<!-- kosmos:tokens:end -->")[0]
 
     def test_doc_dry_run(self):
         out = self._fresh_seed("doc-dry")
@@ -701,6 +763,7 @@ class TestDesignAudit(unittest.TestCase):
         r = run(["qa", proj])
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertFalse((proj / "docs").exists())
+        self.assertTrue(list(TEMP.glob("kosmos-*/docs/design/qa.md")))     # rapport sous le TEMP des tests
 
     def test_audit_kosmos_project_written(self):
         proj = self.tmp / "plain-kosmos"

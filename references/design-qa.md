@@ -10,7 +10,7 @@ backend (seule la sécurité bloque le backend).
 `templates/design/qa.md`) ; le sous-agent `critique` note le reste, avec une justification d'une ligne par point.
 Rien n'est noté sans mesure : un sous-critère dont l'échantillon est vide (aucune couleur, aucun champ, pas de
 jetons…) est marqué « non vérifié », ne rapporte aucun point et sort du total mesuré ; un critère sans aucune mesure
-passe « à noter ». Si trop de points restent « non vérifié » pour calculer un total /100, le statut est « non noté » : la décision de livrer revient à l'utilisateur, avec la liste des points non vérifiés. De même, l'audit ne met ✅ que sur une règle dont au moins un fichier visé a été lu.
+passe « à noter ». Dès qu'un point reste « non vérifié », le total /100 ne peut pas être calculé : `design qa` écrit le statut « non noté » (sinon « à compléter par la revue ») ; la décision de livrer revient à l'utilisateur, avec la liste des points non vérifiés. De même, l'audit ne met ✅ que sur une règle dont au moins un fichier visé a été lu.
 
 ### 1.1 Esthétique et système (/70)
 
@@ -154,7 +154,7 @@ revue à l'œil.
 
 - `design_color` : l'alpha d'une surface est ignoré ; une couleur hors gamut sRGB est ramenée dans le gamut (clamp).
 - `design_tokens` : les fichiers `.vue`, `.svelte` et `.astro` sont lus comme du texte brut (l'audit le signale « non vérifié ») ; `var()` avec repli et zéro sans unité peuvent être comptés deux fois.
-- `design_check` : `<label>` sur plusieurs lignes ; emoji hors des plages U+1F000–1FAFF, U+2600–27BF et U+2B00–2BFF (flèches U+2190–21FF, par exemple) ; sur-titres stylés seulement en CSS (capitales espacées avant un titre, sans classe parlante) ; une police réflexe nommée dans `DESIGN.md` ou `brand.md`, même pour l'écarter, n'est plus signalée ; transitions des `.drawer` ; polices `@font-face` ; `type={'email'}` ; Tailwind `group-` / `peer-focus-visible` ; valeurs `oklab()` non lues.
+- `design_check` : `<label>` sur plusieurs lignes ; emoji hors des plages U+1F000–1FAFF, U+2600–27BF et U+2B00–2BFF (flèches U+2190–21FF, par exemple) ; dans U+2600–27BF et U+2B00–2BFF, un symbole affiché en texte par défaut (coche ✓ ✔, croix ✗ ✘, étoile ★ ☆) sans U+FE0F n'est pas compté ; sur-titres stylés seulement en CSS (capitales espacées avant un titre, sans classe parlante) ; une police réflexe nommée dans `DESIGN.md` ou `brand.md`, même pour l'écarter, n'est plus signalée ; transitions des `.drawer` ; polices `@font-face` ; `type={'email'}` ; Tailwind `group-` / `peer-focus-visible` ; valeurs `oklab()` non lues.
 - `package` : `read_dts` prend la première interface ; DOC-NAME ne lit que les `.jsx` et `.d.ts` ; un `$type` posé à la racine n'est pas hérité ; les noms `@scope` sont pris tels quels.
 - `detect` : un dossier fait seulement de fragments est vu comme sans design.
 

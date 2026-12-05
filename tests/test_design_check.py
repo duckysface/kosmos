@@ -385,6 +385,21 @@ class TestDesignCheck(unittest.TestCase):
         found = [f for f in check_files(d) if f.rule == "SLOP-EMOJI-ICON"]
         self.assertEqual(len(found), 5, found)
 
+    def test_emoji_plain_check_marks_ignored(self):
+        d = self._tmp()
+        write(d / "i.html", '<html lang="fr"><body><ul><li>\u2713 Export PDF</li><li>\u2714 Partage</li>'
+                            '<li>\u2717 Pub</li><li>\u2605 Favori</li><li>\u2606 Note</li><li>\u2718 Non</li>'
+                            '</ul></body></html>\n')
+        self.assertNotIn("SLOP-EMOJI-ICON", self.ids(d, check_files))
+
+    def test_emoji_sequences_counted_once(self):
+        for text in ("\u2714\ufe0f", "\U0001F44D\U0001F3FD", "\U0001F468\u200d\U0001F469\u200d\U0001F467",
+                     "\U0001F1EB\U0001F1F7", "\u26a1"):
+            d = self._tmp()
+            write(d / "i.html", '<html lang="fr"><body><li>%s Texte</li></body></html>\n' % text)
+            found = [f for f in check_files(d) if f.rule == "SLOP-EMOJI-ICON"]
+            self.assertEqual(len(found), 1, (ascii(text), found))
+
     def test_emoji_outside_tags_ignored(self):
         d = self._tmp()
         write(d / "i.html", '<html lang="fr"><body><p>\U0001F680 texte</p><abbr>✨</abbr></body></html>\n')

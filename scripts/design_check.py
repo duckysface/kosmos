@@ -44,9 +44,16 @@ _NUMB = r"(-?(?:\d+\.?\d*|\.\d+))"
 _TAG = r"(?:=>|[^>]){0,2000}"
 _OK_FUNC = re.compile(r"(?<![\w-])ok(?:lch|lab)\(\s*[^()]*\)", re.I)
 _FOCUS_VISIBLE = re.compile(r"(?<![\w-])focus-visible(?![\w-])")
-# Emoji : pictogrammes (U+1F000–1FAFF), symboles divers et dingbats (U+2600–27BF), flèches et symboles
-# (U+2B00–2BFF), suivis ou non du sélecteur de variante U+FE0F (compté avec l'emoji, jamais à part).
-_EMOJI = re.compile("[\\U0001F000-\\U0001FAFF\\u2600-\\u27BF\\u2B00-\\u2BFF]\\uFE0F?")
+# Emoji : pictogrammes (U+1F000–1FAFF) ; dans les symboles divers, dingbats et flèches (U+2600–27BF,
+# U+2B00–2BFF), seulement ceux affichés en emoji par défaut (✨, ⚡, ✅…) ou suivis du sélecteur U+FE0F : une
+# coche ✓ ✔, une croix ✗ ✘ ou une étoile ★ ☆ seules sont du texte. Une séquence compte pour un seul emoji :
+# drapeau (deux indicateurs régionaux), teinte de peau (U+1F3FB–1F3FF), suite liée par U+200D (ZWJ).
+_EMOJI_PRES = (r"\u2614\u2615\u2648-\u2653\u267F\u2693\u26A1\u26AA\u26AB\u26BD\u26BE\u26C4\u26C5\u26CE\u26D4"
+               r"\u26EA\u26F2\u26F3\u26F5\u26FA\u26FD\u2705\u270A\u270B\u2728\u274C\u274E\u2753-\u2755\u2757"
+               r"\u2795-\u2797\u27B0\u27BF\u2B1B\u2B1C\u2B50\u2B55")
+_EMOJI_ONE = (r"(?:[\U0001F1E6-\U0001F1FF]{2}|[\U0001F000-\U0001FAFF][\U0001F3FB-\U0001F3FF]?\uFE0F?"
+              r"|[%s]\uFE0F?|[\u2600-\u27BF\u2B00-\u2BFF]\uFE0F)" % _EMOJI_PRES)
+_EMOJI = re.compile(r"%s(?:\u200D%s)*" % (_EMOJI_ONE, _EMOJI_ONE))
 _EMOJI_HOST = re.compile(r"<(/?)(button|h[1-3]|a|li)(?![\w-])[^<>]*>", re.I)
 _MOTION_OK = re.compile(r"modal|drawer|toast", re.I)
 LOADER = re.compile(r"spinner|loader|progress|skeleton", re.I)   # boucles continues : durée longue et linear admis

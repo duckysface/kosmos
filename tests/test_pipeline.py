@@ -9,6 +9,7 @@ import importlib.util
 import io
 import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -109,6 +110,9 @@ class FoundationsTest(Base):
         r, data = self.foundations(root)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertFalse((root / "docs").exists())               # la source n'est jamais modifiée
+        redirected = Path(data["out"]).resolve().parents[2]          # <TEMP>/kosmos-xxx/docs/security/…
+        self.assertTrue(redirected.name.startswith("kosmos-"), redirected)
+        self.addCleanup(shutil.rmtree, redirected, ignore_errors=True)
         self.assertNotEqual(Path(data["out"]).resolve().parents[1], root.resolve())
         self.assertIn("export de design", r.stderr)
         # --write force l'écriture (choix explicite de l'utilisateur)

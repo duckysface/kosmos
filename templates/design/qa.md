@@ -13,6 +13,7 @@ Les seuils des sous-critères « (heuristique) » ont été calibrés sur les gr
 
 ## Total
 
+- Statut : **{{STATUT}}**{{STATUT_DETAIL}}
 - Total partiel : **{{PARTIEL}}**
 - Non vérifié : {{NON_VERIFIE}}
 - Reste à noter : {{RESTE}}

@@ -72,6 +72,25 @@ All notable changes to this project are documented here. The format follows
   the Improve path says how to get tokens; a total that cannot be computed is « non noté »; without a browser,
   no screenshots and A4 / E6 « non vérifié »; `@media` gets the breakpoint value written out with the token named
   in a comment.
+- **`DOC-DUR` ignores thresholds and ranges**: a number after a comparison (`<`, `>`, `≤`, `≥`, « au plus »,
+  « au moins », « moins de », « plus de », « jusqu'à », « max »), a value of 1 ms or less (reduced motion) and a
+  range « entre X et Y ms » are not cited durations, so the `DESIGN.md` motion text copied into the design-system
+  readme no longer fails `package --strict`.
+- **`SLOP-EMOJI-ICON` no longer counts plain symbols**: in U+2600–27BF and U+2B00–2BFF only characters with
+  emoji presentation by default or followed by U+FE0F count (a check mark ✓ ✔, a cross ✗ ✘ or a star ★ ☆ alone is
+  text, so a feature list no longer steers `scan` to `ameliorer`); a skin-tone, ZWJ or flag sequence counts once.
+- **QA E2 « tailles »**: with a token scale, the 16 px field floor of `base.css` is no longer counted as a text
+  size (preset A gets full points).
+- **QA E7 « durées »** no longer counts delays held in `var()` (`transition-delay`, `animation-delay`, second time
+  value of a shorthand segment).
+- **`scan` sees a seeded design system**: `design-system/tokens.json` (or `DESIGN.md` with a root `tokens.json`)
+  makes the state `design-system`, so the path comes from the audit; the « aucun » reason now names what was found
+  (`DESIGN.md`, `design-system`).
+- **`design qa` writes the status** promised by the docs: « non noté » as soon as a point stays « non vérifié »
+  (the /100 cannot be computed), otherwise « à compléter par la revue »; also in `--json` (`statut`).
+- The `design doc` / `seed` tokens block lists `type.weight-display` (« Graisses display ») when the group exists.
+- `kosmos --help` lists every `design` subcommand (`doc`, `package`, `qa` were missing).
+- Tests no longer leave `kosmos-*` report folders in the system temp folder.
 
 ### Added
 
@@ -94,6 +113,10 @@ All notable changes to this project are documented here. The format follows
   file starts with the `/* kosmos:tokens — … */` header; a file whose first line is not that header is kept
   (« modifié à la main, gardé »), listed, and the exit code is 1. With `--split` the default target is CSS only;
   `--targets` still adds flat Tailwind, Swift or Kotlin files in `--out`.
+  **Upgrading from 3.0.0:** split files seeded by 3.0.0 start with the old 3.0.0 comment (`tokens/*.css`) or
+  « Règles de base du système de design. » (`base.css`). `build --split` recognises these exact first lines,
+  regenerates the files with the new header and lists them as « mis à jour : ancien en-tête 3.0.0 »; any other
+  first line is still kept.
 - **`design doc <project> [--tokens f.json] [--write]`** regenerates the block between
   `<!-- kosmos:tokens:start -->` and `<!-- kosmos:tokens:end -->` in `DESIGN.md` (role colours, text scale,
   weights, spacing, radii, durations) from `design-system/tokens.json`. Without `--write` it only prints the

@@ -378,6 +378,9 @@ def design_state(root, screens):
     """État du design : « design-system » (export de design system), « ecrans » ou « aucun »."""
     root = Path(root)
     is_ds = (root / "_ds_manifest.json").is_file() or (root / "tokens").is_dir() and (root / "components").is_dir()
+    # Système de design avec ses tokens (graine Kosmos, ou DESIGN.md + tokens.json à la racine) : c'est un design.
+    is_ds = is_ds or (root / "design-system" / "tokens.json").is_file() or (
+        (root / "DESIGN.md").is_file() and (root / "tokens.json").is_file())
     manifest = root / "manifest.json"
     if not is_ds and manifest.is_file():
         try:
@@ -397,6 +400,9 @@ def suggest_parcours(root, state):
     """Parcours suggéré et sa raison chiffrée. Design présent : audit (`design_check.check_all`) ; au moins un ❌
     d'accessibilité → `reparer` ; sinon au moins 3 constats slop → `ameliorer` ; sinon `organiser`."""
     if state == "aucun":
+        found = [n for n in ("DESIGN.md", "design-system") if (Path(root) / n).exists()]
+        if found:
+            return "creer", "%s trouvé, mais ni écran ni tokens (design-system/tokens.json)" % " et ".join(found)
         return "creer", "aucun design trouvé (ni écran ni design system)"
     try:
         sys.path.insert(0, str(Path(__file__).resolve().parent))   # import tardif : rien à payer sans design

@@ -155,6 +155,22 @@ class TestDesignPackage(unittest.TestCase):
         self.assertEqual(len(msgs), 1, msgs)
         self.assertIn("900", msgs[0])
 
+    def test_doc_durations_ignore_thresholds_and_ranges(self):
+        for f in ("a", "d"):
+            out = self.tmp / ("seed-dur-" + f)
+            self.assertEqual(run(["seed", "--famille", f, "--name", "Demo", "--out", out]).returncode, 0)
+            text = (out / "DESIGN.md").read_text(encoding="utf-8")
+            motion = text[text.index("## 7."):text.index("## 9.")]
+            ds = out / "design-system"
+            toks = load(ds / "tokens.json")
+            write(ds / "readme.md", "# Démo\n\n" + motion)
+            msgs = [x.message for x in check_doc(ds, toks) if x.rule == "DOC-DUR"]
+            self.assertEqual(msgs, [], (f, msgs))
+            write(ds / "readme.md", "# Démo\n\n" + motion + "\nUne révélation dure 700 ms.\n")
+            msgs = [x.message for x in check_doc(ds, toks) if x.rule == "DOC-DUR"]
+            self.assertEqual(len(msgs), 1, (f, msgs))
+            self.assertIn("700", msgs[0])
+
     def test_doc_name_matches_namespace(self):
         found = check_doc(self.ds, PRESET_A, namespace="Nocturne")
         self.assertNotIn("DOC-NAME", {f.rule for f in found})

@@ -48,6 +48,10 @@ CSS_PARTS = ("colors", "typography", "spacing", "effects", "motion", "breakpoint
 # Première ligne de chaque tokens/*.css écrit par seed ou build --split : sans elle, le fichier est tenu pour
 # retouché à la main et n'est jamais écrasé.
 GENERATED_MARK = "/* kosmos:tokens — source : tokens.json ; modifier tokens.json puis relancer design build --split */"
+# Premières lignes exactes des fichiers écrits par la 3.0.0 (en échappé : ce texte n'est plus jamais écrit).
+# Un fichier qui commence ainsi est régénéré par build --split ; toute autre première ligne est gardée.
+_LEGACY_TOKENS = "/* G\u00e9n\u00e9r\u00e9 par Kosmos \u00e0 partir de tokens.json : ne pas \u00e9diter \u00e0 la main. */"
+LEGACY_MARKS = {"base.css": ("/* R\u00e8gles de base du syst\u00e8me de design. */",), "*": (_LEGACY_TOKENS,)}
 DOC_START, DOC_END = "<!-- kosmos:tokens:start -->", "<!-- kosmos:tokens:end -->"
 
 COMPUTED_LABELS = {
@@ -308,13 +312,18 @@ STYLES_CSS = "".join(f'@import "./tokens/{n}.css";\n' for n in (*CSS_PARTS, "bas
 
 def write_split(tokens, ds):
     """Écrit tokens/*.css et styles.css dans ds. Un fichier existant sans GENERATED_MARK en première ligne est gardé
-    tel quel (retouché à la main). styles.css ne dépend pas des tokens : écrit seulement s'il manque.
-    Renvoie (écrits, gardés)."""
-    written, kept = [], []
+    tel quel (retouché à la main), sauf s'il porte l'en-tête exact de la 3.0.0 (LEGACY_MARKS) : il est alors
+    régénéré. styles.css ne dépend pas des tokens : écrit seulement s'il manque.
+    Renvoie (écrits, gardés, mis à jour depuis la 3.0.0)."""
+    written, kept, upgraded = [], [], []
     for rel, text in split_files(tokens).items():
         path = ds / rel
         if path.exists():
             first = path.read_text(encoding="utf-8", errors="replace").split("\n", 1)[0].rstrip("\r")
+            if first in LEGACY_MARKS.get(path.name, LEGACY_MARKS["*"]):
+                _write(path, text)
+                upgraded.append(path)
+                continue
             if first != GENERATED_MARK:
                 kept.append(path)
                 continue
@@ -323,7 +332,7 @@ def write_split(tokens, ds):
     if not (ds / "styles.css").exists():
         _write(ds / "styles.css", STYLES_CSS)
         written.append(ds / "styles.css")
-    return written, kept
+    return written, kept, upgraded
 
 
 def cmd_build(args):
@@ -351,9 +360,11 @@ def cmd_build(args):
     kept = []
     for t in targets:
         if t == "css" and args.split:
-            written, kept = write_split(tokens, out)
+            written, kept, upgraded = write_split(tokens, out)
             for path in written:
                 print(f"→ {path}")
+            for path in upgraded:
+                print(f"→ {path} (mis à jour : ancien en-tête 3.0.0)")
             continue
         name, fn = makers[t]
         _write(out / name, fn(tokens))
@@ -532,8 +543,11 @@ def tokens_block(tokens):
         lines.append("aucune")
     lines += ["",
               "- Échelle de texte : " + _named(_leaf_values(tokens, "type.size")),
-              "- Graisses : " + _named(_leaf_values(tokens, "type.weight")),
-              "- Espacements : " + _named(_leaf_values(tokens, "space")),
+              "- Graisses : " + _named(_leaf_values(tokens, "type.weight"))]
+    display = _leaf_values(tokens, "type.weight-display")
+    if display:
+        lines.append("- Graisses display : " + _named(display))
+    lines += ["- Espacements : " + _named(_leaf_values(tokens, "space")),
               "- Rayons : " + _named(_leaf_values(tokens, "radius")),
               "- Durées : " + _named(_leaf_values(tokens, "motion", "duration"))]
     return "\n".join(lines)
@@ -850,9 +864,10 @@ def _e2(tokens, scan, sources):
     tok_sizes = set(_tok_px(tokens, "type", "size"))
     used_sizes = _items(scan, "font_sizes_px") + [
         v for raw in _var_decls(sources, "font-size") if (v := px_of(raw, defined, font_context=True)) is not None]
-    sizes = sorted(tok_sizes | set(used_sizes))
+    # Avec une échelle de tokens, 16 px est le plancher des champs (pas de zoom forcé sur mobile) : ni compté hors
+    # échelle, ni compté parmi les tailles. Sans tokens, 16 px reste une taille de texte comme une autre.
+    sizes = sorted(tok_sizes | {s for s in used_sizes if not tok_sizes or s != FIELD_FLOOR_PX})
     if tok_sizes:
-        # 16 px est le plancher des champs (pas de zoom forcé sur mobile) : jamais compté hors échelle.
         off = [s for s in used_sizes if s not in tok_sizes and s != FIELD_FLOOR_PX]
         off_item = ("%d hors échelle" % len(off), 0 if off else 1, 1, False) if used_sizes else \
             ("tailles hors échelle", None, 1, "aucune taille de texte déclarée dans le code")
@@ -955,6 +970,34 @@ def _e5(root, tokens, scan, usage):
     return _parts(*items)
 
 
+def _var_durations(decl, defined):
+    """Durées tenues dans des var() d'une déclaration transition / animation, délais exclus : rien pour
+    `*-delay` ; dans un raccourci, seule la première valeur de temps de chaque segment est une durée (la seconde est
+    un délai)."""
+    prop, _sep, value = decl.partition(":")
+    if prop.strip().lower().endswith("-delay"):
+        return []
+    segments, depth, start = [], 0, 0
+    for i, ch in enumerate(value):
+        depth += ch == "("
+        depth -= ch == ")"
+        if ch == "," and depth == 0:
+            segments.append(value[start:i])
+            start = i + 1
+    segments.append(value[start:])
+    out = []
+    for seg in segments:
+        # Première valeur de temps du segment, littérale (déjà comptée par le scan) ou en var() : c'est la durée.
+        for m in re.finditer(r"var\((?:[^()]|\([^()]*\))*\)|(?<![\w.-])\d*\.?\d+(?:ms|s)(?![\w-])", seg, re.I):
+            if not m.group(0).startswith("var("):
+                break
+            ms = duration_ms(m.group(0), defined)
+            if ms is not None:
+                out.append(float(ms))
+                break
+    return out
+
+
 def _e7(tokens, scan, sources):
     durs = set()
     for p, v in _group(tokens, "motion"):
@@ -964,8 +1007,8 @@ def _e7(tokens, scan, sources):
     durs |= {float(d) for d in _items(scan, "durations_ms")}
     defined = scan.get("vars_defined", {})
     motion_decl = r"(?<![\w-])(?:transition|animation)[\w-]*\s*:[^;}]*"
-    durs |= {float(ms) for _r, t, tok in sources if not tok for decl in re.findall(motion_decl, t)
-             for v in _VAR_CALL.finditer(decl) if (ms := duration_ms(v.group(0), defined)) is not None}
+    durs |= {ms for _r, t, tok in sources if not tok for decl in re.findall(motion_decl, t)
+             for ms in _var_durations(decl, defined)}
     # `linear` sur un indicateur de chargement (spinner, loader, progress, skeleton) n'est pas une courbe d'interface.
     # Sélecteurs lus seulement dans les feuilles de style et les blocs <style>, jamais dans du JS.
     loader_linear = sum(len(re.findall(r"(?<![\w-])linear(?![\w-])", decl)) for r, t, _k in sources
@@ -1186,7 +1229,15 @@ def score(root, tokens=None):
             "esthetique_auto": sum(c["points"] for k, c in out.items() if c["auto"] and k[0] == "E"),
             "a11y_auto": sum(c["points"] for k, c in out.items() if c["auto"] and k[0] == "A"),
             "non_verifie": sum(c["max"] - c["max_mesure"] for c in auto_crit),
-            "a_noter": [k for k, c in out.items() if not c["auto"]]}
+            "a_noter": [k for k, c in out.items() if not c["auto"]],
+            "statut": qa_status(sum(c["max"] - c["max_mesure"] for c in auto_crit))}
+
+
+def qa_status(non_verifie):
+    """« non noté » dès qu'un point reste non vérifié : il ne rapporte rien et la revue ne le note pas, le total /100
+    ne peut donc pas être calculé (la décision de livrer revient à l'utilisateur). Sinon, total à compléter par la
+    revue (critères « à noter »)."""
+    return "non noté" if non_verifie else "à compléter par la revue"
 
 
 def render_qa(root, result, date):
@@ -1209,6 +1260,10 @@ def render_qa(root, result, date):
                              % result["non_verifie"],
               "RESTE": "%d points à noter (%s)" % (rest, ", ".join("%s %d" % (k, crit[k]["max"])
                                                                    for k in result["a_noter"]) or "aucun"),
+              "STATUT": result["statut"],
+              "STATUT_DETAIL": (" : %d point(s) non vérifiés, total /100 impossible à calculer ; la décision "
+                                "de livrer revient à l'utilisateur" % result["non_verifie"]
+                                if result["non_verifie"] else ""),
               "ESTHETIQUE": "%d / %d" % (result["esthetique_auto"], e_max),
               "A11Y": "%d / %d" % (result["a11y_auto"], measured - e_max),
               "A_NOTER": "\n".join("- %s %s (%d pts) : %s" % (
@@ -1238,7 +1293,7 @@ def cmd_qa(args):
     measured = sum(c["max_mesure"] for c in result["criteres"].values() if c["auto"])
     print(f"QA design : {result['esthetique_auto'] + result['a11y_auto']} / {measured} mesurés "
           f"(accessibilité {result['a11y_auto']}) ; {result['non_verifie']} point(s) non vérifiés ; "
-          f"à noter : {', '.join(result['a_noter']) or 'aucun'}")
+          f"à noter : {', '.join(result['a_noter']) or 'aucun'} ; statut : {result['statut']}")
     print(f"→ {dest}")
     return 0
 
