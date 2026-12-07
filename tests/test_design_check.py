@@ -670,5 +670,135 @@ class TestDesignCheck(unittest.TestCase):
         self.assertEqual([f for f in check_all(d) if f.rule == "SLOP-FONT"], [])
 
 
+class TestFormControls(unittest.TestCase):
+    """Listes déroulantes et curseurs : règles FORM-* (styles qui ne s'appliquent pas)."""
+
+    def _tmp(self):
+        d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        return d
+
+    def form(self, root):
+        return [f for f in check_all(root) if f.rule.startswith("FORM-")]
+
+    def rules(self, root):
+        return {f.rule: f for f in self.form(root)}
+
+    def test_vendor_mix_blocks(self):
+        d = self._tmp()
+        write(d / "a.css", "input[type=range] { -webkit-appearance: none; appearance: none; }\n"
+                           "input::-webkit-slider-thumb, input::-moz-range-thumb { width: 24px; }\n")
+        f = self.rules(d)["FORM-VENDOR-MIX"]
+        self.assertEqual(f.level, "❌")
+        self.assertEqual(f.where, "a.css:2")
+        self.assertIn("séparer les sélecteurs", f.message)
+
+    def test_vendor_mix_track(self):
+        d = self._tmp()
+        write(d / "a.css", "input::-webkit-slider-runnable-track,\ninput::-moz-range-track { height: 6px; }\n")
+        self.assertIn("FORM-VENDOR-MIX", self.rules(d))
+
+    def test_vendor_separated_no_finding(self):
+        d = self._tmp()
+        write(d / "a.css", "input[type=range] { -webkit-appearance: none; appearance: none; }\n"
+                           "input::-webkit-slider-thumb { -webkit-appearance: none; width: 24px; }\n"
+                           "input::-moz-range-thumb { width: 24px; }\n")
+        self.assertEqual(self.form(d), [])
+
+    def test_picker_mixed_outside_supports_blocks(self):
+        d = self._tmp()
+        write(d / "a.css", "select, ::picker(select) { appearance: base-select; background: #111; }\n")
+        self.assertEqual(self.rules(d)["FORM-VENDOR-MIX"].level, "❌")
+
+    def test_picker_opt_in_only_or_inside_supports_ok(self):
+        d = self._tmp()
+        write(d / "a.css", "select, ::picker(select) { appearance: base-select; }\n"
+                           "@supports (appearance: base-select) {\n"
+                           "  select, ::picker(select) { appearance: base-select; border-radius: 8px; }\n}\n"
+                           "select { appearance: none; }\n")
+        self.assertNotIn("FORM-VENDOR-MIX", self.rules(d))
+
+    def test_webkit_thumb_without_appearance_warns(self):
+        d = self._tmp()
+        write(d / "a.css", "input::-webkit-slider-thumb { width: 24px; height: 24px; background: #fff; }\n")
+        f = self.rules(d)["FORM-RANGE-APPEARANCE"]
+        self.assertEqual(f.level, "⚠️")
+        self.assertEqual(f.where, "a.css:1")
+
+    def test_webkit_thumb_with_appearance_ok(self):
+        for css in ("input[type=range] { appearance: none; }\ninput::-webkit-slider-thumb { width: 24px; }\n",
+                    ".vol { -webkit-appearance: none; }\n.vol::-webkit-slider-thumb { width: 24px; }\n",
+                    "input::-webkit-slider-thumb { -webkit-appearance: none; width: 24px; }\n"):
+            d = self._tmp()
+            write(d / "a.css", css)
+            self.assertNotIn("FORM-RANGE-APPEARANCE", self.rules(d), css)
+
+    def test_select_html_unstyled_warns(self):
+        d = self._tmp()
+        write(d / "i.html", '<html lang="fr"><body>\n<label>Pays <select><option>A</option></select></label>'
+                            "</body></html>\n")
+        f = self.rules(d)["FORM-SELECT-NATIVE"]
+        self.assertEqual(f.level, "⚠️")
+        self.assertEqual(f.where, "i.html:2")
+
+    def test_select_jsx_unstyled_warns(self):
+        d = self._tmp()
+        write(d / "Pays.jsx", "export const Pays = () => (\n  <select name=\"pays\">\n"
+                              "    <option>A</option>\n  </select>\n);\n")
+        self.assertEqual(self.rules(d)["FORM-SELECT-NATIVE"].where, "Pays.jsx:2")
+
+    def test_select_leptos_view_warns(self):
+        d = self._tmp()
+        write(d / "src" / "pays.rs", "view! {\n    <select on:change=move |_| ()>\n"
+                                     "        <option>\"A\"</option>\n    </select>\n}\n")
+        self.assertEqual(self.rules(d)["FORM-SELECT-NATIVE"].where, "src/pays.rs:2")
+
+    def test_select_styled_ok(self):
+        for css in ("select { appearance: none; background-color: #111; }\n",
+                    "option { background-color: #111; color: #eee; }\n"):
+            d = self._tmp()
+            write(d / "i.html", '<html lang="fr"><body><select><option>A</option></select></body></html>\n')
+            write(d / "a.css", css)
+            self.assertNotIn("FORM-SELECT-NATIVE", self.rules(d), css)
+
+    def test_range_unstyled_warns_and_accent_ok(self):
+        d = self._tmp()
+        write(d / "i.html", '<html lang="fr"><body><input type="range" aria-label="Volume"></body></html>\n')
+        self.assertEqual(self.rules(d)["FORM-RANGE-NATIVE"].level, "⚠️")
+        write(d / "a.css", "input { accent-color: #0a7; }\n")
+        self.assertNotIn("FORM-RANGE-NATIVE", self.rules(d))
+
+    def test_dark_page_select_without_color_scheme_warns(self):
+        d = self._tmp()
+        write(d / "i.html", '<html lang="fr"><body><select aria-label="Pays"><option>A</option></select>'
+                            "</body></html>\n")
+        write(d / "a.css", ":root { --bg: #0b0b0b; }\nbody { background: var(--bg); color: #eee; }\n"
+                           "select { appearance: none; }\n")
+        f = self.rules(d)["FORM-COLOR-SCHEME"]
+        self.assertEqual(f.level, "⚠️")
+        write(d / "a.css", ":root { --bg: #0b0b0b; color-scheme: dark; }\n"
+                           "body { background: var(--bg); color: #eee; }\nselect { appearance: none; }\n")
+        self.assertNotIn("FORM-COLOR-SCHEME", self.rules(d))
+
+    def test_light_or_unknown_page_no_color_scheme_finding(self):
+        for css in ("body { background: #fff; color: #111; }\n", "body { background: url(a.png); }\n", ""):
+            d = self._tmp()
+            write(d / "i.html", '<html lang="fr"><body><select aria-label="P"><option>A</option></select>'
+                                "</body></html>\n")
+            write(d / "a.css", css + "select { appearance: none; }\n")
+            self.assertNotIn("FORM-COLOR-SCHEME", self.rules(d), css)
+
+    def test_generated_base_css_passes_its_own_rules(self):
+        from design_audit import base_css
+        for fam in "abcd":
+            tokens = load(ROOT / "templates" / "design" / "presets" / ("famille-%s.tokens.json" % fam))
+            d = self._tmp()
+            write(d / "tokens" / "tokens.css", build_css(tokens))
+            write(d / "tokens" / "base.css", base_css(tokens))
+            write(d / "i.html", '<html lang="fr"><body><label>Pays <select><option>A</option></select></label>'
+                                '<label>Volume <input type="range"></label></body></html>\n')
+            self.assertEqual(self.form(d), [], fam)
+
+
 if __name__ == "__main__":
     unittest.main()

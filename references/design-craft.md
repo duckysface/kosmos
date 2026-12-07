@@ -72,6 +72,46 @@ la clôture.
 - `color-scheme` sur `<html>` si thème sombre ; `<meta name="theme-color">` égal au fond.
 - Images : `width` et `height` posés, `alt` réel, `loading="lazy"` hors premier écran.
 
+#### Contrôles natifs : listes déroulantes et curseurs
+
+Symptôme : le champ `<select>` est stylé mais la liste ouverte garde le surlignage bleu, la police et les angles du
+système ; le curseur `type="range"` reste gris. Quatre causes :
+
+1. **La liste ouverte d'un `<select>` classique ignore presque tout le CSS.** Sur `option`, seules quelques
+   propriétés passent, selon le navigateur et le système (MDN, `<option>` : Chromium peut accepter `color`,
+   `background-color`, `font-family`) ; Safari macOS garde le menu du système. Le surlignage reste celui du système.
+   Seule la **liste personnalisable** (`appearance: base-select` sur `select` et `::picker(select)`, navigateurs Chromium
+   135+ : Chrome, Edge) se stylise entièrement : `::picker(select)`, `option:checked`, `option:hover`, `::checkmark`,
+   `::picker-icon`, `:open`. Ailleurs, la liste classique revient d'elle-même.
+2. **Curseur WebKit sans `appearance: none`** : le bouton (`::-webkit-slider-thumb`) et le rail
+   (`::-webkit-slider-runnable-track`) ne prennent un style qu'avec `-webkit-appearance: none` sur le curseur et sur
+   le bouton.
+3. **Une liste de sélecteurs qui mêle deux moteurs est jetée en entière** :
+   `input::-webkit-slider-thumb, input::-moz-range-thumb { … }` n'est appliqué par aucun navigateur, car chacun
+   ignore toute la règle dès qu'un sélecteur lui est inconnu (MDN, « Selector list »). Même piège avec
+   `::-moz-range-track`, et avec `::picker(select)` à côté d'autres sélecteurs hors d'un
+   `@supports (appearance: base-select)`.
+4. **Thème sombre sans `color-scheme: dark`** : liste ouverte, barres de défilement et champs natifs restent clairs.
+
+Correctif (c'est ce que génère `tokens/base.css`) :
+
+- `:root { color-scheme: dark; }` (ou `light`) selon la surface de page ;
+- `accent-color` (couleur d'action) sur case à cocher, bouton radio, curseur et `progress` ;
+- `select` : `appearance: none`, fond, texte et bordure des jetons, flèche dessinée en `currentColor` (pas d'image
+  à couleur figée), place réservée à droite ; `option` : fond et texte des jetons ;
+- un bloc `@supports (appearance: base-select)` à part : liste ouverte (fond, bordure, rayon, ombre), option
+  survolée et option choisie aux couleurs des jetons ;
+- curseur : une règle par pseudo-élément (`::-webkit-slider-runnable-track`, `::-webkit-slider-thumb`,
+  `::-moz-range-track`, `::-moz-range-progress`, `::-moz-range-thumb`), bouton de 24 px (WCAG 2.5.8), focus visible
+  par `:focus-visible`.
+
+Contrôlé par `kosmos design audit` : `FORM-VENDOR-MIX` (❌), `FORM-RANGE-APPEARANCE`, `FORM-SELECT-NATIVE`,
+`FORM-RANGE-NATIVE`, `FORM-COLOR-SCHEME` (⚠️). Fond de page non mesurable : « non vérifié », pas de constat.
+
+Test à la main : ouvrir la liste et déplacer le curseur dans Chrome (ou Edge), Firefox et Safari ; au clavier,
+Tab jusqu'au champ, flèches et Entrée dans la liste, flèches sur le curseur, anneau de focus visible à chaque étape.
+Sous Windows, vérifier la liste ouverte en thème sombre : c'est là que les couleurs du système se voient.
+
 ### 3.2 Dashboard
 
 - « L'app dans une carte » (ADN-16) ; contenu borné 1 100–1 320 px ; densité 7 par défaut.
@@ -145,6 +185,8 @@ Les chemins `docs/…` ci-dessous désignent le dossier de recherche du projet (
   `design-mobile-apps.md` (navigation par 4 signaux, safe areas, pièges React Native, valeurs de plateforme non
   revérifiées), `web-design-guidelines.md` (champs 16 px, zoom, cibles 24 px, chargement, `color-scheme`),
   `impeccable.md` (plancher typo, pas de titre ≥ 1,25×, premier écran), `design-taste-frontend.md` (pas 1,3× dès 1024 px, 1,2× en dessous, mesure).
+- Contrôles natifs (vérifié le 8 décembre 2026) : MDN « Customizable select elements », « `<option>` »,
+  « Selector list », « color-scheme », « accent-color » ; blog Chrome « A customizable select » (Chrome 135).
 - Dépôts amont : github.com/emilkowalski/skills, github.com/designed-by-ai/skills,
   github.com/vercel-labs/web-interface-guidelines, github.com/pbakaus/impeccable, github.com/leonxlnx/taste-skill.
   Idées reformulées, aucun fichier copié.

@@ -30,7 +30,7 @@ sys.path.insert(0, str(HERE))
 
 from design_check import (BLOCK, LOADER, MARKUP_EXT, MAX_UI_WEIGHTS, RULES, WARN, WEB_EXT,  # noqa: E402
                           JS_EXT, _files as _check_files, _interactive, _style_only, check_all,
-                          motion_var_report, pair_report)
+                          form_report, motion_var_report, pair_report)
 from design_color import luminance, parse_color, to_oklab  # noqa: E402
 from design_dtcg import (_css_name, build_css, build_kotlin, build_rust, build_swift, build_tailwind,  # noqa: E402
                          contrast_matrix, leaves, load, resolve_value, validate)
@@ -66,6 +66,11 @@ COMPUTED_LABELS = {
     "G07-REDUCED": "Mouvement réduit respecté (prefers-reduced-motion)",
     "G08-SCALE": "Échelles de rayons, tailles et graisses contenues",
     "G09-SMALL": "Texte d'au moins 12 px",
+    "FORM-VENDOR-MIX": "Aucune liste de sélecteurs ne mêle deux moteurs (::-webkit-…, ::-moz-…, ::picker)",
+    "FORM-RANGE-APPEARANCE": "Curseur WebKit stylé avec appearance: none",
+    "FORM-SELECT-NATIVE": "Listes déroulantes stylées (appearance, option)",
+    "FORM-RANGE-NATIVE": "Curseurs stylés (accent-color ou bouton)",
+    "FORM-COLOR-SCHEME": "Page sombre : color-scheme: dark pour les listes déroulantes",
 }
 
 
@@ -135,7 +140,21 @@ def _g01_unverified(tokens, pairs):
     return None if tokens or pairs.get("measured") else "ni jetons ni paire texte/fond mesurable"
 
 
-def _verdicts(findings, files, tokens, scan, pairs, motion_unresolved=0):
+def _form_why(forms):
+    """Raisons « non vérifié » des règles FORM-* (None : la règle a de quoi être mesurée)."""
+    if forms is None:
+        return {rid: "listes déroulantes et curseurs non lus" for rid in COMPUTED_LABELS if rid.startswith("FORM-")}
+    return {
+        "FORM-VENDOR-MIX": None if forms["styles"] else "aucune règle CSS lue",
+        "FORM-RANGE-APPEARANCE": None if forms["webkit"] else "aucun ::-webkit-slider-… stylé",
+        "FORM-SELECT-NATIVE": None if forms["selects"] else "aucune liste déroulante <select> lue",
+        "FORM-RANGE-NATIVE": None if forms["ranges"] else "aucun curseur type=\"range\" lu",
+        "FORM-COLOR-SCHEME": ("aucune liste déroulante <select> lue" if not forms["selects"] else
+                              None if forms["page"] or forms["dark_declared"] else "fond de page non mesuré"),
+    }
+
+
+def _verdicts(findings, files, tokens, scan, pairs, motion_unresolved=0, forms=None):
     """(sains, non vérifiés). Une règle n'est ✅ que si au moins un fichier qu'elle vise a été lu (ou, pour les
     garde-fous calculés, si son échantillon n'est pas vide) ; sinon elle part dans « Non vérifié ».
     `pairs` : le `pair_report` du code (mesurées, sans fond trouvé, fond supposé). `motion_unresolved` : durées en
@@ -149,6 +168,7 @@ def _verdicts(findings, files, tokens, scan, pairs, motion_unresolved=0):
         "G02-FIELD": None if tokens else "pas de jetons : bordures de champ non mesurées",
         "G03-FOCUS": None if any(_interactive(t, e) for _r, e, t in files) else "aucun élément interactif lu",
         "G04-HARDCODED": None if colors_read else "aucune couleur lue",
+        **_form_why(forms),
     }
     sain, unverified = [], []
     items = [(r.id, "aucune occurrence", None if exts & r.exts else "aucun fichier %s lu" % _ext_label(r.exts))
@@ -179,10 +199,10 @@ def matrix_markdown(tokens):
     return "\n".join(lines)
 
 
-def render_audit(root, findings, scan, tokens, date, files=(), pairs=None, motion_unresolved=0):
+def render_audit(root, findings, scan, tokens, date, files=(), pairs=None, motion_unresolved=0, forms=None):
     blocks = [f for f in findings if f.level == BLOCK]
     warns = [f for f in findings if f.level == WARN]
-    sain, unverified = _verdicts(findings, list(files), tokens, scan, pairs, motion_unresolved)
+    sain, unverified = _verdicts(findings, list(files), tokens, scan, pairs, motion_unresolved, forms)
 
     def line(f):
         return f"- [ ] `{f.rule}` {f.message}" + (f" ({f.where})" if f.where else "")
@@ -269,7 +289,8 @@ def cmd_audit(args):
     pairs = pair_report(root, scan.get("vars_defined", {}))
     date = today()
     motion = motion_var_report(root, scan.get("vars_defined", {}))["unresolved"]
-    text, counts = render_audit(root, findings, scan, tokens, date, files, pairs, motion)
+    forms = form_report(root, scan.get("vars_defined", {}))
+    text, counts = render_audit(root, findings, scan, tokens, date, files, pairs, motion, forms)
     if warn is None and _inside(dest, root):    # mémoire mise à jour ensuite : refus avant d'écrire le rapport
         bad = safe_io.first_unsafe(root, [".agents/memory/MEMORY.md"])
         if bad:
@@ -476,13 +497,182 @@ _FOCUS_BORDER = """/* L'anneau est un trait : outline. */
 """
 
 
+# Listes déroulantes et curseurs (references/design-craft.md § 3.1) : chaque pseudo-élément propre à un moteur
+# a sa propre règle (une liste qui mêle ::-webkit-… et ::-moz-… est jetée par tous les navigateurs), et la liste
+# personnalisable (appearance: base-select, ::picker(select)) vit dans son @supports : un navigateur qui ne la
+# connaît pas garde la liste classique stylée au-dessus.
+_FORMS = """
+/* Thème des contrôles natifs : liste ouverte, barres de défilement, champs. */
+:root {
+  color-scheme: %(scheme)s;
+}
+
+input[type="checkbox"], input[type="radio"], input[type="range"], progress {
+  accent-color: var(--color-accent-fill);
+}
+
+/* Liste déroulante : flèche dessinée en currentColor (suit la couleur du texte), place réservée à droite. */
+select {
+  -webkit-appearance: none;
+  appearance: none;
+  background-color: var(%(field)s);
+  color: var(--color-text-body);
+  border: 1px solid var(--color-border-field);
+  border-radius: var(%(r_control)s);
+  font-family: inherit;
+  padding-inline-start: var(%(pad)s);
+  padding-inline-end: calc(var(%(pad)s) * 2.5);
+  background-image: linear-gradient(45deg, transparent 50%%, currentColor 50%%),
+    linear-gradient(135deg, currentColor 50%%, transparent 50%%);
+  background-position: calc(100%% - 20px) 50%%, calc(100%% - 15px) 50%%;
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
+}
+
+/* Liste ouverte classique : seules ces couleurs passent (Chromium, Firefox ; Safari macOS garde le menu système). */
+option {
+  background-color: var(%(picker)s);
+  color: var(--color-text-body);
+}
+
+/* Liste personnalisable (Chromium 135+) : liste ouverte, option survolée et option choisie aux couleurs des jetons. */
+@supports (appearance: base-select) {
+  select, ::picker(select) {
+    appearance: base-select;
+  }
+
+  select {
+    background-image: none;
+    padding-inline-end: var(%(pad)s);
+  }
+
+  ::picker(select) {
+    background-color: var(%(picker)s);
+    color: var(--color-text-body);
+    border: 1px solid var(--color-border-default);
+    border-radius: var(%(r_picker)s);
+    box-shadow: var(%(shadow)s);
+  }
+
+  option:hover, option:focus-visible {
+    background-color: var(%(hover)s);
+    color: var(--color-text-strong);
+  }
+
+  option:checked {
+    background-color: var(--color-accent-fill);
+    color: var(--color-accent-fg);
+  }
+}
+
+/* Curseur : une règle par moteur ; bouton de 24 px (WCAG 2.5.8), focus par la règle :focus-visible commune. */
+input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+input[type="range"]::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: var(%(r_track)s);
+  background-color: var(--color-border-field);
+}
+
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 24px;
+  height: 24px;
+  margin-top: -9px;
+  border-radius: 50%%;
+  border: 2px solid var(--color-surface-page);
+  background-color: var(--color-accent-fill);
+}
+
+input[type="range"]::-moz-range-track {
+  height: 6px;
+  border-radius: var(%(r_track)s);
+  background-color: var(--color-border-field);
+}
+
+input[type="range"]::-moz-range-progress {
+  height: 6px;
+  border-radius: var(%(r_track)s);
+  background-color: var(--color-accent-fill);
+}
+
+input[type="range"]::-moz-range-thumb {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%%;
+  border: 2px solid var(--color-surface-page);
+  background-color: var(--color-accent-fill);
+}
+"""
+
+
+def _pick(tokens, group, prefer, among=None):
+    """Nom de variable CSS du premier token préféré qui existe dans `group` (sinon le premier du groupe)."""
+    node = tokens
+    for part in group:
+        node = node.get(part, {}) if isinstance(node, dict) else {}
+    names = [k for k in node if not k.startswith("$")] if isinstance(node, dict) else []
+    if among:
+        names = [n for n in names if n in among] or names
+    name = next((n for n in prefer if n in names), names[0] if names else None)
+    if name is None:
+        return None
+    ttype = "color" if group[:1] == ("role",) else "dimension"
+    return _css_name(group + (name,), ttype)
+
+
+def _color_scheme(tokens):
+    """« dark » ou « light » selon la luminance de la surface de page ; à défaut, le thème déclaré ; sinon None."""
+    surfaces = tokens.get("role", {}).get("surface", {})
+    node = surfaces.get("page") or next((v for k, v in surfaces.items() if not k.startswith("$")), None)
+    try:
+        rgba = parse_color(resolve_value(tokens, node["$value"])) if isinstance(node, dict) else None
+    except (ValueError, KeyError):
+        rgba = None
+    if rgba is not None:
+        lum = luminance(rgba[:3])
+        return "dark" if 1.05 / (lum + 0.05) > (lum + 0.05) / 0.05 else "light"
+    ext = (tokens.get("$extensions") or {}).get("kosmos") or {}
+    return ext.get("theme") if ext.get("theme") in ("dark", "light") else None
+
+
+def forms_css(tokens):
+    """Règles des listes déroulantes et des curseurs, valeurs tirées des jetons (variables émises par build_css)."""
+    ext = (tokens.get("$extensions") or {}).get("kosmos") or {}
+    surfaces = set(ext.get("surfaces") or [])
+    picker = _pick(tokens, ("role", "surface"), ("raised", "card", "panel", "control", "page"), surfaces)
+    hover_prefer = [n for n in ("active", "control-hover", "selection", "raised", "card", "sunken", "panel")
+                    if "--color-surface-" + n != picker]
+    hover = _pick(tokens, ("role", "surface"), hover_prefer, surfaces - {picker[len("--color-surface-"):]})
+    scheme = _color_scheme(tokens)
+    css = _FORMS % {
+        "scheme": scheme or "light dark",
+        "field": _pick(tokens, ("role", "surface"), ("control", "card", "raised", "page"), surfaces),
+        "picker": picker, "hover": hover,
+        "r_control": _pick(tokens, ("radius",), ("control", "field", "box", "badge")),
+        "r_picker": _pick(tokens, ("radius",), ("block", "card", "panel", "box", "tile")),
+        "r_track": _pick(tokens, ("radius",), ("full", "pill", "control", "field")),
+        "shadow": _pick(tokens, ("shadow",), ("float", "md", "lg", "whisper", "sm")),
+        "pad": _pick(tokens, ("space",), ("16", "12", "14", "20")),
+    }
+    if "color-scheme" in build_css(tokens):          # déjà émis par les jetons : pas de doublon
+        css = re.sub(r"\n/\*[^\n]*\*/\n:root \{\n  color-scheme: [^;]+;\n\}\n", "\n", css, count=1)
+    return css
+
+
 def base_css(tokens):
     """base.css selon le type de l'anneau : `shadow` -> box-shadow, `border` -> outline (jamais outline sur une
-    ombre : la déclaration serait invalide et le focus disparaîtrait)."""
+    ombre : la déclaration serait invalide et le focus disparaîtrait). Puis listes déroulantes et curseurs."""
     ring = tokens["role"]["focus"]["ring"]["$type"]
     mobile = resolve_value(tokens, tokens["breakpoint"]["mobile"]["$value"])
     return (GENERATED_MARK + "\n" + _BASE_HEAD % {"mobile": mobile}
-            + (_FOCUS_SHADOW if ring == "shadow" else _FOCUS_BORDER))
+            + (_FOCUS_SHADOW if ring == "shadow" else _FOCUS_BORDER) + forms_css(tokens))
 
 
 def slug(text):

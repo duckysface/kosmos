@@ -4,6 +4,17 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **Dropdowns and range sliders now take the design's styles.** The generated `tokens/base.css` sets `color-scheme` from the page surface (dark or light), `accent-color` on checkboxes, radios, sliders and `progress`, styles `select` (`appearance: none`, token colours, a chevron drawn in `currentColor`) and `option`, and adds a separate `@supports (appearance: base-select)` block that styles the open list (`::picker(select)`, hovered and checked options) in Chromium 135+. Sliders get one rule per engine pseudo-element (`::-webkit-slider-runnable-track`, `::-webkit-slider-thumb`, `::-moz-range-track`, `::-moz-range-progress`, `::-moz-range-thumb`) with a 24 px thumb, never a mixed selector list. Every value is a token variable.
+
+### Added
+
+- **Audit rules for native form controls** (`kosmos design audit`, `design_check.py`): `FORM-VENDOR-MIX` (❌, a selector list that mixes `::-webkit-…` and `::-moz-…`, or `::picker(select)` with other selectors outside `@supports (appearance: base-select)`: every browser drops the whole rule), `FORM-RANGE-APPEARANCE` (⚠️, WebKit thumb or track styled without `appearance: none`), `FORM-SELECT-NATIVE` (⚠️, a `<select>` in HTML, JSX, Vue, Svelte, Astro or a Leptos `view!` with no `appearance` on `select` and no `option` style), `FORM-RANGE-NATIVE` (⚠️, a range input with neither `accent-color` nor a styled thumb) and `FORM-COLOR-SCHEME` (⚠️, a measured dark page with a `<select>` and no `color-scheme: dark`). They are listed in the audit report as ✅ or « non vérifié » (no `<select>`, no slider, page background not measured); the QA /100 weights are unchanged.
+- `references/design-craft.md` § 3.1: « Contrôles natifs : listes déroulantes et curseurs » (four causes, fix, browser support, manual test). One line in `templates/design/component.prompt.md`.
+
 ## [3.1.0] - 2026-12-03
 
 ### Upgrading from 2.x / 3.0

@@ -13,6 +13,7 @@ design-taste-frontend (anti-slop). Voir NOTICE.md.
 import functools
 import json
 import math
+import os
 import re
 import sys
 from dataclasses import dataclass
@@ -23,8 +24,8 @@ from typing import Callable, Optional
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from design_color import composite, contrast, parse_color, to_hex, to_oklab  # noqa: E402
-from design_tokens import (STYLE_EXT, _FUNC, _HEX, _LEN, _read, _style_files, _to_px,  # noqa: E402
-                           duration_ms, expand_vars, resolve_var, scan_styles)
+from design_tokens import (SKIP_DIRS, STYLE_EXT, _FUNC, _HEX, _LEN, _is_skipped_file, _read,  # noqa: E402
+                           _style_files, _to_px, duration_ms, expand_vars, resolve_var, scan_styles)
 
 BLOCK = "❌"
 WARN = "⚠️"
@@ -1264,6 +1265,194 @@ def _eyebrow_findings(files):
     return out
 
 
+# --- contrôles natifs : listes déroulantes (<select>) et curseurs (type="range") ------------------------------
+# Quatre causes de « styles qui ne s'appliquent pas » (references/design-craft.md § 3.1) : liste de sélecteurs qui
+# mêle deux moteurs (la règle entière est jetée), pseudo-éléments ::-webkit-slider-* sans appearance: none,
+# <select> et curseur laissés au style du système, page sombre sans color-scheme: dark.
+
+_VENDOR_EL = re.compile(r"::-(webkit|moz|ms)-[\w-]+", re.I)
+_PICKER = re.compile(r"::picker\(\s*select\s*\)", re.I)
+_APPEARANCE = re.compile(r"(?<![\w-])(?:-webkit-|-moz-)?appearance\s*:\s*([\w-]+)", re.I)
+_APPEARANCE_NONE = re.compile(r"(?<![\w-])(?:-webkit-)?appearance\s*:\s*none(?![\w-])", re.I)
+_WEBKIT_RANGE = re.compile(r"::-webkit-slider-(?:thumb|runnable-track)(?![\w-])", re.I)
+_THUMB = re.compile(r"::-(?:webkit-slider|moz-range)-thumb(?![\w-])", re.I)
+_ACCENT = re.compile(r"(?<![\w-])accent-color\s*:\s*(?!auto\b)[^;}\s]", re.I)
+_SELECT_SEL = re.compile(r"(?<![\w:(-])select(?![\w-])", re.I)
+_OPTION_SEL = re.compile(r"(?<![\w-])option(?![\w-])", re.I)
+_SELECT_TAG = re.compile(r"<select\b" + _TAG + ">", re.I)
+_INPUT_TAG = re.compile(r"<input\b" + _TAG + ">", re.I)
+_FORM_MARKUP = WEB_EXT | {".rs"}
+
+
+def _nested_rules(text):
+    """Règles `sélecteurs { déclarations }` les plus internes, at-rules comprises (@supports, @media, CSS
+    imbriqué) -> [(sélecteur, début du corps, corps, préludes des blocs englobants)]."""
+    out, stack, prev = [], [], 0
+    for m in re.finditer(r"[{}]", text):
+        if m.group(0) == "{":
+            prelude = text[prev:m.start()]
+            prelude = prelude[prelude.rfind(";") + 1:].strip()
+            if stack:
+                stack[-1][2] = True
+            stack.append([prelude, m.end(), False])
+        elif stack:
+            prelude, start, has_child = stack.pop()
+            if not has_child and prelude and not prelude.startswith("@"):
+                out.append((prelude, start, text[start:m.start()], [s[0] for s in stack]))
+        prev = m.end()
+    return out
+
+
+def _rs_files(root):
+    """Fichiers Rust qui contiennent une macro view! (Leptos) : leur balisage compte comme une page."""
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
+        for name in sorted(filenames):
+            if name.lower().endswith(".rs") and not _is_skipped_file(name):
+                path = Path(dirpath) / name
+                text = _read(path)
+                if text and "view!" in text:
+                    yield path.relative_to(root).as_posix(), ".rs", text
+
+
+def _tag_type(tag):
+    return (_attr(tag, "type") or "").strip("\"'{} ").lower()
+
+
+def form_report(root, defined=None):
+    """Listes déroulantes et curseurs : constats FORM-* et ce qui a été lu (pour « non vérifié »).
+    -> {"findings", "selects", "ranges", "page" ("dark", "light" ou None si le fond de page n'est pas mesuré),
+    "styles" (nombre de règles CSS lues)}."""
+    root = Path(root)
+    defined = defined or {}
+    rules, dark_declared = [], False
+    files = list(_files(root))
+    for rel, ext, text in files:
+        if ext in _MARKUP_STYLE or ext in _CSS_EXT:
+            dark_declared = dark_declared or _DARK.search(_blank_comments(text)) is not None
+        if ext not in _CSS_EXT:
+            continue
+        for prelude, start, body, outer in _nested_rules(_style_only(_blank_comments(text), ext)):
+            sels = [s.strip() for s in _split_top(prelude) if s.strip()]
+            rules.append((rel, text, start, body, sels, outer))
+    out = []
+
+    def where(rel, text, pos):
+        return "%s:%d" % (rel, _line_of(text, pos))
+
+    # 1. Liste de sélecteurs qui mêle deux moteurs : un sélecteur inconnu invalide toute la règle.
+    for rel, text, start, body, sels, outer in rules:
+        vendors = {v.lower() for s in sels for v in _VENDOR_EL.findall(s)}
+        if len(vendors) > 1:
+            out.append(Finding("FORM-VENDOR-MIX", BLOCK, "systeme",
+                               "Règle ignorée par tous les navigateurs : séparer les sélecteurs (%s mêlés dans une "
+                               "même liste ; chaque navigateur rejette la règle entière à cause du sélecteur qu'il ne "
+                               "connaît pas)." % ", ".join("::-%s-…" % v for v in sorted(vendors)),
+                               where(rel, text, start), _KOSMOS))
+            continue
+        picker = [s for s in sels if _PICKER.search(s)]
+        guarded = any(o.lower().startswith("@supports") and "base-select" in o.lower() for o in outer)
+        others = [d for d in re.findall(r"(?<![\w-])([\w-]+)\s*:", body) if d.lower() not in
+                  ("appearance", "-webkit-appearance")]
+        if picker and len(picker) < len(sels) and not guarded and others:
+            out.append(Finding("FORM-VENDOR-MIX", BLOCK, "systeme",
+                               "Règle ignorée par les navigateurs qui ne connaissent pas ::picker(select) : séparer "
+                               "les sélecteurs, ou placer la règle dans @supports (appearance: base-select).",
+                               where(rel, text, start), _KOSMOS))
+
+    # Balisage : <select> et curseurs (HTML, JSX, Vue, Svelte, Astro, macro view! de Leptos).
+    selects, ranges = [], []
+    for rel, ext, raw in files + list(_rs_files(root)):
+        if ext not in _FORM_MARKUP:
+            continue
+        text = _rule_text(raw, ext) if ext != ".rs" else raw
+        if ext == ".rs":
+            first = text.find("view!")
+            text = re.sub(r"[^\n]", " ", text[:first]) + text[first:]
+        for m in _SELECT_TAG.finditer(text):
+            selects.append((rel, raw, m.start(), m.group(0)))
+        for m in _INPUT_TAG.finditer(text):
+            if _tag_type(m.group(0)) == "range":
+                ranges.append((rel, raw, m.start(), m.group(0)))
+
+    def tag_has(tags, rx):
+        return any(rx.search(" ".join(v for v in (_attr(t, "class"), _attr(t, "className"), _attr(t, "style"))
+                                      if v)) for _r, _x, _p, t in tags)
+
+    # 2. Bouton ou rail WebKit stylé sans appearance: none (Chrome, Edge, Safari gardent le rendu natif).
+    webkit = [(rel, text, start, body, sels) for rel, text, start, body, sels, _o in rules
+              if any(_WEBKIT_RANGE.search(s) for s in sels) and ":" in body]
+    if webkit:
+        bases = {_WEBKIT_RANGE.sub("", s).strip() for _r, _t, _s, _b, sels in webkit for s in sels}
+
+        def range_target(s):
+            low = s.lower()
+            return ("slider-thumb" in low or "range" in low or "slider" in low or s.strip() in bases
+                    or re.fullmatch(r"input|\*", s.strip(), re.I) is not None)
+        ok = any(_APPEARANCE_NONE.search(body) and any(range_target(s) for s in sels)
+                 for _rel, _t, _s, body, sels, _o in rules) or tag_has(ranges, re.compile(r"appearance-none|"
+                                                                                           r"appearance\s*:\s*none"))
+        if not ok:
+            rel, text, start, _b, _s = webkit[0]
+            out.append(Finding("FORM-RANGE-APPEARANCE", WARN, "systeme",
+                               "Curseur : le style du bouton ou du rail (::-webkit-slider-…) est ignoré par Chrome, "
+                               "Edge et Safari sans appearance: none (et -webkit-appearance: none) sur le curseur et "
+                               "sur ::-webkit-slider-thumb.", where(rel, text, start), _KOSMOS))
+
+    # 3. <select> laissé au style du système.
+    if selects:
+        classes = {c for _r, _x, _p, t in selects for c in (_attr(t, "class") or _attr(t, "className") or "")
+                   .strip("\"'{} ").split()}
+
+        def select_target(s):
+            s = _PICKER.sub("", s)
+            return _SELECT_SEL.search(s) is not None or any(
+                re.search(r"\." + re.escape(c) + r"(?![\w-])", s) for c in classes)
+        styled = any((_APPEARANCE.search(body) and any(select_target(s) for s in sels))
+                     or (any(_OPTION_SEL.search(s) for s in sels) and ":" in body)
+                     for _rel, _t, _s, body, sels, _o in rules) or tag_has(selects, re.compile(
+                         r"appearance-none|appearance\s*:"))
+        if not styled:
+            rel, raw, pos, _tag = selects[0]
+            out.append(Finding("FORM-SELECT-NATIVE", WARN, "systeme",
+                               "Liste déroulante <select> laissée au style du système : aucune règle ne pose "
+                               "appearance sur select ni ne colore option ; la liste ouverte garde les couleurs et "
+                               "la police du système.", where(rel, raw, pos), _KOSMOS))
+
+    # 4. Curseur sans accent-color ni bouton stylé.
+    if ranges:
+        styled = any(any(_THUMB.search(s) for s in sels) and ":" in body or _ACCENT.search(body)
+                     for _rel, _t, _s, body, sels, _o in rules) or tag_has(ranges, re.compile(
+                         r"(?<![\w-])accent-[\w\[]|accent-color\s*:"))
+        if not styled:
+            rel, raw, pos, _tag = ranges[0]
+            out.append(Finding("FORM-RANGE-NATIVE", WARN, "systeme",
+                               "Curseur (type=\"range\") sans style : ni accent-color ni bouton stylé "
+                               "(::-webkit-slider-thumb, ::-moz-range-thumb) ; il garde la couleur du système.",
+                               where(rel, raw, pos), _KOSMOS))
+
+    # 5. Page sombre sans color-scheme: dark. Fond de page mesuré seulement hors at-rule ; sinon non vérifié.
+    page, page_bg = None, None
+    for _rel, _t, _s, body, sels, outer in rules:
+        if outer:
+            continue
+        bgs = _BG_DECL.findall(body)
+        if bgs and any(_norm_selector(s) in _PAGE_SELECTORS for s in sels):
+            page_bg = bgs[-1]
+    if page_bg is not None:
+        kind, c = _bg_kind(page_bg, defined)
+        if kind == "color" and c[3] >= 1:
+            page = "light" if _side_light(c[:3]) else "dark"
+    if selects and page == "dark" and not dark_declared:
+        rel, raw, pos, _tag = selects[0]
+        out.append(Finding("FORM-COLOR-SCHEME", WARN, "a11y",
+                           "Page sombre avec une liste déroulante, sans color-scheme: dark : la liste ouverte, les "
+                           "barres de défilement et les champs natifs restent clairs. Ajouter :root { color-scheme: "
+                           "dark; }.", where(rel, raw, pos), _KOSMOS))
+    return {"findings": out, "selects": len(selects), "ranges": len(ranges), "page": page,
+            "dark_declared": dark_declared, "webkit": len(webkit), "styles": len(rules)}
+
+
 def check_computed(scan, tokens=None, root=None):
     """Garde-fous issus du scan. `root` (facultatif) active les contrôles qui relisent le texte :
     paires color/background, focus, variables sans repli, 11 px en capitales, mouvement réduit.
@@ -1299,6 +1488,7 @@ def check_computed(scan, tokens=None, root=None):
                                "Transitions ou animations sans bloc prefers-reduced-motion.", "", _KOSMOS))
         out += _small_findings(root, scan.get("vars_defined", {}))
         out += _eyebrow_findings(files)
+        out += form_report(root, scan.get("vars_defined", {}))["findings"]
     else:
         for item in scan.get("font_sizes_px", []):
             if 0 < item["value"] < 12:

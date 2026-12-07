@@ -169,6 +169,49 @@ class TestDesignAudit(unittest.TestCase):
             self.assertRegex(base, r"@media \(max-width: \d+px\) \{[^@]*min-height: 44px;")
         self.assertEqual(score(self._seed("a"))["criteres"]["A5"]["points"], 4)
 
+    def test_base_css_form_controls(self):
+        """Listes déroulantes et curseurs : règles séparées par moteur, base-select à part, jetons seulement."""
+        from design_audit import base_css
+        from design_dtcg import build_css
+        import re
+        for f in "abcd":
+            tokens = load(SKILL / "templates" / "design" / "presets" / f"famille-{f}.tokens.json")
+            base = base_css(tokens)
+            theme = tokens["$extensions"]["kosmos"]["theme"]
+            self.assertRegex(base, r":root \{\s*color-scheme: %s;" % theme, f)
+            self.assertNotIn("color-scheme", build_css(tokens), f)          # pas de doublon
+            self.assertRegex(base, r"accent-color: var\(--color-accent-fill\)", f)
+            self.assertRegex(base, r"(?m)^select \{[^}]*appearance: none;", f)
+            self.assertRegex(base, r"(?m)^option \{[^}]*background-color: var\(--color-surface-", f)
+            self.assertIn("currentColor", base, f)
+            self.assertNotIn("data:image", base, f)
+            self.assertRegex(base, r"@supports \(appearance: base-select\) \{\s*select, ::picker\(select\) \{\s*"
+                                   r"appearance: base-select;\s*\}", f)
+            self.assertRegex(base, r"::picker\(select\) \{[^}]*border-radius: var\(--radius-", f)
+            self.assertRegex(base, r"option:checked \{[^}]*var\(--color-accent-fill\)", f)
+            for pseudo in ("::-webkit-slider-runnable-track", "::-webkit-slider-thumb", "::-moz-range-track",
+                           "::-moz-range-thumb", "::-moz-range-progress"):
+                self.assertRegex(base, r"(?m)^input\[type=\"range\"\]%s \{" % re.escape(pseudo), (f, pseudo))
+            self.assertRegex(base, r"::-webkit-slider-thumb \{[^}]*-webkit-appearance: none;[^}]*width: 24px;", f)
+            self.assertRegex(base, r"::-moz-range-thumb \{[^}]*width: 24px;[^}]*height: 24px;", f)
+            # aucune liste ne mélange deux moteurs ; aucune couleur en dur ; chaque var() est émise par build_css
+            for sel in re.findall(r"([^{};]+)\{", base):
+                self.assertFalse("-webkit-" in sel and "-moz-" in sel, sel)
+            self.assertNotRegex(base, r"#[0-9a-fA-F]{3,8}\b|rgba?\(", f)
+            defined = set(re.findall(r"(--[\w-]+):", build_css(tokens)))
+            for name in re.findall(r"var\((--[\w-]+)", base):
+                self.assertIn(name, defined, (f, name))
+            self.assertEqual(base.count("{"), base.count("}"), f)
+
+    def test_audit_lists_form_rules(self):
+        empty = self.tmp / "form-vide"
+        write(empty / "a.css", "p { color: #111; background: #fff; }\n")
+        out = self.tmp / "form-vide.md"
+        run(["audit", empty, "--out", out, "--json"])
+        text = out.read_text(encoding="utf-8")
+        self.assertIn("`FORM-SELECT-NATIVE`", text.split("## Non vérifié", 1)[1])
+        self.assertIn("`FORM-VENDOR-MIX`", text.split("## ✅ Sain", 1)[1].split("\n## ", 1)[0])
+
     def test_seed_durations_consistent(self):                   # I3
         import re
         for f in "abcd":

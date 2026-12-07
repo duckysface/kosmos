@@ -175,6 +175,7 @@ kosmos design qa ./mon-projet            # → docs/design/qa.md
 - **85 ou plus, avec au moins 24/30 en accessibilité** : livrable. 75–84 : à peaufiner. 60–74 : fragile. Sous 60 : retour à Réparer.
 - **Le contraste est mesuré contre le vrai fond** : cascade CSS, élément HTML parent qui pose le fond, transparence, style écrit dans le HTML.
 - **Ce que l'outil ne peut pas mesurer est marqué « non vérifié » et ne rapporte aucun point** : dégradé, photo, ordre des fichiers CSS inconnu. Une supposition ne donne jamais ✅ ni ❌.
+- **Listes déroulantes et curseurs aux couleurs du design** : le `base.css` généré stylise `<select>`, sa liste ouverte et les curseurs à partir des jetons, et l'audit signale les mélanges de sélecteurs qui font ignorer ces styles par les navigateurs.
 
 Grille et seuils : [`references/design-qa.md`](references/design-qa.md). Toutes les options : [référence des commandes](docs/commands.md#design-sub-commands).
 

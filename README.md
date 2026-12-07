@@ -175,6 +175,7 @@ kosmos design qa ./my-project            # → docs/design/qa.md
 - **85 or more with accessibility of at least 24/30** is deliverable; 75–84 needs polish; 60–74 is fragile; below 60 goes back to Repair.
 - **Contrast is measured against the real background**: CSS cascade, the HTML parent that sets the background, transparency, inline styles.
 - **Anything the tool cannot measure is marked « non vérifié » (not verified) and earns no points**: gradients, photos, an unknown CSS file order. A guess is never a ✅ or a ❌.
+- **Dropdowns and sliders take the design's colours**: the generated `base.css` styles `<select>`, its open list and range sliders from the tokens, and the audit flags the selector mixes that make browsers drop those styles.
 
 Grid and thresholds: [`references/design-qa.md`](references/design-qa.md). Every option: [command reference](docs/commands.md#design-sub-commands).
 
