@@ -283,13 +283,13 @@ def cmd_audit(args):
                 print(f"Jetons illisibles : {e}", file=sys.stderr)
                 return 2
             print(f"⚠ Jetons trouvés mais illisibles, ignorés ({tokens_path}) : {e}", file=sys.stderr)
-    findings = check_all(root, tokens=tokens)
     scan = scan_styles(root)
+    forms = form_report(root, scan.get("vars_defined", {}))      # calculé une fois : constats et « non vérifié »
+    findings = check_all(root, tokens=tokens, forms=forms)
     files = list(_check_files(root))
     pairs = pair_report(root, scan.get("vars_defined", {}))
     date = today()
     motion = motion_var_report(root, scan.get("vars_defined", {}))["unresolved"]
-    forms = form_report(root, scan.get("vars_defined", {}))
     text, counts = render_audit(root, findings, scan, tokens, date, files, pairs, motion, forms)
     if warn is None and _inside(dest, root):    # mémoire mise à jour ensuite : refus avant d'écrire le rapport
         bad = safe_io.first_unsafe(root, [".agents/memory/MEMORY.md"])
@@ -529,6 +529,11 @@ select {
   background-repeat: no-repeat;
 }
 
+/* Écriture de droite à gauche : la place réservée passe à gauche (padding logique), la flèche aussi. */
+select:dir(rtl) {
+  background-position: 10px 50%%, 15px 50%%;
+}
+
 /* Liste ouverte classique : seules ces couleurs passent (Chromium, Firefox ; Safari macOS garde le menu système). */
 option {
   background-color: var(%(picker)s);
@@ -586,7 +591,7 @@ input[type="range"]::-webkit-slider-thumb {
   height: 24px;
   margin-top: -9px;
   border-radius: 50%%;
-  border: 2px solid var(--color-surface-page);
+  border: 2px solid var(%(edge)s);
   background-color: var(--color-accent-fill);
 }
 
@@ -606,7 +611,7 @@ input[type="range"]::-moz-range-thumb {
   width: 24px;
   height: 24px;
   border-radius: 50%%;
-  border: 2px solid var(--color-surface-page);
+  border: 2px solid var(%(edge)s);
   background-color: var(--color-accent-fill);
 }
 """
@@ -655,6 +660,7 @@ def forms_css(tokens):
         "scheme": scheme or "light dark",
         "field": _pick(tokens, ("role", "surface"), ("control", "card", "raised", "page"), surfaces),
         "picker": picker, "hover": hover,
+        "edge": _pick(tokens, ("role", "surface"), ("page", "app", "canvas", "shell", "card"), surfaces),
         "r_control": _pick(tokens, ("radius",), ("control", "field", "box", "badge")),
         "r_picker": _pick(tokens, ("radius",), ("block", "card", "panel", "box", "tile")),
         "r_track": _pick(tokens, ("radius",), ("full", "pill", "control", "field")),

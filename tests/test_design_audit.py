@@ -211,6 +211,17 @@ class TestDesignAudit(unittest.TestCase):
         text = out.read_text(encoding="utf-8")
         self.assertIn("`FORM-SELECT-NATIVE`", text.split("## Non vérifié", 1)[1])
         self.assertIn("`FORM-VENDOR-MIX`", text.split("## ✅ Sain", 1)[1].split("\n## ", 1)[0])
+        unverified = text.split("## Non vérifié", 1)[1].split("\n## ", 1)[0]
+        self.assertRegex(unverified, r"`FORM-RANGE-APPEARANCE`[^\n]*non vérifié \(aucun ::-webkit-slider-… stylé\)")
+        self.assertRegex(unverified, r"`FORM-COLOR-SCHEME`[^\n]*non vérifié \(aucune liste déroulante")
+        page = self.tmp / "form-fond"
+        write(page / "a.css", "body { background: url(a.png); color: #eee; }\nselect { appearance: none; }\n")
+        write(page / "i.html", '<html lang="fr"><body><select aria-label="P"><option>A</option></select>'
+                               "</body></html>\n")
+        out = self.tmp / "form-fond.md"
+        run(["audit", page, "--out", out, "--json"])
+        unverified = out.read_text(encoding="utf-8").split("## Non vérifié", 1)[1].split("\n## ", 1)[0]
+        self.assertRegex(unverified, r"`FORM-COLOR-SCHEME`[^\n]*non vérifié \(fond de page non mesuré\)")
 
     def test_seed_durations_consistent(self):                   # I3
         import re

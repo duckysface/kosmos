@@ -1277,7 +1277,16 @@ _APPEARANCE_NONE = re.compile(r"(?<![\w-])(?:-webkit-)?appearance\s*:\s*none(?![
 _WEBKIT_RANGE = re.compile(r"::-webkit-slider-(?:thumb|runnable-track)(?![\w-])", re.I)
 _THUMB = re.compile(r"::-(?:webkit-slider|moz-range)-thumb(?![\w-])", re.I)
 _ACCENT = re.compile(r"(?<![\w-])accent-color\s*:\s*(?!auto\b)[^;}\s]", re.I)
-_SELECT_SEL = re.compile(r"(?<![\w:(-])select(?![\w-])", re.I)
+_NOT_RANGE_ACCENT = re.compile(r"checkbox|radio|progress", re.I)
+# `select` en sélecteur de type : pas `.select`, `#select`, `[select]` ni `x-select` (attributs retirés avant).
+_SELECT_SEL = re.compile(r"(?:^|[\s>+~(,])select(?![\w-])", re.I)
+_RANGE_TYPE = re.compile(r"\[\s*type\s*=\s*[\"']?range[\"']?\s*(?:[is]\s*)?\]", re.I)
+_RANGE_EL = re.compile(r"::-(?:webkit-slider|moz-range)-[\w-]+", re.I)
+# color-scheme sombre seulement : `light dark` suit le système et laisse la liste claire sur un système clair.
+_DARK_ONLY = re.compile(r"(?<![\w-])color-scheme\s*:\s*(?:only\s+)?dark\s*(?:!important\s*)?(?=[;}\"']|$)"
+                        r"|name\s*=\s*[\"']color-scheme[\"'][^>]*content\s*=\s*[\"'](?:only\s+)?dark[\"']"
+                        r"|content\s*=\s*[\"'](?:only\s+)?dark[\"'][^>]*name\s*=\s*[\"']color-scheme[\"']", re.I | re.M)
+_QUOTED = re.compile(r"\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*'")
 _OPTION_SEL = re.compile(r"(?<![\w-])option(?![\w-])", re.I)
 _SELECT_TAG = re.compile(r"<select\b" + _TAG + ">", re.I)
 _INPUT_TAG = re.compile(r"<input\b" + _TAG + ">", re.I)
@@ -1288,7 +1297,8 @@ def _nested_rules(text):
     """Règles `sélecteurs { déclarations }` les plus internes, at-rules comprises (@supports, @media, CSS
     imbriqué) -> [(sélecteur, début du corps, corps, préludes des blocs englobants)]."""
     out, stack, prev = [], [], 0
-    for m in re.finditer(r"[{}]", text):
+    scan = _QUOTED.sub(lambda q: re.sub(r"[^\n]", " ", q.group(0)), text)   # accolades des chaînes ignorées
+    for m in re.finditer(r"[{}]", scan):
         if m.group(0) == "{":
             prelude = text[prev:m.start()]
             prelude = prelude[prelude.rfind(";") + 1:].strip()
@@ -1319,6 +1329,13 @@ def _tag_type(tag):
     return (_attr(tag, "type") or "").strip("\"'{} ").lower()
 
 
+def _class_rx(tags):
+    """Une seule expression pour les classes portées par ces balises (`.a`, `.b`…), ou None."""
+    classes = sorted({c for _r, _x, _p, t in tags for c in (_attr(t, "class") or _attr(t, "className") or "")
+                      .strip("\"'{} ").split() if re.fullmatch(r"[\w-]+", c)})
+    return re.compile(r"\.(?:%s)(?![\w-])" % "|".join(map(re.escape, classes))) if classes else None
+
+
 def form_report(root, defined=None):
     """Listes déroulantes et curseurs : constats FORM-* et ce qui a été lu (pour « non vérifié »).
     -> {"findings", "selects", "ranges", "page" ("dark", "light" ou None si le fond de page n'est pas mesuré),
@@ -1329,7 +1346,7 @@ def form_report(root, defined=None):
     files = list(_files(root))
     for rel, ext, text in files:
         if ext in _MARKUP_STYLE or ext in _CSS_EXT:
-            dark_declared = dark_declared or _DARK.search(_blank_comments(text)) is not None
+            dark_declared = dark_declared or _DARK_ONLY.search(_blank_comments(text)) is not None
         if ext not in _CSS_EXT:
             continue
         for prelude, start, body, outer in _nested_rules(_style_only(_blank_comments(text), ext)):
@@ -1351,7 +1368,8 @@ def form_report(root, defined=None):
                                where(rel, text, start), _KOSMOS))
             continue
         picker = [s for s in sels if _PICKER.search(s)]
-        guarded = any(o.lower().startswith("@supports") and "base-select" in o.lower() for o in outer)
+        guarded = any(o.lower().startswith("@supports") and "base-select" in o.lower()
+                      and not re.search(r"(?<![\w-])not(?![\w-])", o, re.I) for o in outer)
         others = [d for d in re.findall(r"(?<![\w-])([\w-]+)\s*:", body) if d.lower() not in
                   ("appearance", "-webkit-appearance")]
         if picker and len(picker) < len(sels) and not guarded and others:
@@ -1382,14 +1400,19 @@ def form_report(root, defined=None):
     # 2. Bouton ou rail WebKit stylé sans appearance: none (Chrome, Edge, Safari gardent le rendu natif).
     webkit = [(rel, text, start, body, sels) for rel, text, start, body, sels, _o in rules
               if any(_WEBKIT_RANGE.search(s) for s in sels) and ":" in body]
+    range_cls = _class_rx(ranges)
+
+    def range_target(s):
+        """Sélecteur qui vise un curseur : type=range, pseudo-élément de curseur, classe portée par un curseur du
+        balisage, `input` ou `*` nus."""
+        s = s.strip()
+        return (_RANGE_TYPE.search(s) is not None or _RANGE_EL.search(s) is not None
+                or (range_cls is not None and range_cls.search(s) is not None)
+                or re.fullmatch(r"input|\*", s, re.I) is not None)
     if webkit:
         bases = {_WEBKIT_RANGE.sub("", s).strip() for _r, _t, _s, _b, sels in webkit for s in sels}
-
-        def range_target(s):
-            low = s.lower()
-            return ("slider-thumb" in low or "range" in low or "slider" in low or s.strip() in bases
-                    or re.fullmatch(r"input|\*", s.strip(), re.I) is not None)
-        ok = any(_APPEARANCE_NONE.search(body) and any(range_target(s) for s in sels)
+        bases.discard("")
+        ok = any(_APPEARANCE_NONE.search(body) and any(range_target(s) or s.strip() in bases for s in sels)
                  for _rel, _t, _s, body, sels, _o in rules) or tag_has(ranges, re.compile(r"appearance-none|"
                                                                                            r"appearance\s*:\s*none"))
         if not ok:
@@ -1401,13 +1424,11 @@ def form_report(root, defined=None):
 
     # 3. <select> laissé au style du système.
     if selects:
-        classes = {c for _r, _x, _p, t in selects for c in (_attr(t, "class") or _attr(t, "className") or "")
-                   .strip("\"'{} ").split()}
+        select_cls = _class_rx(selects)
 
         def select_target(s):
-            s = _PICKER.sub("", s)
-            return _SELECT_SEL.search(s) is not None or any(
-                re.search(r"\." + re.escape(c) + r"(?![\w-])", s) for c in classes)
+            s = re.sub(r"\[[^\]]*\]", "", _PICKER.sub("", s))
+            return _SELECT_SEL.search(s) is not None or (select_cls is not None and select_cls.search(s) is not None)
         styled = any((_APPEARANCE.search(body) and any(select_target(s) for s in sels))
                      or (any(_OPTION_SEL.search(s) for s in sels) and ":" in body)
                      for _rel, _t, _s, body, sels, _o in rules) or tag_has(selects, re.compile(
@@ -1421,7 +1442,9 @@ def form_report(root, defined=None):
 
     # 4. Curseur sans accent-color ni bouton stylé.
     if ranges:
-        styled = any(any(_THUMB.search(s) for s in sels) and ":" in body or _ACCENT.search(body)
+        # accent-color est hérité : il compte sauf sur une règle qui ne vise que cases, boutons radio ou progress.
+        styled = any(any(_THUMB.search(s) for s in sels) and ":" in body
+                     or (_ACCENT.search(body) and not all(_NOT_RANGE_ACCENT.search(s) for s in sels))
                      for _rel, _t, _s, body, sels, _o in rules) or tag_has(ranges, re.compile(
                          r"(?<![\w-])accent-[\w\[]|accent-color\s*:"))
         if not styled:
@@ -1453,7 +1476,7 @@ def form_report(root, defined=None):
             "dark_declared": dark_declared, "webkit": len(webkit), "styles": len(rules)}
 
 
-def check_computed(scan, tokens=None, root=None):
+def check_computed(scan, tokens=None, root=None, forms=None):
     """Garde-fous issus du scan. `root` (facultatif) active les contrôles qui relisent le texte :
     paires color/background, focus, variables sans repli, 11 px en capitales, mouvement réduit.
     Avec `root`, les paires en dur sont mesurées même avec des tokens. Sans `root`, G01 (paires), G03, G05, G07 et l'exemption des 11 px en capitales sont ignorés."""
@@ -1488,7 +1511,7 @@ def check_computed(scan, tokens=None, root=None):
                                "Transitions ou animations sans bloc prefers-reduced-motion.", "", _KOSMOS))
         out += _small_findings(root, scan.get("vars_defined", {}))
         out += _eyebrow_findings(files)
-        out += form_report(root, scan.get("vars_defined", {}))["findings"]
+        out += (forms if forms is not None else form_report(root, scan.get("vars_defined", {})))["findings"]
     else:
         for item in scan.get("font_sizes_px", []):
             if 0 < item["value"] < 12:
@@ -1518,15 +1541,16 @@ def check_computed(scan, tokens=None, root=None):
     return out
 
 
-def check_all(root, tokens_path=None, tokens=None):
-    """Règles regex + garde-fous calculés, triés ❌ puis ⚠️ (ordre stable). `tokens` : jeu déjà chargé."""
+def check_all(root, tokens_path=None, tokens=None, forms=None):
+    """Règles regex + garde-fous calculés, triés ❌ puis ⚠️ (ordre stable). `tokens` : jeu déjà chargé.
+    `forms` : un `form_report` déjà calculé (sinon il est calculé ici)."""
     root = Path(root)
     if tokens is None and tokens_path is not None:
         from design_dtcg import load
         tokens = load(tokens_path)
     regex = check_files(root)
     motion = {f.where for f in regex if f.rule == "MOTION-LONG"}
-    computed = [f for f in check_computed(scan_styles(root), tokens, root)
+    computed = [f for f in check_computed(scan_styles(root), tokens, root, forms)
                 if not (f.rule == "MOTION-LONG" and f.where in motion)]   # jamais deux constats sur une même ligne
     findings = regex + computed
     return sorted(findings, key=lambda f: 0 if f.level == BLOCK else 1)

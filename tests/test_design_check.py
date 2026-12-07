@@ -776,6 +776,10 @@ class TestFormControls(unittest.TestCase):
                            "select { appearance: none; }\n")
         f = self.rules(d)["FORM-COLOR-SCHEME"]
         self.assertEqual(f.level, "⚠️")
+        self.assertEqual(f.where, "i.html:1")
+        write(d / "a.css", ":root { --bg: #0b0b0b; color-scheme: light dark; }\n"
+                           "body { background: var(--bg); color: #eee; }\nselect { appearance: none; }\n")
+        self.assertIn("FORM-COLOR-SCHEME", self.rules(d))       # light dark : clair si le système est clair
         write(d / "a.css", ":root { --bg: #0b0b0b; color-scheme: dark; }\n"
                            "body { background: var(--bg); color: #eee; }\nselect { appearance: none; }\n")
         self.assertNotIn("FORM-COLOR-SCHEME", self.rules(d))
@@ -787,6 +791,93 @@ class TestFormControls(unittest.TestCase):
                                 "</body></html>\n")
             write(d / "a.css", css + "select { appearance: none; }\n")
             self.assertNotIn("FORM-COLOR-SCHEME", self.rules(d), css)
+
+    def test_quoted_brace_does_not_cut_rule(self):
+        d = self._tmp()
+        write(d / "a.css", "@supports (appearance: base-select) {\n"
+                           '  a::after { content: "}"; }\n'
+                           "  select, ::picker(select) { appearance: base-select; border-radius: 8px; }\n}\n"
+                           "select { appearance: none; }\n")
+        self.assertNotIn("FORM-VENDOR-MIX", self.rules(d))
+        d = self._tmp()
+        write(d / "a.css", "a::before { content: '{'; }\n"
+                           "input::-webkit-slider-thumb, input::-moz-range-thumb { width: 24px; }\n")
+        self.assertEqual(self.rules(d)["FORM-VENDOR-MIX"].where, "a.css:2")
+
+    def test_supports_not_is_not_guarded(self):
+        d = self._tmp()
+        write(d / "a.css", "@supports not (appearance: base-select) {\n"
+                           "  select, ::picker(select) { appearance: base-select; background: #111; }\n}\n")
+        self.assertEqual(self.rules(d)["FORM-VENDOR-MIX"].where, "a.css:2")
+
+    def test_range_appearance_needs_a_range_selector(self):
+        d = self._tmp()
+        write(d / "a.css", ".range-filters select { appearance: none; }\n"
+                           "input::-webkit-slider-thumb { width: 24px; }\n")
+        self.assertIn("FORM-RANGE-APPEARANCE", self.rules(d))
+
+    def test_range_appearance_on_class_used_by_range_input(self):
+        d = self._tmp()
+        write(d / "i.html", '<html lang="fr"><body><input class="vol" type="range" aria-label="V"></body></html>\n')
+        write(d / "a.css", ".vol { -webkit-appearance: none; }\n"
+                           "input[type=range]::-webkit-slider-thumb { width: 24px; }\n")
+        self.assertNotIn("FORM-RANGE-APPEARANCE", self.rules(d))
+
+    def test_accent_on_checkbox_only_does_not_style_range(self):
+        d = self._tmp()
+        write(d / "i.html", '<html lang="fr"><body><input type="range" aria-label="V"></body></html>\n')
+        write(d / "a.css", 'input[type="checkbox"] { accent-color: #0a7; }\n')
+        self.assertIn("FORM-RANGE-NATIVE", self.rules(d))
+        write(d / "a.css", ":root { accent-color: #0a7; }\n")
+        self.assertNotIn("FORM-RANGE-NATIVE", self.rules(d))
+
+    def test_select_class_or_attribute_is_not_a_select(self):
+        for css in (".select { appearance: none; }\n", "[select] { appearance: none; }\n"):
+            d = self._tmp()
+            write(d / "i.html", '<html lang="fr"><body><select aria-label="P"><option>A</option></select>'
+                                "</body></html>\n")
+            write(d / "a.css", css)
+            self.assertIn("FORM-SELECT-NATIVE", self.rules(d), css)
+
+    def test_form_report_computed_once(self):
+        import design_check
+        d = self._tmp()
+        write(d / "i.html", '<html lang="fr"><body><select aria-label="P"><option>A</option></select></body></html>\n')
+        report = design_check.form_report(d)
+        with mock.patch.object(design_check, "form_report", side_effect=AssertionError("recalculé")):
+            ids = {f.rule for f in design_check.check_all(d, forms=report)}
+        self.assertIn("FORM-SELECT-NATIVE", ids)
+
+    def test_generated_base_css_without_page_surface(self):
+        import json
+        from design_audit import base_css
+        from design_dtcg import validate
+        raw = PRESET_A.read_text(encoding="utf-8")
+        raw = raw.replace("{role.surface.page}", "{role.surface.canvas}")
+        tokens = json.loads(raw)
+        surf = tokens["role"]["surface"]
+        tokens["role"]["surface"] = {("canvas" if k == "page" else k): v for k, v in surf.items()}
+        ext = tokens["$extensions"]["kosmos"]
+        ext["surfaces"] = ["canvas" if s == "page" else s for s in ext["surfaces"]]
+        tokens = json.loads(json.dumps(tokens).replace('"page"', '"canvas"'))
+        self.assertEqual(validate(tokens), [])
+        css, base = build_css(tokens), base_css(tokens)
+        defined = set(re.findall(r"(--[\w-]+):", css))
+        for name in re.findall(r"var\((--[\w-]+)", base):
+            self.assertIn(name, defined, name)
+        self.assertIn("color-scheme: dark", base)
+        d = self._tmp()
+        write(d / "tokens" / "tokens.css", css)
+        write(d / "tokens" / "base.css", base)
+        self.assertNotIn("G05-UNDEFINED", {f.rule for f in check_all(d)})
+
+    def test_select_chevron_follows_rtl(self):
+        from design_audit import base_css
+        base = base_css(load(PRESET_A))
+        m = re.search(r"select:dir\(rtl\) \{([^}]*)\}", base)
+        self.assertIsNotNone(m)
+        self.assertRegex(m.group(1), r"background-position: 10px 50%, 15px 50%;")
+        self.assertNotRegex(base, r"#[0-9a-fA-F]{3,8}\b|rgba?\(")
 
     def test_generated_base_css_passes_its_own_rules(self):
         from design_audit import base_css

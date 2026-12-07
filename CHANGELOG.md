@@ -8,7 +8,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
-- **Dropdowns and range sliders now take the design's styles.** The generated `tokens/base.css` sets `color-scheme` from the page surface (dark or light), `accent-color` on checkboxes, radios, sliders and `progress`, styles `select` (`appearance: none`, token colours, a chevron drawn in `currentColor`) and `option`, and adds a separate `@supports (appearance: base-select)` block that styles the open list (`::picker(select)`, hovered and checked options) in Chromium 135+. Sliders get one rule per engine pseudo-element (`::-webkit-slider-runnable-track`, `::-webkit-slider-thumb`, `::-moz-range-track`, `::-moz-range-progress`, `::-moz-range-thumb`) with a 24 px thumb, never a mixed selector list. Every value is a token variable.
+- **Dropdowns and range sliders now take the design's styles.** The generated `tokens/base.css` sets `color-scheme` from the page surface (dark or light), `accent-color` on checkboxes, radios, sliders and `progress`, styles `select` (`appearance: none`, token colours, a chevron drawn in `currentColor` that moves left in right-to-left pages) and `option`, and adds a separate `@supports (appearance: base-select)` block that styles the open list (`::picker(select)`, hovered and checked options) in Chromium 135+. Sliders get one rule per engine pseudo-element (`::-webkit-slider-runnable-track`, `::-webkit-slider-thumb`, `::-moz-range-track`, `::-moz-range-progress`, `::-moz-range-thumb`) with a 24 px thumb, never a mixed selector list. Every value is a token variable.
 
 ### Added
 

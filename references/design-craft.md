@@ -83,9 +83,9 @@ système ; le curseur `type="range"` reste gris. Quatre causes :
    Seule la **liste personnalisable** (`appearance: base-select` sur `select` et `::picker(select)`, navigateurs Chromium
    135+ : Chrome, Edge) se stylise entièrement : `::picker(select)`, `option:checked`, `option:hover`, `::checkmark`,
    `::picker-icon`, `:open`. Ailleurs, la liste classique revient d'elle-même.
-2. **Curseur WebKit sans `appearance: none`** : le bouton (`::-webkit-slider-thumb`) et le rail
-   (`::-webkit-slider-runnable-track`) ne prennent un style qu'avec `-webkit-appearance: none` sur le curseur et sur
-   le bouton.
+2. **Curseur WebKit sans `appearance: none`** : pour que le bouton (`::-webkit-slider-thumb`) et le rail
+   (`::-webkit-slider-runnable-track`) prennent un style dans Chrome, Edge et Safari, la pratique courante pose
+   `-webkit-appearance: none` sur le curseur et sur le bouton (non confirmé par MDN : à vérifier au test à la main).
 3. **Une liste de sélecteurs qui mêle deux moteurs est jetée en entière** :
    `input::-webkit-slider-thumb, input::-moz-range-thumb { … }` n'est appliqué par aucun navigateur, car chacun
    ignore toute la règle dès qu'un sélecteur lui est inconnu (MDN, « Selector list »). Même piège avec
@@ -107,6 +107,10 @@ Correctif (c'est ce que génère `tokens/base.css`) :
 
 Contrôlé par `kosmos design audit` : `FORM-VENDOR-MIX` (❌), `FORM-RANGE-APPEARANCE`, `FORM-SELECT-NATIVE`,
 `FORM-RANGE-NATIVE`, `FORM-COLOR-SCHEME` (⚠️). Fond de page non mesurable : « non vérifié », pas de constat.
+Limites de ces règles : `color-scheme: light dark` ne compte pas comme sombre (la liste reste claire sur un système
+clair) ; un `appearance` posé par `:has(select)` ou par une classe absente du balisage n'est pas reconnu ; le CSS
+écrit en JavaScript (styled-components, `colorScheme`) et les classes Tailwind de `body` ne sont pas lus ; un seul
+pseudo-élément `::-webkit-…` mêlé à des sélecteurs ordinaires n'est pas signalé.
 
 Test à la main : ouvrir la liste et déplacer le curseur dans Chrome (ou Edge), Firefox et Safari ; au clavier,
 Tab jusqu'au champ, flèches et Entrée dans la liste, flèches sur le curseur, anneau de focus visible à chaque étape.
