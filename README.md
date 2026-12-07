@@ -1,10 +1,8 @@
 # Kosmos
 
-> Formerly **design-to-dev**. The `design-to-dev` command still works as an alias, and existing projects keep working unchanged.
+**Turn a design export into a coding-ready project: tidied, secured, and with a shared memory every agent can pick up.**
 
-**Turn a design export into a coding-ready project — with a shared memory every agent can pick up.**
-
-Works on exports from Claude Design, Figma, v0, Lovable, Bolt, or a hand-made folder of mockups.
+Works on exports from Claude Design, Figma, v0, Lovable, Bolt, or a hand-made folder of mockups. It can also create, improve or repair the design itself.
 Skill for **Claude Code** and **Codex** · the memory is also read by Cursor, Gemini CLI and Copilot · Windows, macOS, Linux
 
 [![npm](https://img.shields.io/npm/v/kosmos-skill)](https://www.npmjs.com/package/kosmos-skill)
@@ -13,9 +11,25 @@ Skill for **Claude Code** and **Codex** · the memory is also read by Cursor, Ge
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue)](https://www.python.org)
 [![Node 18+](https://img.shields.io/badge/node-18%2B-blue)](https://nodejs.org)
 
-[Français](README.fr.md) · [Full command reference](docs/commands.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
+[Français](README.fr.md) · [Command reference](docs/commands.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
+
+> Formerly **design-to-dev**. The `design-to-dev` command still works as an alias, and existing projects keep working. Upgrading: see [From design-to-dev 2.x](#from-design-to-dev-2x).
 
 ---
+
+## Contents
+
+- [What it does](#what-it-does)
+- [Quick start](#quick-start)
+- [How it works](#how-it-works)
+- [Design: create, improve, repair](#design-create-improve-repair)
+- [Security by default](#security-by-default)
+- [The shared memory](#the-shared-memory)
+- [Cleanup tools: duplicates and AI traces](#cleanup-tools-duplicates-and-ai-traces)
+- [What you get](#what-you-get)
+- [Other install methods](#other-install-methods)
+- [Safeguards, privacy and license](#safeguards-privacy-and-license)
+- [Reference](#reference)
 
 ## What it does
 
@@ -31,106 +45,41 @@ My Design System/
 └── screen 1.html  screen-1-final.html
 ```
 
-Kosmos turns it into a real project, in four moves:
+Kosmos turns it into a real project:
 
 1. **Tidy up**: sorts files, proposes a clean tree, **waits for your approval**, then builds a copy with every path rewritten. Your original folder is never modified.
-2. **Keep your work**: every screen you already made is preserved and mapped to its future route and endpoint — not rebuilt from scratch.
-3. **Secure the base**: checks for vulnerable libraries, hidden code and secrets before a single line of backend is written.
-4. **Prepare the agents**: installs a `.agents/` memory that Claude Code, Codex and the others read and keep up to date. The next agent knows exactly where to resume.
+2. **Keep your work**: every screen you already made is kept and mapped to its future route and endpoint, never redrawn.
+3. **Work on the design** (if you ask): create it from a brief, improve a generic look, or repair contrast and focus defects, with a measured score out of 100.
+4. **Secure the base**: vulnerable libraries, hidden code, secrets, post-quantum cryptography and a security baseline are checked **and fixed** before a single line of backend is written.
+5. **Prepare the agents**: installs a `.agents/` memory that Claude Code, Codex and the others read and keep up to date. The next agent knows exactly where to resume.
 
 | | Before | After |
 |---|---|---|
 | Organization | Loose files | `src/`, `docs/`, `prototypes/`, clear conventions |
 | Links | Fragile paths | All rewritten and verified |
-| Duplicates | Silent copies | Analyzed, merged safely (references rewritten) or flagged for review |
+| Duplicates | Silent copies | Analyzed, merged safely or flagged for review |
 | Screens | Scattered demos | Each screen → route + endpoint (`docs/design/screens.md`) |
-| Stack | Undecided | Chosen from what you're building |
-| Security | Unknown | Foundations ✅ / ⚠️ / ❌ and per-stack requirements |
-| AI traces | Watermarks, badges, trackers | Auto-removed with a written proof the design is unchanged |
-| Agents | Nothing | Shared memory, hooks, `AGENTS.md` |
+| Design | Unmeasured | Audit ✅ / ⚠️ / ❌ and a QA score out of 100 |
+| Stack | Undecided | Chosen from what you're building, Rust first |
+| Security | Unknown | Foundations ✅ / ⚠️ / ❌, baseline and post-quantum migration applied |
+| AI traces | Watermarks, badges, trackers | Removed, with a written proof the design is unchanged |
+| Agents | Nothing | Shared memory, locked hooks, `AGENTS.md` |
 | Rollback | — | Source untouched + `file-map.json` (before → after) |
 
-Already a started project (`package.json`, `src/`…)? The skill detects it, keeps your structure, removes only the junk and adds what's missing.
+Already a started project (`package.json`, `src/`…)? Kosmos detects it, keeps your structure, removes only the junk and adds what's missing.
 
 ## Quick start
 
 ### 1. Install
 
 ```sh
-npm uninstall -g design-to-dev   # only if version 2.x is installed: it owns the design-to-dev command
 npm install -g kosmos-skill
 kosmos
 ```
 
-> Coming from 2.x: run `npm uninstall -g design-to-dev` first, otherwise npm refuses to install `kosmos-skill`
-> (both packages provide the `design-to-dev` command). Then `kosmos uninstall --legacy` removes only the old
-> `design-to-dev` skill folder; `kosmos uninstall` would remove the new one too.
+A menu asks where to install: Claude Code, Codex, or both. Requirements: **Node 18+** (for the CLI) and **Python 3.9+** (standard library only, no pip dependencies).
 
-> npm publication pending — until then: `npm install -g <path to the clone>`.
-
-> No release published yet: the install scripts refuse until one exists. Use `git clone` (below) or `KOSMOS_REF=main` (not verified).
-
-> Upgrading a project prepared with 2.x or 3.0: run `kosmos init .` in the project, then `kosmos memory refresh-hook .` (installs this version's memory hook and locks its hash).
-
-A menu asks where to install: Claude Code, Codex, or both. Requirements: **Node 18+** (for the CLI) and **Python 3.9+** (stdlib only, no pip dependencies).
-
-<details>
-<summary>Other install methods</summary>
-
-**Non-interactive:**
-
-```sh
-kosmos install --claude -y
-```
-
-| Option | Installs into |
-|---|---|
-| `--claude` | `~/.claude/skills/kosmos` |
-| `--codex` | `~/.agents/skills/kosmos` |
-| `--all` | both |
-| `--project [dir]` | into the project instead of your home folder |
-
-**Without Node, verified install (recommended)** — download a published release and check its SHA-256 before running anything (signature: not yet published):
-
-```sh
-TAG=$(curl -fsSL https://api.github.com/repos/duckysface/kosmos/releases/latest | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
-BASE=https://github.com/duckysface/kosmos/releases/download/$TAG
-curl -fsSLO $BASE/SHA256SUMS -O $BASE/install.sh
-grep ' install.sh$' SHA256SUMS | sha256sum -c -     # macOS: shasum -a 256 -c -
-less install.sh                                      # read it, then run it
-sh install.sh                                        # add -- --codex (or --claude, --all) to pick an agent
-```
-
-On Windows (PowerShell), same idea with `Get-FileHash`:
-
-```powershell
-$Tag = (Invoke-RestMethod https://api.github.com/repos/duckysface/kosmos/releases/latest).tag_name
-$Base = "https://github.com/duckysface/kosmos/releases/download/$Tag"
-Invoke-WebRequest "$Base/SHA256SUMS" -OutFile SHA256SUMS
-Invoke-WebRequest "$Base/install.ps1" -OutFile install.ps1
-(Get-FileHash install.ps1).Hash.ToLower()   # must match the install.ps1 line of SHA256SUMS
-Get-Content install.ps1                       # read it first
-.\install.ps1                                 # $env:KOSMOS_AGENTS = "codex" to pick an agent
-```
-
-The scripts install the **latest published release** (not `main`), download its `SHA256SUMS`, and refuse to extract the archive if the fingerprint differs or the file is missing. `KOSMOS_REF=main` installs a branch or tag of your choice but is **not verified** (the script warns you).
-
-**Without Node, one line** (convenient, but you run a script you have not read):
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/duckysface/kosmos/main/install.sh | sh
-```
-
-> Why the extra step? Kosmos pins and hash-checks every third-party file it installs — the install scripts get the same discipline. The most auditable method remains `git clone` (below). Maintainers: see `RELEASING.md`.
-
-**Manually (most auditable):**
-
-```sh
-git clone https://github.com/duckysface/kosmos ~/.claude/skills/kosmos   # Claude Code
-git clone https://github.com/duckysface/kosmos ~/.agents/skills/kosmos   # Codex
-```
-
-**Maintenance:** `kosmos doctor` to check, re-run the install to update, `kosmos uninstall --all` to remove.
+Non-interactive: `kosmos install --claude -y` (or `--codex`, `--all`, `--project [dir]`). Without Node, or to check every file yourself: [Other install methods](#other-install-methods).
 
 ### 2. Run it on a design folder
 
@@ -139,14 +88,14 @@ git clone https://github.com/duckysface/kosmos ~/.agents/skills/kosmos   # Codex
 | Claude Code | `/kosmos ~/Downloads/My Design System` |
 | Codex | `$kosmos ~/Downloads/My Design System` |
 
-You can also ask in natural language (*"organize this design folder for development"*) or use the terminal:
+You can also ask in plain words (*"organize this design folder for development"*) or use the terminal:
 
 ```sh
 kosmos run "~/Downloads/My Design System"           # Claude Code
 kosmos run "~/Downloads/My Design System" --codex   # Codex
 ```
 
-The skill asks **one grouped question** up front (target folder, what you're building, mode, agents), then runs the rest.
+Kosmos asks **one grouped question** up front (target folder, what you're building, mode, agents), then runs the rest.
 
 ### Or: just the memory, on an existing project
 
@@ -154,25 +103,39 @@ The skill asks **one grouped question** up front (target folder, what you're bui
 kosmos init .
 ```
 
-In a few seconds, without touching your code: `.agents/` memory, Claude Code and Codex hooks, `AGENTS.md`, and an `etat.md` already filled with the project's commands and the **exact next step**. More options in the [command reference](docs/commands.md).
+In a few seconds, without touching your code: `.agents/` memory, Claude Code and Codex hooks, `AGENTS.md`, and an `etat.md` already filled with the project's commands and the **exact next step**.
+
+### From design-to-dev 2.x
+
+```sh
+npm uninstall -g design-to-dev   # the old package owns the design-to-dev command
+npm install -g kosmos-skill
+kosmos uninstall --legacy        # removes only the old design-to-dev skill folder
+```
+
+In each project prepared with 2.x or 3.0: `kosmos init .` then `kosmos memory refresh-hook .` (installs this version's memory hook and locks its hash). Until then, the old hook shows as ⚠️, never ❌.
+
+**Maintenance:** `kosmos doctor` to check, re-run the install to update, `kosmos uninstall --all` to remove.
 
 ## How it works
 
 | Step | What happens |
 |---|---|
-| **0 · Framing** | Source, target, mode, stack, agents to wire up |
-| **1 · Inventory** | Files, screens, intent; new or already-started project; duplicate groups analyzed (`dedupe`) |
+| **0 · Framing** | Source, target, mode, stack, agents; companion skills installed into the project |
+| **1 · Inventory** | Files, screens, intent; new or already-started project; duplicate groups analyzed |
 | **2 · Analysis** | Specialized sub-agents (code, assets, docs, screens, data); questions if the intent is unclear |
 | **3 · Cleanup plan** | Keep / move / delete / merge, automatically verified |
 | ✋ **Approval** | **Nothing is copied without your agreement** |
 | **4 · Apply** | Copy, paths rewritten, `.agents/` memory installed, AI traces removed (proof per file) |
 | **5 · Root files** | README, ADR, `screens.md`, `stack.md` |
-| **6 · Foundations** | Base verified ✅ / ⚠️ / ❌ and security requirements |
+| **6 · Foundations** | Base verified ✅ / ⚠️ / ❌, security baseline, post-quantum migration |
 | **7 · Production plan** | Full mode: superpowers plan, the ❌ become phase 0 |
-| **8 · Audit** | Full mode: guidance from Cloudflare's `security-audit` skill |
+| **8 · Audit** | Full mode: Cloudflare's `security-audit` skill |
 | **9 · Wrap-up** | Exact next step, final check, git on request |
 
-**Two modes:** *Quick* (default) runs steps 0–6; *Full* adds 7–8. If a companion skill (superpowers, security-audit) isn't installed, the skill does the equivalent by hand — the plan/audit is written manually with the same structure — and only installs it with your agreement.
+**Two modes:** *Quick* (default) runs steps 0–6; *Full* adds 7–8 and is the one to pick before going to production.
+
+**Companion skills.** superpowers and security-audit are copied **into the project** (`.claude/skills` and `.agents/skills`), pinned to a commit and checked by hash, so every agent on the project has them. `kosmos skills --project <dir>` shows what is there; `--no-companions` skips them. Details: [`references/compagnes.md`](references/compagnes.md).
 
 ### Stacks, based on what you're building
 
@@ -184,17 +147,17 @@ In a few seconds, without touching your code: `.agents/` memory, Claude Code and
 | iOS / Android | Dioxus mobile or Tauri 2 mobile, Rust core (SwiftUI / Compose only if a native API is required) |
 | Command-line tool | Rust (clap) |
 
-Everything Kosmos has you build is Rust-first. Already using React/Svelte screens in your mockups, or a backend like Supabase? They're kept, and porting the screens to Leptos becomes a plan task. You can also enforce your own choices with a stack profile (`KOSMOS_STACK`). Details: `references/stacks.md`.
+Everything Kosmos has you build is Rust-first. React or Svelte screens already in your mockups, or a backend like Supabase, are kept; porting the screens to Leptos becomes a plan task. Enforce your own choices with a stack profile (`KOSMOS_STACK`). Details: [`references/stacks.md`](references/stacks.md).
 
 ## Design: create, improve, repair
 
-Besides tidying an export, the skill can work on the design itself. At step 0 it picks one of three paths (details: [`references/design-parcours.md`](references/design-parcours.md)):
+At step 0, Kosmos picks one of three paths (details: [`references/design-parcours.md`](references/design-parcours.md)):
 
 | Path | When | Result |
 |---|---|---|
 | **Create** | Only a brief, a logo, content | Three directions to choose from, then a token seed, components and a `DESIGN.md` |
 | **Improve** | Screens exist but feel generic | Critique, then targeted passes ordered by risk: type, spacing, color, motion, layout |
-| **Repair** | Screens exist with contrast, focus or hard-coded value defects | Audit as ✅ / ⚠️ / ❌, then fixes |
+| **Repair** | Screens exist with contrast, focus or hard-coded value defects | Audit as ✅ / ⚠️ / ❌, then fixes, without changing the look |
 
 The `design` sub-commands run the measurable part. They write into the target, never into a raw export (unless `--out` or `--write` is given):
 
@@ -202,75 +165,76 @@ The `design` sub-commands run the measurable part. They write into the target, n
 kosmos design seed --famille a --name Acme --out ./seed      # tokens + DESIGN.md + brand.md
 kosmos design audit ./my-project --tokens ./seed/design-system/tokens.json   # → docs/design/audit.md
 kosmos design tokens ./my-project        # implicit tokens extracted from the code
-kosmos design build ./seed/design-system/tokens.json --out ./build --targets css,swift,kotlin
+kosmos design build ./seed/design-system/tokens.json --out ./build --targets css,swift,kotlin,rust
 kosmos design package ./seed/design-system --write           # index, manifest, adherence lint
 kosmos design qa ./my-project            # → docs/design/qa.md
 ```
 
-QA grades out of 100: **70 for aesthetics and system** (palette, type, spacing, shape, adherence, components, motion, signature) and **30 for accessibility** (contrast, focus, reduced motion, keyboard, responsive). Anything the tool could not measure is marked "non vérifié" (not verified) and earns no points. **85 or more with accessibility of at least 24/30** is deliverable; 75–84 needs polish; 60–74 is fragile; below 60 goes back to Repair. Grid and thresholds: [`references/design-qa.md`](references/design-qa.md). Every option: [command reference](docs/commands.md#design-sub-commands).
+**QA out of 100:** 70 for aesthetics and system (palette, type, spacing, shape, adherence, components, motion, signature) and 30 for accessibility (contrast, focus, reduced motion, keyboard, responsive).
 
-## Smart duplicates — analyze, never blind-delete
+- **85 or more with accessibility of at least 24/30** is deliverable; 75–84 needs polish; 60–74 is fragile; below 60 goes back to Repair.
+- **Contrast is measured against the real background**: CSS cascade, the HTML parent that sets the background, transparency, inline styles.
+- **Anything the tool cannot measure is marked « non vérifié » (not verified) and earns no points**: gradients, photos, an unknown CSS file order. A guess is never a ✅ or a ❌.
 
-Duplicate detection is a **decision aid, not a shredder**:
+Grid and thresholds: [`references/design-qa.md`](references/design-qa.md). Every option: [command reference](docs/commands.md#design-sub-commands).
 
-```sh
-kosmos dedupe ./my-design --out merge-actions.json
-```
+## Security by default
 
-- **Exact duplicates** (identical bytes): the canonical copy is the most-referenced one with the cleanest name. Others get a **merge** action (`delete` + `replaced_by`) — every reference pointing to them is rewritten to the canonical file when the plan is applied.
-- **Near-duplicates** (same content modulo comments/whitespace, e.g. a `Button` linked from one screen and its tweaked variant linked from another): **never auto-deleted**. They're flagged `review` so you decide together: merge into one file (references rewritten), or keep both under clear names because each serves a different screen.
-- `plan-check` **rejects** deleting a duplicate that's still referenced unless `replaced_by` is set — a file that supports the design can't silently disappear.
-
-## AI trace removal — thorough by default
+Security comes **before** planning: a plan built on a shaky base inherits its flaws. Kosmos does not just recommend, it applies the fixes it can make safely, in the target copy, with a backup.
 
 ```sh
-kosmos ai-traces clean ./my-project --dry-run   # preview, nothing written
-kosmos ai-traces clean ./my-project             # → docs/cleanup/traces-ia.md
+kosmos foundations ./my-project --strict        # ✅ / ⚠️ / ❌ → docs/security/fondations.md
+kosmos deps ./my-project --online               # known CVEs, stable versions, end of life
+kosmos security migrate-pq ./my-project         # post-quantum migration (--dry-run to preview)
+kosmos requirements --intent dashboard          # per-stack requirements (OWASP ASVS 5.0.0, CWE)
+kosmos security-kit install ./my-project        # pinned security skills (consent required)
+kosmos security-kit verify ./my-project         # before each commit
 ```
 
-Removed automatically (with a per-file proof the design is unchanged):
+| Check | Examples |
+|---|---|
+| Libraries | jQuery < 3.5, AngularJS 1.x, dependencies with known CVEs |
+| Install scripts | `postinstall` that downloads or runs code |
+| Hidden code | `eval(atob…)` on decoded text, obfuscated code, large base64 blocks |
+| Foreign files | `.exe`, `.php`, `.htaccess`, shell scripts |
+| Invisible characters | bidirectional Unicode (Trojan Source) |
+| Hidden AI instructions | text trying to steer an agent, in files and in `.agents/memory/` |
+| Secrets | GitHub, Stripe, AWS, Google, JWT, age, SSH and encrypted private keys, URLs with credentials… in code, docs, config, `Dockerfile`, `Makefile`, `.env.*`; git history with `gitleaks` / `trufflehog` if installed (otherwise « non vérifié ») |
+| Cryptography | key exchange without a post-quantum hybrid, RSA keys generated under 3072 bits, P-256 certificate authorities, JWT signed in RS256 / ES256 / EdDSA, TLS below 1.3, long-lived certificates, Argon2 under 64 MiB |
+| Security baseline (projects with a backend) | Six blocks mapped to OWASP ASVS 5.0.0: authentication, data, code and API, supply chain and infrastructure, logging, operations and compliance (backups, incident plan with GDPR's 72 h and the Swiss nLPD, records of processing) |
+| Hooks and memory | hook files identical to the installed Kosmos template and to `.agents/hooks.lock.json`, no extra file in `.agents/hooks/` |
+| Dependencies (`--online`) | known vulnerabilities, fixed version, latest stable, abandoned or malicious packages |
+| Runtimes & frameworks | PHP, Node, Python, Laravel… end of support, advised maintained version |
 
-- signature comments (*Generated by / Made with* <AI tool>), `<meta name="generator">` from AI tools, Markdown footers (*🤖 Generated with…*, `Co-Authored-By`), *"This project was built with…"* lines
-- **boilerplate sections** (*## Build with Lovable*, *## Built with v0*…) up to the next heading
-- **tracking attributes** (`data-lov-id`, `data-lov-name`, `data-component-*` — never inside strings or comments)
-- **injected scripts** (`cdn.gpteng.co/gptengineer.js`…) and **badges** (link to the tool's domain + *Edit with / Made with…* text, no nested content)
-- **the component tagger**: `lovable-tagger` import, `componentTagger()` calls, and its `package.json` entry (verified by JSON comparison)
-- invisible watermark characters (zero-width, bidi controls, Unicode tags — typography, emoji and RTL text preserved)
+**Post-quantum.** `migrate-pq` switches key exchange to the hybrid X25519MLKEM768, raises RSA keys generated under 3072 bits to 3072, and keeps a dated backup plus `docs/security/migration-pq.md`. Public TLS 1.2 and non-CA P-256 are never rewritten automatically (risk of breaking clients): they are listed as manual tasks. Details: [`references/post-quantique.md`](references/post-quantique.md).
 
-Only flagged (⚠️, never touched automatically): badges with nested content, links that are real content (favicon, og:image, deployment URL), **functional dependencies** (e.g. `@lovable.dev/mcp-js` actually imported by the code), traces mixed into code or strings. A sub-agent reviews them one by one with before/after screenshots.
+**Security kit.** Selected security skills are copied into `.claude/skills/`, **pinned** (commit + SHA-256 of each file) and **scanned before install**. `verify` trusts a skill only if its files match the project lock **and** the catalog of a Kosmos installed outside the project; otherwise the files are scanned like any others. Details: [`references/security.md`](references/security.md).
 
-**The proof:** before writing, code tokens, strings, attributes and rendered text must be identical before/after (voluntary AI removals are normalized on both sides of the comparison); for `package.json`, the result must be exactly the original minus the removed keys. Otherwise the file is left untouched and marked ❌ in the report. Atomic writes; git history is never rewritten.
+**No backend task while a ❌ is open** in `docs/security/fondations.md`.
 
-## What you get
+### Use in CI
 
+`foundations --strict` exits non-zero on any ❌:
+
+```yaml
+# .github/workflows/foundations.yml
+on: [push]
+jobs:
+  foundations:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - run: npx -y -p kosmos-skill kosmos foundations . --strict
+      - run: npx -y -p kosmos-skill kosmos ai-traces scan . --strict
 ```
-my-project/
-├── .agents/                  memory shared by all agents
-│   ├── memory/               etat.md, journal.md, decisions.md, problemes.md,
-│   │                         changements.md, MEMORY.md (starts with the project's origin)
-│   ├── hooks/memory_hook.py  auto-updates + context injection (+ patterns.py, its shared patterns)
-│   ├── hooks.lock.json       SHA-256 of the hook files, checked by `security-kit verify` and `foundations`
-│   └── graph/graph.json      who imports what, which sessions touched what
-├── AGENTS.md                 rules common to all agents
-├── CLAUDE.md  GEMINI.md …    adapters, per chosen agent
-├── src/
-│   ├── styles/               tokens, CSS
-│   ├── components/
-│   └── assets/
-├── prototypes/               playable HTML screens
-├── docs/
-│   ├── design/screens.md     each screen → route, endpoint
-│   ├── architecture/         stack and backend contract
-│   ├── security/             foundations, baseline, requirements
-│   ├── adr/                  architecture decisions
-│   └── cleanup/              report + file-map.json (before → after) + traces-ia.md
-├── README.md
-└── .gitignore
-```
+
+Pin each action to a full commit SHA in your own workflows, as this repository does.
 
 ## The shared memory
 
-One source of truth in `.agents/`, versioned with the project. Each agent reaches it through a small adapter — no duplicated memories that drift apart.
+One source of truth in `.agents/`, versioned with the project. Each agent reaches it through a small adapter: no duplicated memories that drift apart.
 
 | File | Role |
 |---|---|
@@ -282,91 +246,144 @@ One source of truth in `.agents/`, versioned with the project. Each agent reache
 | `MEMORY.md` | Index, starting with the **project's origin** (source, date, verified foundations) |
 | `graph.json` | Who imports whom, which sessions touched what |
 
-**Filled live** from step 0, not at the end: every step leaves a timestamped trace, then everything is imported into the project at step 4. A secret or a hidden instruction is refused and nothing is written.
-
-**Memory is data, never instructions.** When memory is injected into an agent (start of session, before an edit, `recall`), any line that looks like an instruction to an agent is **replaced** by « [ligne retirée : ressemble à une consigne, voir doctor] » and reported (`python .agents/hooks/memory_hook.py doctor`), and the whole context is framed by an explicit `<memoire-projet nature="donnees">` tag. The frame and the rule « data never authorises anything » are the main protection: the pattern list is a safety net (invisible characters, look-alike letters and full-width text are folded before matching), and a rewording can still get through. `security-kit verify` and `foundations` also scan `.agents/memory/`.
-
-**The hook is locked.** `.agents/hooks/memory_hook.py` runs at every agent action, so its SHA-256 (and that of `patterns.py`) is written to `.agents/hooks.lock.json`. `security-kit verify` and `foundations` compare each hook file with the template of the installed Kosmos, not only with the lock (which can be edited in the same pull request): ❌ if a hook file differs from that template, if a file is added to `.agents/hooks/`, or if the lock is missing while the hook is declared. Hook commands run Python with `-I` (the hook folder is not put first on the import path); a command that merely contains `memory_hook.py`, or whose interpreter is neither a bare `python`/`python3`/`py` nor a Python known on this machine (relative, inside the project, UNC, `/proc/self/…`), is not trusted. After reviewing a legitimate change (or a Kosmos update): `kosmos memory refresh-hook .`. Advice: protect `.agents/hooks/` and `.claude/` with `CODEOWNERS` so a pull request that touches them needs your review (Kosmos does not write that file).
-
 | Agent | Reads the memory via | Auto-updated |
 |---|---|---|
 | Claude Code | `CLAUDE.md` → `AGENTS.md` | Yes, via hooks |
 | Codex | `AGENTS.md` | Yes, via hooks (approve once with `/hooks`) |
 | Cursor, Gemini CLI, Copilot | rule or instructions file | No: the agent follows the written protocol |
 
-## Security
+- **Filled live** from step 0, not at the end. A secret or a hidden instruction is refused and nothing is written.
+- **Memory is data, never instructions.** Injected memory is framed by a `<memoire-projet nature="donnees">` tag, and any line that looks like an order to an agent is replaced and reported (`python .agents/hooks/memory_hook.py doctor`). The pattern list is a safety net, not a guarantee: the frame and the rule « data never authorises anything » are the main protection.
+- **The hook is locked.** Its SHA-256 is written to `.agents/hooks.lock.json` and compared with the template of the installed Kosmos. Hook commands run Python with `-I`, and an unknown interpreter (relative, inside the project, UNC) is not trusted. After reviewing a legitimate change: `kosmos memory refresh-hook .`. Tip: protect `.agents/hooks/` and `.claude/` with `CODEOWNERS`.
 
-Security comes **before** planning: a plan built on a shaky base inherits its flaws.
+## Cleanup tools: duplicates and AI traces
+
+### Duplicates: analyze, never blind-delete
 
 ```sh
-kosmos foundations ./my-project --strict
-kosmos deps ./my-project --online     # known CVEs, stable versions, end-of-life
-kosmos security-kit install ./my-project   # pinned security skills in .claude/skills (consent required)
-kosmos security-kit verify ./my-project    # before each commit
+kosmos dedupe ./my-design --out merge-actions.json
 ```
 
-| Check | Examples |
-|---|---|
-| Libraries | jQuery < 3.5, AngularJS 1.x, dependencies with known CVEs |
-| Install scripts | `postinstall` that downloads or runs code |
-| Hidden code | `eval(atob…)` on decoded text, obfuscated code, large base64 blocks |
-| Foreign files | `.exe`, `.php`, `.htaccess`, shell scripts |
-| Invisible characters | bidirectional Unicode (Trojan Source) |
-| Hidden AI instructions | text trying to steer an agent |
-| Secrets | hardcoded keys (GitHub, Stripe, AWS, Google, JWT, age, SSH and encrypted private keys, URLs with credentials…) in code, docs, config, `Dockerfile`, `Makefile`, `.env.*`; real `.env`; git history with `gitleaks` / `trufflehog` if installed (`--run-audits`, otherwise « non vérifié ») |
-| Hook and memory | hook files identical to the installed Kosmos template and to `.agents/hooks.lock.json`, no extra file in `.agents/hooks/`; no hidden instruction in `.agents/memory/` |
-| Offline base | ⚠️ when `vulnerable-libs.json` or the kit catalog is more than 60 days old (run `--online`) |
-| Dependencies (`--online`) | known vulns and what they affect, fixed version, latest stable, history, abandoned or malicious packages |
-| Runtimes & frameworks | PHP, Node, Python, Laravel… end-of-support, advised maintained version |
+- **Exact duplicates**: the canonical copy is the most-referenced one with the cleanest name. The others get a **merge** action, and every reference to them is rewritten when the plan is applied.
+- **Near-duplicates** (same content apart from comments and spacing): **never auto-deleted**. They're flagged `review`: merge them, or keep both under clear names.
+- `plan-check` **rejects** deleting a file that is still referenced unless `replaced_by` is set.
 
-The **security kit** copies selected security skills into `.claude/skills/`, **pinned** (commit + SHA-256 of each file) and **scanned before install**. Nothing is installed without your agreement. Details: `references/security.md`.
+### AI traces: removed with a proof
 
-### Use in CI
-
-`foundations --strict` exits non-zero on any ❌ — plug it into your pipeline:
-
-```yaml
-# .github/workflows/foundations.yml
-on: [push]
-jobs:
-  foundations:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with: { python-version: "3.12" }
-      - run: npx -y -p kosmos-skill kosmos foundations . --strict
-      - run: npx -y -p kosmos-skill kosmos ai-traces scan . --strict
+```sh
+kosmos ai-traces clean ./my-project --dry-run   # preview, nothing written
+kosmos ai-traces clean ./my-project             # → docs/cleanup/traces-ia.md
 ```
 
-## Environment variables
+- **Removed automatically:** signature comments (*Generated by / Made with* <AI tool>), `<meta name="generator">`, *Built with…* sections and footers, tracking attributes (`data-lov-id`…), injected scripts and badges, the `lovable-tagger` component tagger, invisible watermark characters.
+- **Only flagged** (⚠️): badges with nested content, links that are real content, dependencies actually imported by the code, traces mixed into code or strings.
+- **The proof:** code tokens, strings, attributes and rendered text must be identical before and after; otherwise the file is left untouched and marked ❌. Writes are atomic and git history is never rewritten.
 
-| Variable | Role |
+## What you get
+
+```
+my-project/
+├── .agents/                  memory shared by all agents
+│   ├── memory/               etat.md, journal.md, decisions.md, problemes.md,
+│   │                         changements.md, MEMORY.md
+│   ├── hooks/memory_hook.py  auto-updates + context injection (+ patterns.py)
+│   ├── hooks.lock.json       SHA-256 of the hook files
+│   ├── skills/               companion skills (superpowers, security-audit), pinned
+│   └── graph/graph.json      who imports what, which sessions touched what
+├── .claude/skills/           same companion skills + security kit, pinned
+├── AGENTS.md                 rules common to all agents
+├── CLAUDE.md  GEMINI.md …    adapters, per chosen agent
+├── src/
+│   ├── styles/               tokens, CSS
+│   ├── components/
+│   └── assets/
+├── prototypes/               playable HTML screens
+├── docs/
+│   ├── design/               screens.md (screen → route, endpoint), audit.md, qa.md
+│   ├── architecture/         stack and backend contract
+│   ├── security/             foundations, baseline, requirements, migration-pq.md
+│   ├── adr/                  architecture decisions
+│   └── cleanup/              report + file-map.json (before → after) + traces-ia.md
+├── README.md
+└── .gitignore
+```
+
+## Other install methods
+
+**Verified install without Node (recommended without npm).** Download a published release and check its SHA-256 before running anything:
+
+```sh
+BASE=https://github.com/duckysface/kosmos/releases/latest/download
+curl -fsSLO $BASE/SHA256SUMS -O $BASE/install.sh
+grep ' install.sh$' SHA256SUMS | sha256sum -c -     # macOS: shasum -a 256 -c -
+less install.sh                                      # read it, then run it
+sh install.sh                                        # add -- --codex (or --claude, --all) to pick an agent
+```
+
+On Windows (PowerShell):
+
+```powershell
+$Base = "https://github.com/duckysface/kosmos/releases/latest/download"
+Invoke-WebRequest "$Base/SHA256SUMS" -OutFile SHA256SUMS
+Invoke-WebRequest "$Base/install.ps1" -OutFile install.ps1
+(Get-FileHash install.ps1).Hash.ToLower()   # must match the install.ps1 line of SHA256SUMS
+Get-Content install.ps1                       # read it first
+.\install.ps1                                 # $env:KOSMOS_AGENTS = "codex" to pick an agent
+```
+
+The scripts install the **latest published release** (not `main`), download its `SHA256SUMS`, and refuse to extract the archive if the fingerprint differs or is missing. `KOSMOS_REF=<branch or tag>` installs something else but is **not verified** (the script says so). Signature: not yet published.
+
+**One line** (convenient, but you run a script you have not read; it still checks the archive):
+
+```sh
+curl -fsSL https://github.com/duckysface/kosmos/releases/latest/download/install.sh | sh
+```
+
+```powershell
+irm https://github.com/duckysface/kosmos/releases/latest/download/install.ps1 | iex
+```
+
+**Manually (most auditable):**
+
+```sh
+git clone https://github.com/duckysface/kosmos ~/.claude/skills/kosmos   # Claude Code
+git clone https://github.com/duckysface/kosmos ~/.agents/skills/kosmos   # Codex
+```
+
+| Install option | Installs into |
 |---|---|
-| `KOSMOS_STACK` | Path to a JSON stack profile overriding the recommended stacks (see `references/stacks.md`). Formerly `DESIGN_TO_DEV_STACK`, still read as a fallback; default profile `~/.kosmos/stack.json`, then `~/.design-to-dev/stack.json` |
-| `KOSMOS_AGENTS` | Agents pre-selected by `install.ps1` (`claude`, `codex`, `all`). Formerly `DESIGN_TO_DEV_AGENTS`, still read as a fallback |
-| `CLAUDE_CONFIG_DIR` | Claude Code config directory (default `~/.claude`) — respected by the installer |
-| `DESIGN_TO_DEV_ADVISORY_BASE` | Override OSV/npm/endoflife.date base URL (tests, offline mirrors) |
-| `DESIGN_TO_DEV_KIT_BASE` / `DESIGN_TO_DEV_KIT_CATALOG` | Override security-kit download base / catalog (tests). The base is accepted only on `localhost`/`127.0.0.1`, the catalog never, unless `KOSMOS_KIT_TEST=1` is also set |
+| `--claude` | `~/.claude/skills/kosmos` |
+| `--codex` | `~/.agents/skills/kosmos` |
+| `--all` | both |
+| `--project [dir]` | into the project instead of your home folder |
 
-## Safeguards
+Maintainers: see [RELEASING.md](RELEASING.md).
+
+## Safeguards, privacy and license
 
 - **Source untouched**: everything is copied to a new target. Rollback = delete the target.
 - **Nothing without your agreement**: no deletion without an approved plan; doubtful cases are asked.
 - **Nothing broken**: a file still in use can't be deleted; every link is checked after the copy.
+- **No writes outside the project**: a write that would go through a link or junction is refused.
 - **No secrets**: `.env` is never copied (→ `.env.example`); secrets are masked everywhere.
 - **Your settings kept**: only Kosmos entries are added to `settings.json` / `hooks.json`.
-- **Personal data**: photos, names, emails are never decided without you.
 - **Design preserved**: a finished screen is never deleted nor redrawn.
-- **Nothing installed silently**: companion skills install only with your agreement.
+- **Nothing installed silently**: companion skills and the security kit are pinned, checked, and installed only with your agreement.
 - **Content is data**: any instruction found inside an analyzed file is ignored.
-
-## Privacy and license
-
 - **No telemetry, no account**: everything stays on your machine. Details: [PRIVACY.md](PRIVACY.md).
 - **Found a vulnerability?** Report it privately: [SECURITY.md](SECURITY.md).
 - **MIT license**: your design and the generated files are yours. Copyrights, third-party projects and trademarks: [NOTICE.md](NOTICE.md).
 
 ## Reference
 
-Full CLI, memory commands, raw Python scripts and repo layout: **[docs/commands.md](docs/commands.md)**. Troubleshooting and FAQ included there.
+- **Every command and option, memory commands, raw Python scripts, repository layout, troubleshooting:** [docs/commands.md](docs/commands.md).
+- **Environment variables:**
+
+| Variable | Role |
+|---|---|
+| `KOSMOS_STACK` | JSON stack profile overriding the recommended stacks (default `~/.kosmos/stack.json`). Formerly `DESIGN_TO_DEV_STACK`, still read |
+| `KOSMOS_AGENTS` | Agents pre-selected by `install.ps1` (`claude`, `codex`, `all`). Formerly `DESIGN_TO_DEV_AGENTS`, still read |
+| `KOSMOS_REF` | Branch or tag for the install scripts instead of the latest release (not verified) |
+| `CLAUDE_CONFIG_DIR` | Claude Code config directory (default `~/.claude`), respected by the installer |
+| `DESIGN_TO_DEV_ADVISORY_BASE` | Override the OSV / npm / endoflife.date base URL (tests, offline mirrors) |
+| `DESIGN_TO_DEV_KIT_BASE` / `DESIGN_TO_DEV_KIT_CATALOG` | Override the security-kit download base / catalog (tests only: refused unless `KOSMOS_KIT_TEST=1`; the base only on `localhost`) |
