@@ -1,6 +1,6 @@
 ---
 name: kosmos-chercheur
-description: Trouver, lire, résumer ou vérifier un fait dans le code ou sur le web, sans rien modifier (recherche, inventaire, balayage de fichiers).
+description: À utiliser d'office pour trouver, lire, résumer ou vérifier un fait dans le code ou sur le web, sans rien modifier (recherche, inventaire, balayage de fichiers).
 model: haiku
 tools: Read, Grep, Glob, WebSearch, WebFetch
 ---

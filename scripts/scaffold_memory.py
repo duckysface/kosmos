@@ -600,12 +600,17 @@ CLAUDE_MD = """@AGENTS.md
 TOKENS_MD = """## Économie de tokens
 - La session principale orchestre : elle planifie, découpe, délègue et vérifie ; pas de gros balayage ni de travail de volume elle-même.
 - Déléguer dès qu'une tâche lit plus de quelques fichiers ou produit beaucoup de sortie ; vérifier soi-même en deux ou trois appels.
-- Choisir l'agent par la table : recherche → `kosmos-chercheur` (Haiku), plan précis → `kosmos-executant` (Sonnet), relecture → `kosmos-relecteur` (Opus), conception → `kosmos-architecte` (Opus). Fable seulement sur demande.
+- Choisir le modèle par la tâche : recherche → petit modèle, plan précis → modèle intermédiaire, relecture et conception → le plus capable, le plus cher seulement sur demande.
 - Donner les fichiers par leur chemin, pas en copiant leur contenu dans le prompt ; demander une réponse courte.
 - Lire les fichiers par passages (`offset`/`limit`, ou recherche d'abord).
 - Repartir sur une session neuve entre deux tâches sans lien ; la mémoire `.agents/` porte la reprise.
 - Ne pas relancer toute une suite de tests pour confirmer ce qu'un sous-agent vient de rapporter.
-- Garde-fou : une délégation sans modèle ou au mauvais modèle est bloquée. Pour la lever, écrire « utilise fable » ou « utilise opus » dans la demande. Mode (`bloquer`, `prevenir`, `off`) : `.agents/delegation.json`.
+"""
+
+TOKENS_CLAUDE_MD = """## Économie de tokens (Claude Code)
+- Sous-agents du projet : recherche → `kosmos-chercheur` (Haiku), plan précis → `kosmos-executant` (Sonnet), relecture → `kosmos-relecteur` (Opus), conception → `kosmos-architecte` (Opus). Fable seulement sur demande.
+- Garde-fou : une délégation mal calibrée est bloquée. Sans modèle : passer `model:` dans l'appel, ou utiliser un agent `kosmos-*`. Opus pour une recherche, ou Fable : l'utilisateur écrit « utilise opus » / « utilise fable » dans sa demande (valable pour ce message seulement).
+- Sinon : `"mode": "prevenir"` ou `"off"` dans `.agents/delegation.json`.
 """
 
 GEMINI_MD = """@AGENTS.md
@@ -868,7 +873,7 @@ def main():
         merge_hooks(project / ".claude" / "settings.json", claude_settings, CLAUDE_HOOKS, claude_entry(a.python),
                     env=CLAUDE_ENV)
         upsert_block(project / "CLAUDE.md", CLAUDE_MD)
-        upsert_block(project / "CLAUDE.md", TOKENS_MD, start=TOK_START, end=TOK_END)
+        upsert_block(project / "CLAUDE.md", TOKENS_CLAUDE_MD, start=TOK_START, end=TOK_END)
         for agent_name in CLAUDE_AGENT_NAMES:
             write_new(project / ".claude" / "agents" / f"{agent_name}.md",
                       (TPL.parent / "claude-agents" / f"{agent_name}.md").read_text(encoding="utf-8"))
@@ -926,9 +931,11 @@ def main():
         print("  Mémoire de préproduction rejouée : " + ", ".join(f"{k} +{v}" for k, v in imported.items()))
     for n in notes:
         print(f"  ⚠ {n}")
-    print(f"  Garde-fou des délégations : mode {delegation_mode(project)}. Pour lever un blocage le temps d'une "
-          "tâche : « utilise fable » ou « utilise opus » dans la demande ; pour changer de mode : "
-          "« mode » = « prevenir » ou « off » dans .agents/delegation.json.")
+    if "claude" in agents:
+        print(f"  Garde-fou des délégations : mode {delegation_mode(project)}. Sans modèle : passer `model:` dans "
+              "l'appel ou utiliser un agent kosmos-* ; Opus sur une recherche ou Fable : écrire « utilise opus » / "
+              "« utilise fable » dans la demande (ce message seulement) ; sinon \"mode\": \"prevenir\" ou "
+              "\"off\" dans .agents/delegation.json.")
     if "codex" in agents:
         print("  Codex : les hooks de projet ne s'exécutent qu'une fois le dossier .codex/ approuvé "
               "(ouvrir `codex` dans le projet, accepter la confiance, puis valider les hooks avec /hooks).")

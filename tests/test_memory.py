@@ -331,21 +331,40 @@ class MemoryTest(unittest.TestCase):
         self.assertFalse((other / ".claude").exists())
         self.assertIn("kosmos:tokens:start", (other / "AGENTS.md").read_text(encoding="utf-8"))
         self.assertFalse((other / "CLAUDE.md").exists())
+        self.assertNotIn("Garde-fou des délégations", r.stdout)
+        self.assertNotIn("kosmos-chercheur", (other / "AGENTS.md").read_text(encoding="utf-8"))
+
+    def _tok_body(self, rel):
+        text = (self.p / rel).read_text(encoding="utf-8")
+        self.assertEqual(text.count("<!-- kosmos:tokens:start -->"), 1, rel)
+        return text.split("<!-- kosmos:tokens:start -->")[1].split("<!-- kosmos:tokens:end -->")[0]
 
     def test_tokens_block(self):
-        for rel in ("CLAUDE.md", "AGENTS.md"):
-            text = (self.p / rel).read_text(encoding="utf-8")
-            self.assertEqual(text.count("<!-- kosmos:tokens:start -->"), 1, rel)
-            body = text.split("<!-- kosmos:tokens:start -->")[1].split("<!-- kosmos:tokens:end -->")[0]
-            self.assertLessEqual(len(body.strip().splitlines()), 15, rel)
-            for word in ("kosmos-chercheur", "kosmos-executant", "kosmos-relecteur", "kosmos-architecte",
-                         ".agents/delegation.json", "utilise fable"):
-                self.assertIn(word, body, rel)
+        agents_body, claude_body = self._tok_body("AGENTS.md"), self._tok_body("CLAUDE.md")
+        for body in (agents_body, claude_body):
+            self.assertLessEqual(len(body.strip().splitlines()), 15)
+        claude_text = (self.p / "CLAUDE.md").read_text(encoding="utf-8")
+        self.assertIn("@AGENTS.md", claude_text)
+        for word in ("kosmos-chercheur", "kosmos-executant", "kosmos-relecteur", "kosmos-architecte",
+                     ".agents/delegation.json", "utilise fable", "model:", "prevenir"):
+            self.assertIn(word, claude_body)
+        self.assertNotIn("kosmos-chercheur", agents_body)
+        claude_lines = {l.strip() for l in claude_text.splitlines()}
+        for line in (l.strip() for l in agents_body.splitlines() if l.strip()):
+            self.assertNotIn(line, claude_lines)
         r = self.scaffold()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         for rel in ("CLAUDE.md", "AGENTS.md"):
             self.assertEqual((self.p / rel).read_text(encoding="utf-8").count("kosmos:tokens:start"), 1, rel)
         self.assertIn("Garde-fou des délégations : mode bloquer", r.stdout)
+        self.assertIn("model:", r.stdout)
+        self.assertIn("prevenir", r.stdout)
+
+    def test_agent_descriptions_invite_use(self):
+        for name in ("kosmos-chercheur", "kosmos-executant", "kosmos-relecteur", "kosmos-architecte"):
+            text = (self.p / ".claude" / "agents" / f"{name}.md").read_text(encoding="utf-8")
+            desc = next(l for l in text.splitlines() if l.startswith("description:"))
+            self.assertTrue(desc.startswith("description: À utiliser d'office"), name)
 
     def test_scaffold_reports_configured_mode(self):
         (self.p / ".agents" / "delegation.json").write_text('{"mode": "prevenir"}', encoding="utf-8")

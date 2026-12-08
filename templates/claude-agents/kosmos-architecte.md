@@ -1,6 +1,6 @@
 ---
 name: kosmos-architecte
-description: Concevoir, planifier ou arbitrer entre plusieurs approches avant d'écrire du code (architecture, découpage en tâches, choix techniques).
+description: À utiliser d'office pour concevoir, planifier ou arbitrer entre plusieurs approches avant d'écrire du code (architecture, découpage en tâches, choix techniques).
 model: opus
 tools: Read, Grep, Glob
 ---

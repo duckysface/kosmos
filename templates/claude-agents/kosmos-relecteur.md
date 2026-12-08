@@ -1,6 +1,6 @@
 ---
 name: kosmos-relecteur
-description: Relire un diff ou un lot de fichiers contre une consigne ou une spécification, et rendre des constats (bugs, écarts, risques).
+description: À utiliser d'office pour relire un diff ou un lot de fichiers contre une consigne ou une spécification et rendre des constats (bugs, écarts, risques).
 model: opus
 tools: Read, Grep, Glob, Bash
 ---
