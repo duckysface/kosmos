@@ -93,14 +93,19 @@ class TokenReportTest(unittest.TestCase):
         self.assertEqual(m["sous_agents"]["tours_moyens_opus"], 2)
         self.assertEqual(m["lectures"]["total"], 4)
         self.assertEqual(m["lectures"]["entieres"], 3)
-        opus = m["tokens"]["claude-opus-5"]
-        self.assertEqual(opus["tours"], 4)
-        self.assertEqual(opus["entree"], 10 + 20 + 1 + 1)
-        self.assertEqual(opus["cache_lu"], 1000 + 2000 + 100 + 200)
+        opus = m["tokens"]["principal"]["claude-opus-5"]
+        self.assertEqual(opus["tours"], 2)
+        self.assertEqual(opus["entree"], 10 + 20)
+        self.assertEqual(opus["cache_lu"], 1000 + 2000)
         self.assertEqual(opus["cache_ecrit"], 100)
-        self.assertEqual(opus["sortie"], 5 + 10 + 1 + 1)
-        total_in = (10 + 1000 + 100) + (20 + 2000) + (5 + 500) + (1 + 100) + (1 + 200) + (1 + 300) + (1 + 400)
-        self.assertEqual(m["contexte_moyen_par_tour"], total_in // 7)
+        self.assertEqual(opus["sortie"], 5 + 10)
+        sopus = m["tokens"]["sous_agents"]["claude-opus-5"]
+        self.assertEqual((sopus["tours"], sopus["entree"], sopus["cache_lu"], sopus["cache_ecrit"], sopus["sortie"]),
+                         (2, 2, 300, 0, 2))
+        self.assertNotIn("fable-1", m["tokens"]["principal"])
+        main_in = (10 + 1000 + 100) + (20 + 2000) + (5 + 500)
+        sub_in = (1 + 100) + (1 + 200) + (1 + 300) + (1 + 400)
+        self.assertEqual(m["contexte_moyen_par_tour"], {"principal": main_in // 3, "sous_agents": sub_in // 4})
         text = tr.render(m, self.project)
         self.assertIn("sans modèle", text)
         self.assertEqual(m["sessions_contexte_eleve"], 0)
@@ -111,6 +116,21 @@ class TokenReportTest(unittest.TestCase):
                          {"claude-opus-5": (1, 2), "claude-sonnet-5-5": (1, 1), "fable-1": (1, 1)})
         self.assertIn("délégations n'ont pas de modèle", text)
         self.assertIn("33.3 %", text)
+
+    def test_main_and_subagent_same_model_are_separate(self):
+        pdir = self.base / "projects2" / encode(self.project)
+        write_jsonl(pdir / "s.jsonl", [msg("a1", "claude-opus-5", usage(10, 90000, 0, 7)),
+                                       msg("a2", "claude-opus-5", usage(10, 110000, 0, 3))])
+        write_jsonl(pdir / "s" / "subagents" / "agent-1.jsonl", [msg("b1", "claude-opus-5", usage(1, 400000, 0, 1))])
+        m = tr.collect(self.base / "projects2", 14, self.project)
+        mo, so = m["tokens"]["principal"]["claude-opus-5"], m["tokens"]["sous_agents"]["claude-opus-5"]
+        self.assertEqual((mo["tours"], mo["cache_lu"], mo["sortie"]), (2, 200000, 10))
+        self.assertEqual((so["tours"], so["cache_lu"], so["sortie"]), (1, 400000, 1))
+        self.assertEqual(m["contexte_moyen_par_tour"], {"principal": (90010 + 110010) // 2, "sous_agents": 400001})
+        text = tr.render(m, self.project)
+        self.assertIn("Session principale", text)
+        self.assertIn("Sous-agents", text)
+        self.assertNotIn("SECRET-XYZ", text)
 
     def test_high_context_sessions(self):
         write_jsonl(self.projects / encode(self.project) / "sessBig.jsonl",

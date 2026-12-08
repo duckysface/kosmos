@@ -191,7 +191,9 @@ def collect(projects, days, project=None):
             wanted.add(encode_path(p.resolve()).lower())
         except OSError:
             pass
-    usage, files, proj_seen = {}, 0, set()
+    usage = {"principal": {}, "sous_agents": {}}
+    ctx_sum = {"principal": 0, "sous_agents": 0}
+    files, proj_seen = 0, set()
     main_turns = sub_turns = deleg = deleg_nm = reads = reads_whole = sessions = 0
     sub_by_model, expensive_readers, readers = {}, 0, 0
     unreadable = high_ctx = 0
@@ -218,8 +220,11 @@ def collect(projects, days, project=None):
                 continue
             files += 1
             proj_seen.add(pdir.name)
+            scope = "sous_agents" if sub else "principal"
+            ctx_sum[scope] += r["ctx"]
             for model, acc in r["usage"].items():
-                t = usage.setdefault(model, {"tours": 0, "entree": 0, "cache_lu": 0, "cache_ecrit": 0, "sortie": 0})
+                t = usage[scope].setdefault(model, {"tours": 0, "entree": 0, "cache_lu": 0, "cache_ecrit": 0,
+                                                    "sortie": 0})
                 for k, v in acc.items():
                     t[k] += v
             reads += r["reads"]
@@ -241,8 +246,8 @@ def collect(projects, days, project=None):
                     high_ctx += 1
                 deleg += r["deleg"]
                 deleg_nm += r["deleg_no_model"]
-    all_turns = main_turns + sub_turns
-    ctx = sum(a["entree"] + a["cache_lu"] + a["cache_ecrit"] for a in usage.values())
+    ctx_avg = {"principal": ctx_sum["principal"] // main_turns if main_turns else 0,
+               "sous_agents": ctx_sum["sous_agents"] // sub_turns if sub_turns else 0}
     opus = [s for m, s in sub_by_model.items() if "opus" in m.lower()]
     opus_n, opus_t = sum(s["n"] for s in opus), sum(s["tours"] for s in opus)
     for s in sub_by_model.values():
@@ -256,7 +261,7 @@ def collect(projects, days, project=None):
         "illisibles": unreadable,
         "tours": {"principal": main_turns, "sous_agents": sub_turns},
         "tokens": usage,
-        "contexte_moyen_par_tour": ctx // all_turns if all_turns else 0,
+        "contexte_moyen_par_tour": ctx_avg,
         "delegations": {"total": deleg, "sans_modele": deleg_nm,
                         "pct": round(100.0 * deleg_nm / deleg, 1) if deleg else 0.0},
         "sous_agents": {"total": sum(s["n"] for s in sub_by_model.values()), "par_modele": sub_by_model,
@@ -282,15 +287,21 @@ def _sessions_section(m):
              f"{m['sessions']} session(s) principale(s).", "",
              "## Tours", "",
              f"- Tours (réponses uniques) : {_n(t['principal'])} en session principale, {_n(t['sous_agents'])} en sous-agents.",
-             f"- Contexte moyen par tour : {_n(m['contexte_moyen_par_tour'])} tokens."]
+             "- Contexte moyen par tour : "
+             f"{_n(m['contexte_moyen_par_tour']['principal'])} tokens en session principale, "
+             f"{_n(m['contexte_moyen_par_tour']['sous_agents'])} en sous-agents."]
     if m.get("sessions_contexte_eleve"):
         lines.append(f"- {_n(m['sessions_contexte_eleve'])} session(s) dépassent {_n(THRESHOLDS['contexte'])} tokens "
                      "de contexte moyen par tour.")
-    lines += ["", "## Tokens par modèle", "", "| Modèle | Tours | Entrée | Cache lu | Cache écrit | Sortie |",
-              "|---|---:|---:|---:|---:|---:|"]
-    for model, a in sorted(m["tokens"].items(), key=lambda x: -(x[1]["cache_lu"] + x[1]["entree"])):
-        lines.append(f"| {model} | {_n(a['tours'])} | {_n(a['entree'])} | {_n(a['cache_lu'])} | "
-                     f"{_n(a['cache_ecrit'])} | {_n(a['sortie'])} |")
+    for scope, title in (("principal", "Session principale"), ("sous_agents", "Sous-agents")):
+        lines += ["", f"## Tokens par modèle : {title}", "", "| Modèle | Tours | Entrée | Cache lu | Cache écrit | Sortie |",
+                  "|---|---:|---:|---:|---:|---:|"]
+        rows = m["tokens"].get(scope, {})
+        for model, a in sorted(rows.items(), key=lambda x: -(x[1]["cache_lu"] + x[1]["entree"])):
+            lines.append(f"| {model} | {_n(a['tours'])} | {_n(a['entree'])} | {_n(a['cache_lu'])} | "
+                         f"{_n(a['cache_ecrit'])} | {_n(a['sortie'])} |")
+        if not rows:
+            lines.append("| (aucun) | 0 | 0 | 0 | 0 | 0 |")
     lines += ["", "## Délégations", "",
               f"- Délégations : {_n(d['total'])}, dont {_n(d['sans_modele'])} sans modèle ({d['pct']} %).",
               f"- Sous-agents : {_n(sa['total'])}, dont {_n(sa['lecteurs'])} n'ont fait que lire "
@@ -337,7 +348,7 @@ def render(metrics, project_root=None):
             fixes.append("Des sous-agents chers n'ont fait que lire : fixer `model: haiku` (ou sonnet) pour la recherche.")
         if d["total"] and d["pct"] > THRESHOLDS["sans_modele_pct"]:
             fixes.append("Plus de 5 % des délégations n'ont pas de modèle : toujours passer `model` à Agent/Task.")
-        if m["contexte_moyen_par_tour"] > THRESHOLDS["contexte"]:
+        if max(m["contexte_moyen_par_tour"].values()) > THRESHOLDS["contexte"]:
             fixes.append("Contexte moyen par tour au-delà de 150 000 : ouvrir une session neuve ou utiliser /compact.")
         if m.get("sessions_contexte_eleve"):
             fixes.append("Repartir d'une session neuve entre deux tâches sans lien : la mémoire `.agents/` porte la reprise.")

@@ -858,6 +858,7 @@ def main():
     write_hooks_lock(project, version, stamp)
     differ = [rel for rel in HOOK_FILES
               if text_digest((project / rel).read_bytes().decode("utf-8", "replace")) != text_digest(tpl_text(rel))]
+    guard_stale = HOOK_REL in differ or DELEGATION_REL in differ  # le hook en place n'exécute pas le garde-fou
     if differ:
         notes.append(f"{', '.join(differ)} diffère(nt) du modèle de cette version : non verrouillé(s) d'office "
                      f"({HOOKS_LOCK_REL}) — `kosmos security-kit verify .` dit si l'empreinte correspond ; après "
@@ -931,7 +932,11 @@ def main():
         print("  Mémoire de préproduction rejouée : " + ", ".join(f"{k} +{v}" for k, v in imported.items()))
     for n in notes:
         print(f"  ⚠ {n}")
-    if "claude" in agents:
+    if "claude" in agents and guard_stale:
+        print(f"  Garde-fou des délégations (mode {delegation_mode(project)}) : pas encore actif, le hook du projet "
+              "n'est pas celui de cette version et n'exécute pas le garde-fou. Il ne le sera qu'après "
+              "`kosmos init . --update` ou `kosmos memory refresh-hook .`.")
+    elif "claude" in agents:
         print(f"  Garde-fou des délégations : mode {delegation_mode(project)}. Sans modèle : passer `model:` dans "
               "l'appel ou utiliser un agent kosmos-* ; Opus sur une recherche ou Fable : écrire « utilise opus » / "
               "« utilise fable » dans la demande (ce message seulement) ; sinon \"mode\": \"prevenir\" ou "

@@ -15,7 +15,7 @@ Source : `references/delegation.json`. Le projet peut surcharger les modèles da
 
 Fable n'est jamais choisi seul : il faut que l'utilisateur le demande.
 
-Le type est deviné dans cet ordre : type d'agent en lecture seule (`Explore`, `web-fetch`, `claude-code-guide`, `kosmos-chercheur`) donne `recherche` ; sinon un mot d'action (corrige, implémente, fix, write…) donne `execution` ; sinon un mot de relecture (relis, review, audit…) donne `relecture` ; sinon un mot de conception (conçois, architecture, planifie…) donne `conception` ; sinon un mot de recherche donne `recherche` ; sinon `execution`. Les mots seuls « design », « plan » et « critique » ne déclenchent rien.
+Le type est deviné dans cet ordre : type d'agent en lecture seule (`Explore`, `web-fetch`, `claude-code-guide`, `kosmos-chercheur`) donne `recherche` ; sinon un mot de relecture ou d'analyse (relis, review, audit, analyse, explique, pourquoi, compare, cause racine…) donne `relecture` ; sinon un mot d'action (corrige, implémente, fix, write…) donne `execution` ; sinon un mot de conception (conçois, architecture, planifie…) donne `conception` ; sinon un mot de recherche **dans la description** donne `recherche` (les mots du long corps du prompt ne comptent pas pour la recherche) ; sinon `execution`. Les mots seuls « design », « plan » et « critique » ne déclenchent rien.
 
 ## Les quatre agents installés (`.claude/agents/`)
 
@@ -30,7 +30,7 @@ Un fichier du même nom déjà présent n'est pas écrasé.
 
 ## Garde-fou (Claude Code, avant chaque délégation)
 
-Le hook `PreToolUse` sur l'outil `Agent` lit l'appel et refuse, avec la raison et le modèle conseillé, dans trois cas : pas de modèle (la délégation hériterait de la session) ; Opus ou Fable pour une simple recherche ; Fable sans demande de l'utilisateur. Les agents qui ont déjà un `model:` fixé, `fork`, `Explore` et `Plan` passent. Le moindre doute ou la moindre erreur laisse passer.
+Le hook `PreToolUse` sur l'outil `Agent` lit l'appel et refuse, avec la raison et le modèle conseillé, dans trois cas : pas de modèle (le modèle n'est pas choisi explicitement) ; Opus ou Fable pour une simple recherche ; Fable sans demande de l'utilisateur. Les agents qui ont déjà un `model:` fixé, `fork`, `Explore` et `Plan` passent. Le moindre doute ou la moindre erreur laisse passer.
 
 Modes, dans `.agents/delegation.json` (clé `mode`) :
 - `bloquer` : défaut, la délégation est refusée ;
@@ -55,7 +55,7 @@ Un bloc « Économie de tokens » (marqueurs `kosmos:tokens`) est ajouté à `AG
 
 ## Rapport : `kosmos tokens`
 
-`kosmos tokens [--jours N] [--projet DIR] [--tout] [--json]` lit les sessions locales de Claude Code (sous-agents compris) et donne des nombres, jamais de texte : tokens par modèle, tours par sous-agent, délégations sans modèle, sous-agents chers qui n'ont fait que lire, contexte relu par tour, part des lectures de fichier entières, blocages du garde-fou, fichiers chargés à chaque tour trop longs. Chaque ligne au-dessus de son seuil donne son correctif. Rien n'est envoyé nulle part ; Kosmos ne supprime rien sans accord.
+`kosmos tokens [--jours N] [--projet DIR] [--tout] [--json]` lit les sessions locales de Claude Code (sous-agents compris) et donne des nombres, jamais de texte : tokens par modèle (session principale et sous-agents séparés), contexte moyen par tour de chacun, tours par sous-agent, délégations sans modèle, sous-agents chers qui n'ont fait que lire, contexte relu par tour, part des lectures de fichier entières, blocages du garde-fou, fichiers chargés à chaque tour trop longs. Chaque ligne au-dessus de son seuil donne son correctif. Rien n'est envoyé nulle part ; Kosmos ne supprime rien sans accord.
 
 ## Pour la skill elle-même
 
@@ -64,10 +64,10 @@ Les sous-agents lancés par Kosmos suivent la table : inventaire avec `Explore` 
 ## Limites
 
 - Codex, Cursor, Gemini CLI et Copilot ne choisissent pas un modèle par sous-agent : rien n'y est bloqué, ils lisent seulement les consignes d'`AGENTS.md`.
-- Les agents intégrés `Explore` et `Plan` ont leur propre réglage : ils échappent au filet `CLAUDE_CODE_SUBAGENT_MODEL` et au garde-fou.
+- Les agents intégrés `Explore` et `Plan` ont leur propre réglage : sans `model:` dans l'appel, ils échappent au filet `CLAUDE_CODE_SUBAGENT_MODEL` et au garde-fou ; avec un `model:`, le garde-fou les juge comme n'importe quel appel (Opus sur une recherche `Explore` est refusé).
 - Un type d'agent inconnu (plugin) passe : dans le doute, on ne bloque pas.
 - Une session déjà ouverte garde les anciens réglages : en relancer une après la mise à jour.
 
 ## Mettre à jour un projet déjà préparé
 
-`kosmos init . --update` met tout à jour : matcher du garde-fou, quatre agents, filet, consignes, et le hook avec son verrou s'il n'a pas été modifié à la main. S'il l'a été (ou si `security-kit verify` signale encore ❌ sur le hook), lancer ensuite `kosmos memory refresh-hook .`, qui remet le hook et `delegation.py` de cette version et les verrouille. Le projet passe en mode `bloquer`.
+`kosmos init . --update` met tout à jour : matcher du garde-fou, quatre agents, filet, consignes, et le hook avec son verrou s'il n'a pas été modifié à la main. S'il l'a été (ou si `security-kit verify` signale encore ❌ sur le hook), lancer ensuite `kosmos memory refresh-hook .`, qui remet le hook et `delegation.py` de cette version et les verrouille. Le projet passe en mode `bloquer`. Avant la mise à jour, `security-kit verify` signale le hook comme différent : c'est attendu, lancer `kosmos init . --update`.

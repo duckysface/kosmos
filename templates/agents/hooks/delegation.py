@@ -121,7 +121,26 @@ DEFAULTS = {
         "audit",
         "conformite",
         "verify",
-        "check"
+        "check",
+        "analyse",
+        "analyses",
+        "analyser",
+        "analysez",
+        "analyze",
+        "explique",
+        "expliquer",
+        "explain",
+        "pourquoi",
+        "why",
+        "investigate",
+        "enquete",
+        "diagnostique",
+        "diagnose",
+        "compare",
+        "evalue",
+        "evaluate",
+        "root cause",
+        "cause racine"
     ],
     "levee": [
         "utilise fable",
@@ -235,8 +254,13 @@ def agent_models(root, config_home):
     return found
 
 
+# Balises que Claude Code ajoute lui-même comme tours « utilisateur » : ce n'est pas une demande de l'utilisateur.
+INJECTED_PREFIXES = ("<system-reminder>", "<command-", "<local-command-", "<task-notification>",
+                     "<user-prompt-submit-hook>", "<bash-input>", "<bash-stdout>", "<bash-stderr>")
+
+
 def _injected(text):
-    return text.lstrip().startswith(("<system-reminder>", "<command-"))
+    return text.lstrip().startswith(INJECTED_PREFIXES)
 
 
 def _user_text(entry):
@@ -281,20 +305,29 @@ def last_user_text(transcript_path, max_bytes=262144):
     return ""
 
 
-def task_kind(subagent_type, description, prompt, cfg):
-    """recherche | execution | relecture | conception, d'après le type d'agent puis les mots de la tâche."""
-    if isinstance(subagent_type, str) and subagent_type in cfg.get("agents_lecture", ()):
-        return "recherche"
-    text = _norm(" ".join(s for s in (description, (prompt or "")[:600] if isinstance(prompt, str) else "") if isinstance(s, str)))
-    if _has_word(text, cfg.get("mots_action", ())):
-        return "execution"
+def _kind_of(text, cfg, search):
+    """Genre deviné dans `text` : relecture > execution > conception, puis (si `search`) recherche ; None sinon."""
     if _has_word(text, cfg.get("mots_jugement", ())):
         return "relecture"
+    if _has_word(text, cfg.get("mots_action", ())):
+        return "execution"
     if _has_word(text, cfg.get("mots_conception", ())):
         return "conception"
-    if _has_word(text, cfg.get("mots_recherche", ())):
+    if search and _has_word(text, cfg.get("mots_recherche", ())):
         return "recherche"
-    return "execution"
+    return None
+
+
+def task_kind(subagent_type, description, prompt, cfg):
+    """recherche | execution | relecture | conception, d'après le type d'agent, la description, puis le début du prompt.
+
+    « recherche » ne se déduit que du type d'agent et de la description (ou du prompt si la description manque) :
+    un long prompt qui dit « lis », « explore » ou « inventaire » n'en fait pas une simple recherche."""
+    if isinstance(subagent_type, str) and subagent_type in cfg.get("agents_lecture", ()):
+        return "recherche"
+    desc = _norm(description)
+    head = _norm(prompt[:600]) if isinstance(prompt, str) else ""
+    return (_kind_of(desc, cfg, True) or _kind_of(head, cfg, not desc) or "execution")
 
 
 def _levee(user_text, model, cfg):
@@ -332,8 +365,8 @@ def decide(tool_input, user_text, cfg, models):
     if not model:
         if stype == "general-purpose" or stype in models:
             reason = (
-                "Délégation sans modèle : le sous-agent « %s » hériterait du modèle de la session, "
-                "souvent le plus cher. Tâche devinée : %s. Relancer avec model: \"%s\". "
+                "Délégation sans modèle : pour le sous-agent « %s », le modèle n'est pas choisi explicitement "
+                "(il peut tomber sur le plus cher). Tâche devinée : %s. Relancer avec model: \"%s\". "
                 % (stype, kind, suggested))
             if kind == "recherche":
                 reason += "Pour une simple recherche, l'agent kosmos-chercheur (haiku) convient aussi. "

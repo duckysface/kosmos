@@ -129,6 +129,44 @@ class DecideTest(unittest.TestCase):
                 self.assertEqual(delegation.task_kind("general-purpose", desc, "", CFG), kind)
         self.assertEqual(decide(call("Find all design token files", "opus"))["action"], "deny")
 
+    def test_analysis_words_are_judgement(self):
+        for desc in ("Find root cause of crash", "Analyse le module", "Analyze the logs", "Explique ce bug",
+                     "Pourquoi le build échoue", "Investigate the timeout", "Diagnostique la panne",
+                     "Compare les deux options", "Évalue la dette", "Cause racine de l'erreur"):
+            with self.subTest(desc=desc):
+                self.assertEqual(delegation.task_kind("general-purpose", desc, "", CFG), "relecture")
+                self.assertIsNone(decide(call(desc, "opus")))
+
+    def test_kosmos_analysis_prompts_not_refused_on_opus(self):
+        text = (Path(__file__).resolve().parent.parent / "references" / "subagent-prompts.md").read_text("utf-8")
+        block = text.split("## Bloc commun", 1)[1].split("```", 2)[1]
+        self.assertIn("Inventaire", block)
+        for desc in ("Analyse du code", "Agent code : classement", "Classement des assets", "Écrans", "Architecte"):
+            with self.subTest(desc=desc):
+                self.assertIsNone(decide(call(desc, "opus", prompt=block)))
+
+    def test_minor_web_search_on_opus_still_refused(self):
+        d = decide(call("Search the web for the python docs url", "opus", prompt="Find the URL and read the page."))
+        self.assertEqual((d["action"], d["kind"]), ("deny", "recherche"))
+
+    def test_review_words_beat_execution_words(self):
+        for desc in ("Review the fix and run the tests", "Relis la correction et lance les tests"):
+            with self.subTest(desc=desc):
+                self.assertEqual(delegation.task_kind("general-purpose", desc, "", CFG), "relecture")
+                d = decide(call(desc))
+                self.assertEqual((d["kind"], d["suggested"]), ("relecture", "opus"))
+        self.assertEqual(delegation.task_kind("general-purpose", "Tâche 2", "Review the diff, run the tests", CFG),
+                         "relecture")
+
+    def test_search_words_in_long_prompt_do_not_make_it_a_search(self):
+        self.assertEqual(delegation.task_kind("general-purpose", "Tâche 5", "lis les fichiers et explore", CFG),
+                         "execution")
+
+    def test_denial_text_does_not_claim_inheritance(self):
+        d = decide(call("Find config files"))
+        self.assertNotIn("hériterait", d["reason"])
+        self.assertIn("pas choisi explicitement", d["reason"])
+
     def test_own_model_agents_judged_when_call_has_model(self):
         self.assertEqual(decide(call("Find files", "opus", stype="Explore"))["action"], "deny")
         self.assertEqual(decide(call("Find files", "fable", stype="Explore"))["action"], "deny")
@@ -240,6 +278,21 @@ class TranscriptTest(unittest.TestCase):
         text = delegation.last_user_text(str(self.path))
         self.assertEqual(text, "fais ça")
         self.assertEqual(decide(call("Implémente", "fable"), text)["action"], "deny")
+
+    def test_harness_user_turns_are_skipped(self):
+        notes = ["<task-notification><task-id>x</task-id></task-notification>",
+                 "<local-command-caveat>Caveat</local-command-caveat>",
+                 "<local-command-stdout>ok</local-command-stdout>",
+                 "  <local-command-stderr>e</local-command-stderr>",
+                 "<user-prompt-submit-hook>x</user-prompt-submit-hook>"]
+        lines = [self.user("utilise opus")] + [self.user(n) for n in notes]
+        lines.append(self.user([{"type": "text", "text": notes[0]}]))
+        self.path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        self.assertEqual(delegation.last_user_text(str(self.path)), "utilise opus")
+
+    def test_user_message_starting_with_html_is_kept(self):
+        self.path.write_text(self.user("<div>utilise opus</div>") + "\n", encoding="utf-8")
+        self.assertEqual(delegation.last_user_text(str(self.path)), "<div>utilise opus</div>")
 
     def test_missing_file_empty(self):
         self.assertEqual(delegation.last_user_text(str(self.path)), "")

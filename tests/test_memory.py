@@ -3,7 +3,11 @@
 
     python tests/test_memory.py
 """
+import atexit
+import importlib.util
 import json
+import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -15,9 +19,21 @@ SCAFFOLD = SKILL / "scripts" / "scaffold_memory.py"
 PY = sys.executable
 
 
+# Les tests ne lisent ni n'écrivent jamais ~/.claude ni ~/.agents : tout sous-processus voit un dossier personnel jetable.
+_FAKE_HOME = tempfile.mkdtemp(prefix="kosmos-test-home-")
+atexit.register(shutil.rmtree, _FAKE_HOME, ignore_errors=True)
+
+
+def clean_env(**extra):
+    env = {k: v for k, v in os.environ.items() if k not in ("AGENT_MEMORY_ROOT", "CLAUDE_CODE_SUBAGENT_MODEL")}
+    env.update(HOME=_FAKE_HOME, USERPROFILE=_FAKE_HOME, CLAUDE_CONFIG_DIR=str(Path(_FAKE_HOME) / ".claude"))
+    env.update(extra)
+    return env
+
+
 def run(args, cwd=None, stdin=None):
     return subprocess.run([PY, *map(str, args)], cwd=cwd, input=stdin, capture_output=True,
-                          text=True, encoding="utf-8", timeout=120)
+                          text=True, encoding="utf-8", timeout=120, env=clean_env())
 
 
 class MemoryTest(unittest.TestCase):
@@ -243,6 +259,89 @@ class MemoryTest(unittest.TestCase):
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
         self.assertIn("refusée", r.stderr)
         self.assertEqual(outside.read_bytes(), b"intact\n")
+
+    def test_log_trim_does_not_follow_a_planted_tmp_symlink(self):
+        outside = self.p.parent / "cible.txt"
+        outside.write_bytes(b"intact\n")
+        folder = self.p / ".agents"
+        log = folder / "delegation.log"
+        log.write_text("".join('{"t": "x"}\n' for _ in range(2000)), encoding="utf-8")
+        planted = folder / ".delegation.log.4242.tmp"
+        try:
+            planted.symlink_to(outside)
+        except (OSError, NotImplementedError):
+            self.skipTest("liens symboliques non créables ici")
+        old = os.environ.get("AGENT_MEMORY_ROOT")
+        os.environ["AGENT_MEMORY_ROOT"] = str(self.p)
+        try:
+            spec = importlib.util.spec_from_file_location("kosmos_hook_under_test", self.hook)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+        finally:
+            if old is None:
+                os.environ.pop("AGENT_MEMORY_ROOT", None)
+            else:
+                os.environ["AGENT_MEMORY_ROOT"] = old
+        real_getpid = mod.os.getpid
+        mod.os.getpid = lambda: 4242
+        try:
+            mod._log_delegation({"t": "y", "action": "deny"})  # ne doit pas lever
+        finally:
+            mod.os.getpid = real_getpid
+        self.assertEqual(outside.read_bytes(), b"intact\n")
+        self.assertTrue(planted.is_symlink())
+
+    def test_log_trim_never_overwrites_an_existing_tmp_file(self):
+        outside = self.p.parent / "cible.txt"
+        outside.write_bytes(b"intact\n")
+        folder = self.p / ".agents"
+        log = folder / "delegation.log"
+        log.write_text("".join('{"t": "x"}\n' for _ in range(2000)), encoding="utf-8")
+        planted = folder / ".delegation.log.4242.tmp"
+        planted.write_bytes(b"deja la")
+        old = os.environ.get("AGENT_MEMORY_ROOT")
+        os.environ["AGENT_MEMORY_ROOT"] = str(self.p)
+        try:
+            spec = importlib.util.spec_from_file_location("kosmos_hook_under_test3", self.hook)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+        finally:
+            if old is None:
+                os.environ.pop("AGENT_MEMORY_ROOT", None)
+            else:
+                os.environ["AGENT_MEMORY_ROOT"] = old
+        real_getpid = mod.os.getpid
+        mod.os.getpid = lambda: 4242
+        try:
+            mod._log_delegation({"t": "y", "action": "deny"})  # ne doit pas lever
+        finally:
+            mod.os.getpid = real_getpid
+        self.assertEqual(outside.read_bytes(), b"intact\n")
+        self.assertEqual(planted.read_bytes(), b"deja la")
+
+    def test_log_trim_removes_tmp_when_replace_fails(self):
+        log = self.p / ".agents" / "delegation.log"
+        log.write_text("".join('{"t": "x"}\n' for _ in range(2000)), encoding="utf-8")
+        old = os.environ.get("AGENT_MEMORY_ROOT")
+        os.environ["AGENT_MEMORY_ROOT"] = str(self.p)
+        try:
+            spec = importlib.util.spec_from_file_location("kosmos_hook_under_test2", self.hook)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+        finally:
+            if old is None:
+                os.environ.pop("AGENT_MEMORY_ROOT", None)
+            else:
+                os.environ["AGENT_MEMORY_ROOT"] = old
+        real = mod.os.replace
+        def boom(*a, **k):
+            raise OSError("refusé")
+        mod.os.replace = boom
+        try:
+            mod._log_delegation({"t": "y", "action": "deny"})  # échec silencieux
+        finally:
+            mod.os.replace = real
+        self.assertEqual(list((self.p / ".agents").glob(".delegation.log.*.tmp")), [])
 
     def test_pretooluse_agent_ignores_corrupt_graph(self):
         g = self.p / ".agents" / "graph" / "graph.json"
@@ -505,6 +604,19 @@ class MemoryTest(unittest.TestCase):
         r = self.scaffold()
         self.assertIn("Garde-fou des délégations : mode prevenir", r.stdout)
         self.assertNotIn("mode bloquer", r.stdout)
+
+    def test_init_without_update_on_old_hook_says_guard_inactive(self):
+        self.hook.write_text(self.hook.read_text(encoding="utf-8") + "\n# ancienne version\n", encoding="utf-8")
+        r = self.scaffold()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("pas encore actif", r.stdout)
+        self.assertIn("kosmos init . --update", r.stdout)
+        self.assertIn("kosmos memory refresh-hook .", r.stdout)
+        self.assertNotIn("Garde-fou des délégations : mode bloquer", r.stdout)
+
+    def test_init_with_current_hook_says_guard_active(self):
+        r = self.scaffold()
+        self.assertNotIn("pas encore actif", r.stdout)
 
 
 if __name__ == "__main__":

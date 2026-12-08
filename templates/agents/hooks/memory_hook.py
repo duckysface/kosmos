@@ -94,8 +94,21 @@ def _log_delegation(entry):
     lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
     if len(lines) > DELEG_LOG_MAX:
         tmp = folder / f".delegation.log.{os.getpid()}.tmp"
-        tmp.write_text("\n".join(lines[-DELEG_LOG_KEEP:]) + "\n", encoding="utf-8")
-        os.replace(tmp, path)
+        # création exclusive, sans suivre de lien : un fichier ou lien déposé là par le dépôt n'est jamais écrit
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+        try:
+            fd = os.open(tmp, flags, 0o600)
+        except OSError:
+            return  # pas de ménage cette fois : échec silencieux
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(("\n".join(lines[-DELEG_LOG_KEEP:]) + "\n").encode("utf-8"))
+            os.replace(tmp, path)
+        except OSError:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
 
 
 def delegation_guard(ev, inp):
