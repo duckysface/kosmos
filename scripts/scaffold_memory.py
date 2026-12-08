@@ -43,7 +43,8 @@ SKILL = Path(__file__).resolve().parent.parent
 TPL = SKILL / "templates" / "agents"
 HOOK_REL = ".agents/hooks/memory_hook.py"
 PATTERNS_REL = ".agents/hooks/patterns.py"
-HOOK_FILES = (HOOK_REL, PATTERNS_REL)  # copiés depuis templates/agents/hooks/, couverts par le verrou
+DELEGATION_REL = ".agents/hooks/delegation.py"
+HOOK_FILES = (HOOK_REL, PATTERNS_REL, DELEGATION_REL)  # copiés depuis templates/agents/hooks/, couverts par le verrou
 HOOKS_LOCK_REL = ".agents/hooks.lock.json"
 HOOK_MARKS = ("memory_hook.py", "graph_hook.py")  # nos hooks (graph_hook.py : v1) ; les autres restent intacts
 AGENT_CHOICES = ("claude", "codex", "cursor", "gemini", "copilot")
@@ -54,10 +55,12 @@ GROUP_THRESHOLD = 5  # au-delà, les suppressions de même raison sont regroupé
 # Claude Code : PreToolUse injecte dépendants et faits connus avant une modification
 CLAUDE_HOOKS = {
     "SessionStart": None,
-    "PreToolUse": "Write|Edit|MultiEdit|NotebookEdit",
+    "PreToolUse": "Write|Edit|MultiEdit|NotebookEdit|Agent",
     "PostToolUse": "Write|Edit|MultiEdit|NotebookEdit|Bash|PowerShell|Task|Agent|Skill",
     "Stop": None, "SubagentStop": None, "PreCompact": None, "SessionEnd": None,
 }
+# Filet : sans modèle explicite, les sous-agents tournent en Sonnet (jamais posé en « force »)
+CLAUDE_ENV = {"CLAUDE_CODE_SUBAGENT_MODEL": "sonnet"}
 # Codex : les modifications passent par apply_patch ; pas de PreToolUse (la sortie n'y est pas injectée)
 CODEX_HOOKS = {
     "SessionStart": None,
@@ -472,8 +475,9 @@ def read_json(path, key="hooks"):
     return data
 
 
-def merge_hooks(path, data, events, entry_for):
-    """Remplace nos entrées (celles qui appellent memory_hook.py) et garde toutes les autres intactes."""
+def merge_hooks(path, data, events, entry_for, env=None):
+    """Remplace nos entrées (celles qui appellent memory_hook.py) et garde toutes les autres intactes ; `env` :
+    variables d'environnement ajoutées si absentes (une valeur déjà posée n'est jamais écrasée)."""
     hooks = {}
     for ev, groups in data.get("hooks", {}).items():
         kept = []
@@ -490,7 +494,12 @@ def merge_hooks(path, data, events, entry_for):
         if matcher:
             group = {"matcher": matcher, **group}
         hooks[ev] = hooks.get(ev, []) + [group]
-    return write_changed(path, json.dumps({**data, "hooks": hooks}, ensure_ascii=False, indent=2) + "\n")
+    merged = {**data, "hooks": hooks}
+    if env:
+        cur = data.get("env")
+        cur = cur if isinstance(cur, dict) else {}
+        merged["env"] = {**{k: v for k, v in env.items() if k not in cur}, **cur}
+    return write_changed(path, json.dumps(merged, ensure_ascii=False, indent=2) + "\n")
 
 
 def claude_entry(py):
@@ -599,7 +608,7 @@ COPILOT_MD = """Ce projet a une mémoire partagée entre agents : appliquer la s
 # ---------------------------------------------------------------- divers
 
 def merge_gitignore(path, private_memory):
-    wanted = [".agents/graph/events.jsonl", ".agents/graph/graph.*.tmp", ".agents/graph/graph.json.bad-*",
+    wanted = [".agents/graph/events.jsonl", ".agents/delegation.log", ".agents/graph/graph.*.tmp", ".agents/graph/graph.json.bad-*",
               ".claude/settings.local.json"]
     if private_memory:
         wanted.append(".agents/memory/")
@@ -831,7 +840,8 @@ def main():
     upsert_block(project / "AGENTS.md", agents_md(name, a.python), header=f"# {name}\n")
     blocks.append("AGENTS.md")
     if "claude" in agents:
-        merge_hooks(project / ".claude" / "settings.json", claude_settings, CLAUDE_HOOKS, claude_entry(a.python))
+        merge_hooks(project / ".claude" / "settings.json", claude_settings, CLAUDE_HOOKS, claude_entry(a.python),
+                    env=CLAUDE_ENV)
         upsert_block(project / "CLAUDE.md", CLAUDE_MD)
         blocks.append("CLAUDE.md")
         hooks_done.append("Claude Code (.claude/settings.json)")

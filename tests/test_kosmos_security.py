@@ -135,6 +135,25 @@ class HookIntegrityTest(MemoryProject):
         r = self.run_py(SECURITY, "foundations", self.p, "--strict")
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
 
+    def test_delegation_module_locked(self):
+        lock = json.loads(self.lock.read_text(encoding="utf-8"))
+        self.assertIn(".agents/hooks/delegation.py", lock["files"])
+        self.assertEqual((self.p / ".agents" / "hooks" / "delegation.py").read_bytes(),
+                         (TPL_HOOKS / "delegation.py").read_bytes())
+        self.assertEqual(self.hook_items(self.verify(), "❌"), [])
+        with (self.p / ".agents" / "hooks" / "delegation.py").open("a", encoding="utf-8") as f:
+            f.write("\nMODES = ()\n")
+        self.assertTrue(any("delegation.py" in t for t in self.hook_items(self.verify(), "❌")))
+
+    def test_force_env_warned(self):
+        s = self.p / ".claude" / "settings.json"
+        data = json.loads(s.read_text(encoding="utf-8"))
+        self.assertFalse([i for i in self.verify() if "SUBAGENT_MODEL_FORCE" in i["text"]])
+        data["env"]["CLAUDE_CODE_SUBAGENT_MODEL_FORCE"] = "1"
+        s.write_text(json.dumps(data), encoding="utf-8")
+        hits = [i for i in self.verify() if "SUBAGENT_MODEL_FORCE" in i["text"]]
+        self.assertEqual([i["level"] for i in hits], ["⚠️"])
+
     def test_modified_patterns_module_blocks(self):
         with (self.p / ".agents" / "hooks" / "patterns.py").open("a", encoding="utf-8") as f:
             f.write("\nINJECTION_ALL = ()\n")

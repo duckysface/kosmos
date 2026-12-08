@@ -176,6 +176,79 @@ class MemoryTest(unittest.TestCase):
         self.assertLessEqual(len(journal.read_text(encoding="utf-8").splitlines()), 260)
         self.assertTrue(any((self.p / ".agents" / "memory" / "archives").glob("journal-*.md")))
 
+    # ---- garde-fou des délégations
+
+    def agent_call(self, tool_input, **extra):
+        return self.fire("claude", {"hook_event_name": "PreToolUse", "tool_name": "Agent",
+                                    "tool_input": tool_input, "transcript_path": "", **extra})
+
+    def test_pretooluse_agent_denied(self):
+        r = self.agent_call({"subagent_type": "general-purpose", "description": "Find files", "prompt": "x"})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn('"permissionDecision": "deny"', r.stdout)
+        out = json.loads(r.stdout)["hookSpecificOutput"]
+        self.assertEqual(out["hookEventName"], "PreToolUse")
+        self.assertTrue(out["permissionDecisionReason"])
+        lines = (self.p / ".agents" / "delegation.log").read_text(encoding="utf-8").splitlines()
+        self.assertEqual(len(lines), 1)
+        self.assertNotIn('"prompt"', lines[0])
+        entry = json.loads(lines[0])
+        self.assertEqual(set(entry), {"t", "action", "kind", "asked", "suggested", "subagent_type"})
+        self.assertEqual(entry["action"], "deny")
+        self.assertEqual(entry["subagent_type"], "general-purpose")
+
+    def test_pretooluse_agent_warn_mode(self):
+        (self.p / ".agents" / "delegation.json").write_text('{"mode": "prevenir"}', encoding="utf-8")
+        r = self.agent_call({"subagent_type": "general-purpose", "description": "Find files", "prompt": "x"})
+        out = json.loads(r.stdout)["hookSpecificOutput"]
+        self.assertIn("additionalContext", out)
+        self.assertNotIn("permissionDecision", out)
+
+    def test_pretooluse_agent_log_is_trimmed(self):
+        log = self.p / ".agents" / "delegation.log"
+        log.write_text("".join('{"t": "x"}\n' for _ in range(2000)), encoding="utf-8")
+        self.agent_call({"subagent_type": "general-purpose", "description": "Find files", "prompt": "x"})
+        lines = log.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(len(lines), 1000)
+        self.assertIn('"deny"', lines[-1])
+
+    def test_pretooluse_agent_malformed_passes(self):
+        r = self.agent_call("oops")
+        self.assertEqual((r.returncode, r.stdout), (0, ""), r.stderr)
+        r = run([self.hook, "--agent", "claude"], cwd=self.p, stdin="")
+        self.assertEqual((r.returncode, r.stdout), (0, ""))
+        (self.p / ".agents" / "hooks" / "delegation.py").unlink()
+        r = self.agent_call({"subagent_type": "general-purpose", "description": "Find files", "prompt": "x"})
+        self.assertEqual((r.returncode, r.stdout), (0, ""), r.stderr)
+
+    def test_pretooluse_edit_unchanged(self):
+        r = self.fire("claude", {"hook_event_name": "PreToolUse", "tool_name": "Write",
+                                 "tool_input": {"file_path": str(self.p / "src" / "styles" / "tokens.css")}})
+        ctx = json.loads(r.stdout)["hookSpecificOutput"]
+        self.assertEqual(set(ctx), {"hookEventName", "additionalContext"})
+        self.assertIn("index.html", ctx["additionalContext"])
+        self.assertFalse((self.p / ".agents" / "delegation.log").exists())
+
+    def test_settings_env_subagent_model(self):
+        settings = self.p / ".claude" / "settings.json"
+        data = json.loads(settings.read_text(encoding="utf-8"))
+        self.assertEqual(data["env"]["CLAUDE_CODE_SUBAGENT_MODEL"], "sonnet")
+        matchers = [g.get("matcher", "") for g in data["hooks"]["PreToolUse"]]
+        self.assertTrue(any("Agent" in m.split("|") for m in matchers), matchers)
+        data["env"]["CLAUDE_CODE_SUBAGENT_MODEL"] = "haiku"
+        data["env"]["AUTRE"] = "1"
+        settings.write_text(json.dumps(data), encoding="utf-8")
+        self.assertEqual(self.scaffold("--update").returncode, 0)
+        data = json.loads(settings.read_text(encoding="utf-8"))
+        self.assertEqual(data["env"]["CLAUDE_CODE_SUBAGENT_MODEL"], "haiku")
+        self.assertEqual(data["env"]["AUTRE"], "1")
+
+    def test_delegation_log_gitignored_and_doctor_reports_config(self):
+        self.assertIn(".agents/delegation.log", (self.p / ".gitignore").read_text(encoding="utf-8"))
+        (self.p / ".agents" / "delegation.json").write_text('{"mode": "nimporte"}', encoding="utf-8")
+        self.assertIn("mode inconnu", self.cmd("doctor").stdout)
+
+
     def test_doctor_ignores_prose_about_secrets(self):
         with (self.p / ".agents" / "memory" / "decisions.md").open("a", encoding="utf-8") as f:
             f.write("\n- les tokens expirent après 24 h ; password: <à définir> ; token: ${GITHUB_TOKEN}\n")

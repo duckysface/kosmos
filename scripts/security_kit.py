@@ -854,6 +854,11 @@ def settings_checks(root, intact=False):
                     out.append((BLOCK, "settings", f"`{rel}` : permission « {rule} » — toute commande sans demander"))
             if perms.get("defaultMode") == "bypassPermissions":
                 out.append((BLOCK, "settings", f"`{rel}` : defaultMode bypassPermissions"))
+        env = data.get("env", {}) if isinstance(data, dict) else {}
+        if isinstance(env, dict) and "CLAUDE_CODE_SUBAGENT_MODEL_FORCE" in env:
+            out.append((WARN, "settings", f"`{rel}` : CLAUDE_CODE_SUBAGENT_MODEL_FORCE impose un modèle à tous les "
+                                          "sous-agents, même à ceux qui en choisissent un — le retirer si ce n'est "
+                                          "pas voulu"))
         hooks = data.get("hooks", {}) if isinstance(data, dict) else {}
         for event, entries in (hooks.items() if isinstance(hooks, dict) else []):
             for entry in entries if isinstance(entries, list) else []:

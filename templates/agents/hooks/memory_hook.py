@@ -64,6 +64,62 @@ def pat():
     return _PATTERNS[0]
 
 
+def _load_delegation():
+    """Décision de délégation, chargée par chemin comme patterns.py ; None si le module manque ou est illisible."""
+    path = Path(__file__).resolve().with_name("delegation.py")
+    sys.dont_write_bytecode = True
+    try:
+        spec = importlib.util.spec_from_file_location("kosmos_hook_delegation", path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+    except Exception:
+        return None
+
+
+DELEG_LOG_MAX, DELEG_LOG_KEEP = 2000, 1000
+
+
+def _log_delegation(entry):
+    """Une ligne JSON par refus ou avertissement, sans texte de prompt ; au-delà de 2000 lignes, les 1000 dernières."""
+    path = ROOT / ".agents" / "delegation.log"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    if len(lines) > DELEG_LOG_MAX:
+        path.write_text("\n".join(lines[-DELEG_LOG_KEEP:]) + "\n", encoding="utf-8")
+
+
+def delegation_guard(ev, inp):
+    """PreToolUse sur Agent/Task : refuse ou avertit si le modèle n'est pas proportionné ; laisse passer sur toute erreur."""
+    try:
+        deleg = _load_delegation()
+        if deleg is None or not isinstance(inp, dict):
+            return
+        cfg, _ = deleg.load_config(ROOT)
+        home = Path(os.environ.get("CLAUDE_CONFIG_DIR") or (Path.home() / ".claude"))
+        verdict = deleg.decide(inp, deleg.last_user_text(ev.get("transcript_path") or ""), cfg,
+                               deleg.agent_models(ROOT, home))
+        if not verdict:
+            return
+        asked = inp.get("model") if isinstance(inp.get("model"), str) else None
+        stype = inp.get("subagent_type") if isinstance(inp.get("subagent_type"), str) else None
+        try:
+            _log_delegation({"t": now(), "action": verdict["action"], "kind": verdict["kind"], "asked": asked,
+                             "suggested": verdict["suggested"], "subagent_type": stype or "general-purpose"})
+        except OSError:
+            pass
+        if verdict["action"] == "deny":
+            out = {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                   "permissionDecisionReason": verdict["reason"]}
+        else:
+            out = {"hookEventName": "PreToolUse", "additionalContext": verdict["reason"]}
+        print(json.dumps({"hookSpecificOutput": out}, ensure_ascii=False))
+    except Exception:
+        return
+
+
 NO_PATTERNS = ("[Mémoire du projet non injectée : .agents/hooks/patterns.py manque ou est illisible, la mémoire "
                "ne peut pas être filtrée. Relancer `kosmos memory refresh-hook .`]")
 IMPORT_RE = re.compile(
@@ -415,7 +471,7 @@ def lock_problems():
     except (OSError, ValueError, KeyError, TypeError):
         return ["verrou .agents/hooks.lock.json illisible — `kosmos memory refresh-hook .`"]
     out = []
-    for name in ("memory_hook.py", "patterns.py"):
+    for name in ("memory_hook.py", "patterns.py", "delegation.py"):
         rel = f".agents/hooks/{name}"
         p = hooks / name
         if rel not in files:
@@ -437,6 +493,9 @@ def doctor():
         print(f"⚠ {NO_PATTERNS}")
         return 1
     problems += lock_problems()
+    deleg = _load_delegation()
+    if deleg is not None:
+        problems += deleg.load_config(ROOT)[1]
     for f in sorted(MEM.rglob("*.md")):
         text = f.read_text(encoding="utf-8", errors="replace")
         rel = f.relative_to(ROOT).as_posix()
@@ -568,6 +627,8 @@ def hook(ev, agent):
     if name == "PreToolUse":  # lecture seule : rien n'est écrit, pour rester rapide
         if tool in EDIT_TOOLS:
             emit(name, edit_context(g, edited_paths(tool, inp, cwd)))
+        elif tool in AGENT_TOOLS:
+            delegation_guard(ev, inp)
         return
 
     sess = node(g, f"session:{sid}", "session", agent=agent)
