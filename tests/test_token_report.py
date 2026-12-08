@@ -103,6 +103,94 @@ class TokenReportTest(unittest.TestCase):
         self.assertEqual(m["contexte_moyen_par_tour"], total_in // 7)
         text = tr.render(m, self.project)
         self.assertIn("sans modèle", text)
+        self.assertEqual(m["sessions_contexte_eleve"], 0)
+        self.assertEqual(m["illisibles"], 0)
+        self.assertEqual(m["sous_agents"]["lecteurs"], 2)
+        pm = m["sous_agents"]["par_modele"]
+        self.assertEqual({k: (v["n"], v["tours"]) for k, v in pm.items()},
+                         {"claude-opus-5": (1, 2), "claude-sonnet-5-5": (1, 1), "fable-1": (1, 1)})
+        self.assertIn("délégations n'ont pas de modèle", text)
+        self.assertIn("33.3 %", text)
+
+    def test_high_context_sessions(self):
+        write_jsonl(self.projects / encode(self.project) / "sessBig.jsonl",
+                    [msg("b1", "claude-opus-5", usage(1, 200000, 0, 1)), msg("b2", "claude-opus-5", usage(1, 160000, 0, 1))])
+        m = tr.collect(self.projects, 14, self.project)
+        self.assertEqual(m["sessions_contexte_eleve"], 1)
+        text = tr.render(m, self.project)
+        self.assertIn("session neuve", text)
+        self.assertIn("1 session", text)
+
+    def test_wrong_types_ignored(self):
+        base = tr.collect(self.projects, 14, self.project)
+        f = self.projects / encode(self.project) / "sessA.jsonl"
+        bad = [{"type": "assistant", "message": {"id": ["x"], "model": "m", "usage": {}, "content": []}},
+               {"type": "assistant", "message": {"id": "w1", "model": "m", "usage": "str", "content": []}},
+               {"type": "assistant", "message": {"id": "w2", "model": "m", "usage": {}, "content": {}}},
+               {"type": "assistant", "message": [1, 2]},
+               {"type": "assistant", "message": {"id": ["y"], "usage": {}, "content": [
+                   {"type": "tool_use", "id": ["z"], "name": "Read", "input": "x"}]}},
+               [1, 2], "texte", 5]
+        with open(f, "a", encoding="utf-8") as fh:
+            for b in bad:
+                fh.write(json.dumps(b) + chr(10))
+        self.assertEqual(tr.collect(self.projects, 14, self.project), base)
+        r = subprocess.run([sys.executable, str(SCRIPT), "--tout", "--json"], capture_output=True, text=True,
+                           env=dict(os.environ, CLAUDE_CONFIG_DIR=str(self.base)), cwd=str(self.project),
+                           encoding="utf-8")
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_streaming_distinct_tools_and_clean(self):
+        clean = self.base / "work" / "propre"
+        clean.mkdir()
+        m1 = {"type": "assistant", "message": {"id": "x1", "model": "claude-sonnet-5-5", "usage": usage(1, 10, 0, 1),
+              "content": [{"type": "tool_use", "id": "t1", "name": "Agent", "input": {"model": "haiku"}}]}}
+        m2 = {"type": "assistant", "message": {"id": "x1", "model": "claude-sonnet-5-5", "usage": usage(1, 10, 0, 1),
+              "content": [{"type": "tool_use", "id": "t2", "name": "Read", "input": {"limit": 5}}]}}
+        write_jsonl(self.projects / encode(clean) / "s.jsonl", [m1, m2])
+        m = tr.collect(self.projects, 14, clean)
+        self.assertEqual(m["tours"]["principal"], 1)
+        self.assertEqual(m["delegations"]["total"], 1)
+        self.assertEqual(m["lectures"]["total"], 1)
+        self.assertIn("Rien à signaler", tr.render(m, clean))
+
+    def test_unreadable_counted(self):
+        real = tr.scan_file
+
+        def boom(path, sub):
+            if path.name == "sessB.jsonl":
+                raise PermissionError(13, "refusé", str(path))
+            return real(path, sub)
+        tr.scan_file = boom
+        try:
+            m = tr.collect(self.projects, 14, self.project)
+        finally:
+            tr.scan_file = real
+        self.assertEqual(m["illisibles"], 1)
+        self.assertEqual(m["tours"]["principal"], 2)
+        self.assertIn("illisible", tr.render(m, self.project))
+        self.assertNotIn("sessB", tr.render(m, self.project))
+
+    def test_log_unknown_values_are_autre(self):
+        folder = self.project / ".agents"
+        folder.mkdir()
+        rows = [{"action": "deny", "kind": "C:-Users-alice"}, {"action": "SECRET-XYZ", "kind": "recherche"}]
+        (folder / "delegation.log").write_text(chr(10).join(json.dumps(r) for r in rows) + chr(10), encoding="utf-8")
+        m = tr.collect(self.projects, 14, self.project)
+        j = m["journal_delegations"]
+        self.assertEqual(j["par_kind"], {"autre": 1, "recherche": 1})
+        self.assertEqual(j["par_action"], {"deny": 1, "autre": 1})
+        out = tr.render(m, self.project)
+        self.assertNotIn("alice", out)
+        self.assertNotIn("SECRET-XYZ", out)
+
+    def test_no_sessions_still_shows_sections(self):
+        (self.project / "CLAUDE.md").write_text("l" * 0 + ("l" + chr(10)) * 250, encoding="utf-8")
+        m = tr.collect(self.base / "absent", 14, self.project)
+        text = tr.render(m, self.project)
+        self.assertIn("aucune session trouvée", text.lower())
+        self.assertIn("CLAUDE.md", text)
+        self.assertIn("docs/", text)
 
     def test_project_filter_and_all(self):
         other = self.base / "work" / "autre"
