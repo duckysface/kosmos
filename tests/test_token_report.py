@@ -1,0 +1,181 @@
+#!/usr/bin/env python3
+"""Tests de `kosmos tokens` (scripts/token_report.py). Stdlib uniquement.
+
+    python tests/test_token_report.py
+"""
+import contextlib
+import importlib.util
+import io
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SCRIPT = ROOT / "scripts" / "token_report.py"
+
+
+def _load():
+    spec = importlib.util.spec_from_file_location("kosmos_token_report_test", SCRIPT)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+tr = _load()
+
+
+def msg(mid, model, usage, tools=(), line_type="assistant"):
+    content = [{"type": "tool_use", "id": "%s-%d" % (mid, k), "name": n, "input": i} for k, (n, i) in enumerate(tools)]
+    content.append({"type": "text", "text": "SECRET-XYZ reponse"})
+    return {"type": line_type, "message": {"id": mid, "model": model, "usage": usage, "content": content}}
+
+
+def usage(i, r, c, o):
+    return {"input_tokens": i, "cache_read_input_tokens": r, "cache_creation_input_tokens": c, "output_tokens": o}
+
+
+def write_jsonl(path, entries, extra_lines=()):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = [json.dumps(e) for e in entries] + list(extra_lines)
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def encode(path):
+    return re.sub(r"[^A-Za-z0-9]", "-", str(path))
+
+
+def build_fixture(base, project):
+    """2 sessions, 3 sous-agents (Opus lecteur, Sonnet exécutant, Fable lecteur), lignes de streaming dupliquées."""
+    projects = base / "projects"
+    pdir = projects / encode(project)
+    a = pdir / "sessA.jsonl"
+    m1 = msg("m1", "claude-opus-5", usage(10, 1000, 100, 5),
+             [("Agent", {"subagent_type": "Explore", "prompt": "lis C:\\Users\\alice\\secret.txt SECRET-XYZ"}),
+              ("Read", {"file_path": "C:\\Users\\alice\\a.py"})])
+    m2 = msg("m2", "claude-opus-5", usage(20, 2000, 0, 10),
+             [("Agent", {"model": "sonnet", "prompt": "x"}), ("Read", {"file_path": "b.py", "limit": 50})])
+    write_jsonl(a, [m1, m1, m2], extra_lines=["pas du json {{{", ""])
+    b = pdir / "sessB.jsonl"
+    write_jsonl(b, [msg("m3", "claude-sonnet-5-5", usage(5, 500, 0, 2), [("Task", {"model": "haiku"})])])
+    sub = pdir / "sessA" / "subagents"
+    write_jsonl(sub / "agent-1.jsonl", [msg("s1", "claude-opus-5", usage(1, 100, 0, 1), [("Grep", {})]),
+                                        msg("s2", "claude-opus-5", usage(1, 200, 0, 1), [("Read", {"file_path": "x"})])])
+    write_jsonl(sub / "agent-2.jsonl", [msg("s3", "claude-sonnet-5-5", usage(1, 300, 0, 1), [("Bash", {})])])
+    write_jsonl(sub / "agent-3.jsonl", [msg("s4", "fable-1", usage(1, 400, 0, 1), [("Read", {"file_path": "y"})])])
+    return projects
+
+
+class TokenReportTest(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.base = Path(self._tmp.name)
+        self.project = self.base / "work" / "monprojet"
+        self.project.mkdir(parents=True)
+        self.projects = build_fixture(self.base, self.project)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_metrics_on_fixture(self):
+        m = tr.collect(self.projects, 14, self.project)
+        self.assertEqual(m["tours"]["principal"], 3)
+        self.assertEqual(m["tours"]["sous_agents"], 4)
+        self.assertEqual(m["sous_agents"]["total"], 3)
+        self.assertEqual(m["delegations"]["total"], 3)
+        self.assertEqual(m["delegations"]["sans_modele"], 1)
+        self.assertEqual(m["sous_agents"]["lecteurs_chers"], 2)
+        self.assertEqual(m["sous_agents"]["tours_moyens_opus"], 2)
+        self.assertEqual(m["lectures"]["total"], 4)
+        self.assertEqual(m["lectures"]["entieres"], 3)
+        opus = m["tokens"]["claude-opus-5"]
+        self.assertEqual(opus["tours"], 4)
+        self.assertEqual(opus["entree"], 10 + 20 + 1 + 1)
+        self.assertEqual(opus["cache_lu"], 1000 + 2000 + 100 + 200)
+        self.assertEqual(opus["cache_ecrit"], 100)
+        self.assertEqual(opus["sortie"], 5 + 10 + 1 + 1)
+        total_in = (10 + 1000 + 100) + (20 + 2000) + (5 + 500) + (1 + 100) + (1 + 200) + (1 + 300) + (1 + 400)
+        self.assertEqual(m["contexte_moyen_par_tour"], total_in // 7)
+        text = tr.render(m, self.project)
+        self.assertIn("sans modèle", text)
+
+    def test_project_filter_and_all(self):
+        other = self.base / "work" / "autre"
+        write_jsonl(self.projects / encode(other) / "s.jsonl", [msg("o1", "claude-opus-5", usage(1, 1, 1, 1))])
+        self.assertEqual(tr.collect(self.projects, 14, self.project)["tours"]["principal"], 3)
+        self.assertEqual(tr.collect(self.projects, 14, None)["tours"]["principal"], 4)
+        upper = Path(str(self.project).upper())
+        self.assertEqual(tr.collect(self.projects, 14, upper)["tours"]["principal"], 3)
+
+    def test_days_filter(self):
+        old = self.projects / encode(self.project) / "sessB.jsonl"
+        past = old.stat().st_mtime - 40 * 86400
+        os.utime(old, (past, past))
+        self.assertEqual(tr.collect(self.projects, 14, self.project)["tours"]["principal"], 2)
+
+    def test_no_text_leaks(self):
+        m = tr.collect(self.projects, 14, self.project)
+        out = tr.render(m, self.project) + json.dumps(m)
+        for bad in ("SECRET-XYZ", "alice", "secret.txt", "C:\\Users"):
+            self.assertNotIn(bad, out)
+        env = dict(os.environ, CLAUDE_CONFIG_DIR=str(self.base))
+        for args in ([], ["--json"]):
+            r = subprocess.run([sys.executable, str(SCRIPT), "--tout"] + args, capture_output=True, text=True,
+                               env=env, cwd=str(self.project), encoding="utf-8")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            for bad in ("SECRET-XYZ", "alice", "secret.txt", str(self.base)):
+                self.assertNotIn(bad, r.stdout)
+
+    def test_empty_and_corrupt(self):
+        env = dict(os.environ, CLAUDE_CONFIG_DIR=str(self.base / "absent"))
+        r = subprocess.run([sys.executable, str(SCRIPT), "--tout"], capture_output=True, text=True, env=env,
+                           encoding="utf-8")
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("aucune session trouvée", r.stdout.lower())
+        m = tr.collect(self.projects, 14, self.project)  # la fixture contient une ligne non JSON
+        self.assertEqual(m["tours"]["principal"], 3)
+
+    def test_loaded_files_check(self):
+        (self.project / "CLAUDE.md").write_text("@AGENTS.md\n" + "ligne\n" * 299, encoding="utf-8")
+        (self.project / "AGENTS.md").write_text("court\n", encoding="utf-8")
+        m = tr.collect(self.projects, 14, self.project)
+        by = {f["fichier"]: f for f in m["fichiers_charges"]}
+        self.assertEqual(by["CLAUDE.md"]["lignes"], 300)
+        self.assertTrue(by["CLAUDE.md"]["trop_long"])
+        self.assertFalse(by["AGENTS.md"]["trop_long"])
+        self.assertIn("CLAUDE.md", tr.render(m, self.project))
+        self.assertIn("300", tr.render(m, self.project))
+
+    def test_delegation_log_counted(self):
+        folder = self.project / ".agents"
+        folder.mkdir()
+        rows = [{"t": "1", "action": "deny", "kind": "recherche", "asked": None, "suggested": "haiku",
+                 "subagent_type": "Explore"},
+                {"t": "2", "action": "deny", "kind": "recherche", "asked": "opus", "suggested": "haiku",
+                 "subagent_type": "Explore"},
+                {"t": "3", "action": "warn", "kind": "execution", "asked": None, "suggested": "sonnet",
+                 "subagent_type": "general-purpose"}]
+        (folder / "delegation.log").write_text("\n".join(json.dumps(r) for r in rows) + "\nnon json\n[1]\n",
+                                               encoding="utf-8")
+        m = tr.collect(self.projects, 14, self.project)
+        j = m["journal_delegations"]
+        self.assertEqual(j["total"], 3)
+        self.assertEqual(j["par_kind"], {"recherche": 2, "execution": 1})
+        self.assertEqual(j["par_action"], {"deny": 2, "warn": 1})
+
+    def test_cli_tokens(self):
+        env = dict(os.environ, CLAUDE_CONFIG_DIR=str(self.base))
+        node = "node"
+        r = subprocess.run([node, str(ROOT / "bin" / "cli.js"), "tokens", "--tout", "--jours", "1"],
+                           capture_output=True, text=True, env=env, encoding="utf-8")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("Tours", r.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -27,7 +27,7 @@
     "README.fr.md"
   ],
   "scripts": {
-    "test": "node bin/cli.js --version && python tests/test_memory.py && python tests/test_delegation.py && python tests/test_project.py && python tests/test_pipeline.py && python tests/test_design_color.py && python tests/test_design_tokens.py && python tests/test_design_dtcg.py && python tests/test_design_check.py && python tests/test_design_audit.py && python tests/test_design_package.py && python tests/test_design_docs.py && python tests/test_rename.py && python tests/test_security_pq.py && python tests/test_companions.py && python tests/test_kosmos_security.py && python tests/test_install_scripts.py"
+    "test": "node bin/cli.js --version && python tests/test_memory.py && python tests/test_delegation.py && python tests/test_token_report.py && python tests/test_project.py && python tests/test_pipeline.py && python tests/test_design_color.py && python tests/test_design_tokens.py && python tests/test_design_dtcg.py && python tests/test_design_check.py && python tests/test_design_audit.py && python tests/test_design_package.py && python tests/test_design_docs.py && python tests/test_rename.py && python tests/test_security_pq.py && python tests/test_companions.py && python tests/test_kosmos_security.py && python tests/test_install_scripts.py"
   },
   "engines": {
     "node": ">=18"
