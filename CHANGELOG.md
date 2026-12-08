@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [3.1.1] - 2026-12-08
+
 ### Fixed
 
 - **Dropdowns and range sliders now take the design's styles.** The generated `tokens/base.css` sets `color-scheme` from the page surface (dark or light), `accent-color` on checkboxes, radios, sliders and `progress`, styles `select` (`appearance: none`, token colours, a chevron drawn in `currentColor` that moves left in right-to-left pages) and `option`, and adds a separate `@supports (appearance: base-select)` block that styles the open list (`::picker(select)`, hovered and checked options) in Chromium 135+. Sliders get one rule per engine pseudo-element (`::-webkit-slider-runnable-track`, `::-webkit-slider-thumb`, `::-moz-range-track`, `::-moz-range-progress`, `::-moz-range-thumb`) with a 24 px thumb, never a mixed selector list. Every value is a token variable.
@@ -539,6 +541,8 @@ every project Kosmos prepares, so these fixes protect generated projects too.
 - Project security kit: pinned, scanned third-party security skills in `.claude/skills`.
 - Dependency, runtime and API audit (`deps`, `--online`).
 
+[Unreleased]: https://github.com/duckysface/kosmos/compare/v3.1.1...HEAD
+[3.1.1]: https://github.com/duckysface/kosmos/compare/v3.1.0...v3.1.1
 [3.1.0]: https://github.com/duckysface/kosmos/compare/v3.0.0...v3.1.0
 [3.0.0]: https://github.com/duckysface/kosmos/compare/v2.7.0...v3.0.0
 [2.7.0]: https://github.com/duckysface/kosmos/compare/v2.6.0...v2.7.0
