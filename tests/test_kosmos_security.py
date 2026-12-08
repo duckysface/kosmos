@@ -713,7 +713,7 @@ class SmallFixesTest(Base):
     def test_old_base_warns(self):
         fnd = load(SCRIPTS / "foundations.py", "kfnd5")
         today = time.strftime("%Y-%m-%d")
-        old = time.strftime("%Y-%m-%d", time.localtime(time.time() - 61 * 86400))
+        old = time.strftime("%Y-%m-%d", time.localtime(time.time() - 65 * 86400))  # marge : heure d'été
         rep = fnd.Report()
         fnd.check_freshness(rep, old, today, today)
         self.assertTrue(rep.items["⚠️"], rep.items)

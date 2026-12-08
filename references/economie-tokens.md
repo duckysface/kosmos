@@ -15,7 +15,7 @@ Source : `references/delegation.json`. Le projet peut surcharger les modèles da
 
 Fable n'est jamais choisi seul : il faut que l'utilisateur le demande.
 
-Le type est deviné dans cet ordre : type d'agent en lecture seule (`Explore`, `web-fetch`, `claude-code-guide`, `kosmos-chercheur`) donne `recherche` ; sinon un mot de relecture ou d'analyse (relis, review, audit, analyse, explique, pourquoi, compare, cause racine…) donne `relecture` ; sinon un mot d'action (corrige, implémente, fix, write…) donne `execution` ; sinon un mot de conception (conçois, architecture, planifie…) donne `conception` ; sinon un mot de recherche **dans la description** donne `recherche` (les mots du long corps du prompt ne comptent pas pour la recherche) ; sinon `execution`. Les mots seuls « design », « plan » et « critique » ne déclenchent rien.
+Le type est deviné dans cet ordre : type d'agent en lecture seule (`Explore`, `web-fetch`, `claude-code-guide`, `kosmos-chercheur`) donne `recherche` ; sinon un mot de relecture ou d'analyse (relis, review, audit, analyse, explique, pourquoi, compare, cause racine…) donne `relecture` ; sinon un mot d'action (corrige, implémente, fix, write…) donne `execution` ; sinon un mot de conception (conçois, architecture, planifie…) donne `conception` ; sinon un mot de recherche **dans la description** donne `recherche` (les mots du long corps du prompt ne comptent pour la recherche que si la description est vide) ; sinon `execution`. Les mots seuls « design », « plan » et « critique » ne déclenchent rien.
 
 ## Les quatre agents installés (`.claude/agents/`)
 
@@ -30,7 +30,7 @@ Un fichier du même nom déjà présent n'est pas écrasé.
 
 ## Garde-fou (Claude Code, avant chaque délégation)
 
-Le hook `PreToolUse` sur l'outil `Agent` lit l'appel et refuse, avec la raison et le modèle conseillé, dans trois cas : pas de modèle (le modèle n'est pas choisi explicitement) ; Opus ou Fable pour une simple recherche ; Fable sans demande de l'utilisateur. Les agents qui ont déjà un `model:` fixé, `fork`, `Explore` et `Plan` passent. Le moindre doute ou la moindre erreur laisse passer.
+Le hook `PreToolUse` sur l'outil `Agent` lit l'appel et refuse, avec la raison et le modèle conseillé, dans trois cas : pas de modèle (le modèle n'est pas choisi explicitement) ; Opus ou Fable pour une simple recherche ; Fable sans demande de l'utilisateur. Les agents qui ont déjà un `model:` fixé, `fork`, et `Explore` ou `Plan` lancés sans `model:` passent. Le moindre doute ou la moindre erreur laisse passer.
 
 Modes, dans `.agents/delegation.json` (clé `mode`) :
 - `bloquer` : défaut, la délégation est refusée ;
