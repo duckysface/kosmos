@@ -1,0 +1,234 @@
+#!/usr/bin/env python3
+"""Tests du module de décision des délégations (templates/agents/hooks/delegation.py). Stdlib uniquement.
+
+    python tests/test_delegation.py
+"""
+import importlib.util
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+SKILL = Path(__file__).resolve().parent.parent
+REF = SKILL / "references" / "delegation.json"
+MODULE = SKILL / "templates" / "agents" / "hooks" / "delegation.py"
+
+
+def _load():
+    spec = importlib.util.spec_from_file_location("kosmos_delegation_test", MODULE)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+delegation = _load()
+CFG = delegation.DEFAULTS
+
+
+def call(desc, model=None, stype="general-purpose", prompt="..."):
+    d = {"subagent_type": stype, "description": desc, "prompt": prompt}
+    if model is not None:
+        d["model"] = model
+    return d
+
+
+def decide(tool_input, text="", cfg=None, models=None):
+    return delegation.decide(tool_input, text, cfg or CFG, models or {})
+
+
+class DecideTest(unittest.TestCase):
+    def test_defaults_match_reference(self):
+        self.assertEqual(delegation.DEFAULTS, json.loads(REF.read_text("utf-8")))
+
+    def test_no_model_general_purpose_denied(self):
+        d = decide(call("Find config files"))
+        self.assertEqual((d["action"], d["kind"], d["suggested"]), ("deny", "recherche", "haiku"))
+        self.assertIn('model: "haiku"', d["reason"])
+        self.assertIn("kosmos-chercheur", d["reason"])
+
+    def test_opus_for_search_denied(self):
+        d = decide(call("Recherche les usages de X", "opus"))
+        self.assertEqual((d["action"], d["suggested"]), ("deny", "haiku"))
+
+    def test_opus_for_search_allowed_with_levee(self):
+        self.assertIsNone(decide(call("Recherche les usages de X", "opus"), "utilise Opus pour ça"))
+
+    def test_levee_must_name_the_model(self):
+        self.assertIsNotNone(decide(call("Recherche les usages de X", "opus"), "utilise fable"))
+
+    def test_fable_for_execution_denied_without_levee(self):
+        d = decide(call("Implémente la tâche 3", "fable"))
+        self.assertEqual((d["action"], d["kind"], d["suggested"]), ("deny", "execution", "sonnet"))
+        self.assertIn("utilise fable", d["reason"])
+
+    def test_fable_allowed_with_levee(self):
+        self.assertIsNone(decide(call("Implémente la tâche 3", "fable"), "ok, utilise Fable pour ça"))
+
+    def test_opus_review_allowed(self):
+        self.assertIsNone(decide(call("Relis le diff de la tâche 2", "opus")))
+
+    def test_sonnet_execution_allowed(self):
+        self.assertIsNone(decide(call("Implement task 4", "sonnet")))
+
+    def test_fork_and_builtin_pass(self):
+        self.assertIsNone(decide(call("Tâche", stype="fork")))
+        self.assertIsNone(decide(call("Find files", stype="Explore")))
+
+    def test_defined_agent_with_model_passes(self):
+        self.assertIsNone(decide(call("Implémente", stype="kosmos-executant"), models={"kosmos-executant": "sonnet"}))
+
+    def test_call_model_overrides_definition(self):
+        d = decide(call("Search docs", "fable", stype="kosmos-chercheur"), models={"kosmos-chercheur": "haiku"})
+        self.assertEqual(d["action"], "deny")
+
+    def test_inherit_agent_treated_as_no_model(self):
+        d = decide(call("Implémente", stype="mon-agent"), models={"mon-agent": None})
+        self.assertEqual(d["action"], "deny")
+
+    def test_unknown_agent_type_passes(self):
+        self.assertIsNone(decide(call("Implémente", stype="plugin:x")))
+
+    def test_action_word_beats_search_word(self):
+        self.assertIsNone(decide(call("Find and fix the bug", "opus")))
+        self.assertEqual(delegation.task_kind("general-purpose", "Find and fix the bug", "", CFG), "execution")
+
+    def test_accents_case_english(self):
+        self.assertEqual(delegation.task_kind("general-purpose", "RÉSUMER la doc", "", CFG), "recherche")
+        self.assertEqual(delegation.task_kind("general-purpose", "search the web for X", "", CFG), "recherche")
+
+    def test_kinds_judgement(self):
+        self.assertEqual(delegation.task_kind("general-purpose", "Design the API", "", CFG), "conception")
+        self.assertEqual(delegation.task_kind("general-purpose", "Audit du module", "", CFG), "relecture")
+        self.assertEqual(delegation.task_kind("kosmos-chercheur", "Truc", "", CFG), "recherche")
+        self.assertEqual(delegation.task_kind("general-purpose", "Truc", "", CFG), "execution")
+
+    def test_warn_mode(self):
+        cfg = dict(CFG, mode="prevenir")
+        d = decide(call("Find config files"), cfg=cfg)
+        self.assertEqual(d["action"], "warn")
+        self.assertEqual(d["reason"], decide(call("Find config files"))["reason"].replace(
+            "actuellement « bloquer »", "actuellement « prevenir »"))
+
+    def test_off_mode(self):
+        cfg = dict(CFG, mode="off")
+        for c in (call("Find files"), call("Recherche X", "opus"), call("Implémente", "fable")):
+            self.assertIsNone(decide(c, cfg=cfg))
+
+    def test_bad_input_types(self):
+        self.assertIsNone(decide({"model": 3, "description": None}))
+        self.assertIsNone(decide("pas un dict"))
+
+
+class ConfigTest(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        (self.root / ".agents").mkdir()
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def write(self, text):
+        (self.root / ".agents" / "delegation.json").write_text(text, encoding="utf-8")
+
+    def test_no_file_uses_defaults(self):
+        self.assertEqual(delegation.load_config(self.root), (delegation.DEFAULTS, []))
+
+    def test_invalid_json_uses_defaults(self):
+        self.write("{pas du json")
+        cfg, problems = delegation.load_config(self.root)
+        self.assertEqual(cfg, delegation.DEFAULTS)
+        self.assertTrue(problems)
+
+    def test_unknown_mode_falls_back(self):
+        self.write('{"mode": "tout-bloquer"}')
+        cfg, problems = delegation.load_config(self.root)
+        self.assertEqual(cfg["mode"], "bloquer")
+        self.assertTrue(problems)
+
+    def test_override_merges_words(self):
+        self.write('{"mode": "prevenir", "mots_recherche": ["denicher"], "modeles": {"recherche": "sonnet"}}')
+        cfg, problems = delegation.load_config(self.root)
+        self.assertEqual((cfg["mode"], problems), ("prevenir", []))
+        self.assertIn("denicher", cfg["mots_recherche"])
+        self.assertIn("cherche", cfg["mots_recherche"])
+        self.assertEqual((cfg["modeles"]["recherche"], cfg["modeles"]["execution"]), ("sonnet", "sonnet"))
+        self.assertNotIn("denicher", delegation.DEFAULTS["mots_recherche"])
+
+
+class TranscriptTest(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.path = Path(self._tmp.name) / "t.jsonl"
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    @staticmethod
+    def user(content):
+        return json.dumps({"type": "user", "message": {"role": "user", "content": content}})
+
+    def test_last_user_text_skips_tool_results(self):
+        lines = [self.user("premier"), self.user("utilise Fable"),
+                 json.dumps({"type": "assistant", "message": {"role": "assistant", "content": "ok"}}),
+                 self.user([{"type": "tool_result", "tool_use_id": "x", "content": "résultat"}])]
+        self.path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        self.assertEqual(delegation.last_user_text(str(self.path)), "utilise Fable")
+
+    def test_list_content_text_blocks(self):
+        self.path.write_text(self.user([{"type": "text", "text": "bonjour"}]) + "\n", encoding="utf-8")
+        self.assertEqual(delegation.last_user_text(str(self.path)), "bonjour")
+
+    def test_big_transcript_reads_tail_only(self):
+        filler = json.dumps({"type": "assistant", "message": {"role": "assistant", "content": "x" * 1000}})
+        with open(self.path, "w", encoding="utf-8") as fh:
+            for _ in range(5200):
+                fh.write(filler + "\n")
+            fh.write(self.user("dernier message") + "\n")
+        self.assertGreater(self.path.stat().st_size, 5 * 1024 * 1024)
+        self.assertEqual(delegation.last_user_text(str(self.path)), "dernier message")
+        self.assertEqual(delegation.last_user_text(str(self.path), max_bytes=1024), "dernier message")
+
+    def test_missing_file_empty(self):
+        self.assertEqual(delegation.last_user_text(str(self.path)), "")
+
+
+class AgentModelsTest(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        base = Path(self._tmp.name)
+        self.root, self.home = base / "projet", base / "home"
+        (self.root / ".claude" / "agents").mkdir(parents=True)
+        (self.home / "agents").mkdir(parents=True)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def agent(self, where, name, front):
+        (where / f"{name}.md").write_text(f"---\nname: {name}\n{front}---\nCorps\n", encoding="utf-8")
+
+    def test_model_read(self):
+        self.agent(self.root / ".claude" / "agents", "a", "model: haiku\n")
+        self.assertEqual(delegation.agent_models(self.root, self.home)["a"], "haiku")
+
+    def test_inherit_and_missing_are_none(self):
+        self.agent(self.root / ".claude" / "agents", "a", "model: inherit\n")
+        self.agent(self.home / "agents", "b", "description: x\n")
+        m = delegation.agent_models(self.root, self.home)
+        self.assertIsNone(m["a"])
+        self.assertIsNone(m["b"])
+        self.assertIn("b", m)
+
+    def test_project_wins_over_user(self):
+        self.agent(self.home / "agents", "a", "model: opus\n")
+        self.agent(self.root / ".claude" / "agents", "a", "model: sonnet\n")
+        self.agent(self.home / "agents", "u", "model: haiku\n")
+        m = delegation.agent_models(self.root, self.home)
+        self.assertEqual((m["a"], m["u"]), ("sonnet", "haiku"))
+
+    def test_missing_dirs(self):
+        self.assertEqual(delegation.agent_models(self.root / "nope", self.home / "nope"), {})
+
+
+if __name__ == "__main__":
+    unittest.main()
