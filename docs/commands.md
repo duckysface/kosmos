@@ -22,6 +22,7 @@ The CLI is bilingual-agnostic: all commands work identically on Windows (`python
 | `ai-traces scan\|clean <folder>` | Finds or removes AI traces (`--dry-run`, `--strict`, `--json`) |
 | `design audit\|tokens\|build\|seed\|package\|qa` | Design: audit, tokens, generated code, seed, design system package, QA /100 (see [below](#design-sub-commands)) |
 | `requirements --intent dashboard` | Security checklist for the stack |
+| `tokens` | Local report of where tokens go: per model, sub-agents, delegations without a model, context per turn, blocks of the delegation guard (`--jours N` window, default 14; `--projet DIR`; `--tout` all projects; `--json`). Numbers only, nothing is sent anywhere |
 | `skills` | Are superpowers and security-audit installed? |
 | `doctor` | Checks Python and installations |
 | `path` | Folder of the installed skill |

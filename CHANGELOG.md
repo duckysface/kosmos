@@ -6,6 +6,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Token economy for Claude Code projects.** A guard on the `Agent` tool (PreToolUse) refuses a delegation with no model, Opus or Fable on a plain search, or Fable without an explicit request, with the reason and the advised model; any doubt or error lets the call through. Four ready-made agents in `.claude/agents/` (`kosmos-chercheur` haiku, `kosmos-executant` sonnet, `kosmos-relecteur` opus, `kosmos-architecte` opus; existing files are never overwritten). A safety net, `CLAUDE_CODE_SUBAGENT_MODEL=sonnet` in `.claude/settings.json` (an existing value is kept). Written rules in `AGENTS.md` and `CLAUDE.md` (`kosmos:tokens` block). Defaults in `references/delegation.json`, overridable in `.agents/delegation.json`; decisions logged in `.agents/delegation.log` (git-ignored).
+- **`kosmos tokens [--jours N] [--projet DIR] [--tout] [--json]`**: local report of where tokens go (per model, sub-agent turns, delegations without a model, expensive read-only sub-agents, context per turn, whole-file reads, guard blocks, oversized always-loaded files), each leak with its fix. Numbers only; nothing is sent anywhere.
+- `memory_hook.py doctor` reports a Claude Code project whose PreToolUse matcher lacks `Agent`, or that has no `kosmos-*` agent, with the fix (`kosmos init .` or `kosmos memory refresh-hook .`).
+- `references/economie-tokens.md`, a « Token economy » section in both READMEs, `tokens` in `docs/commands.md`.
+
+### Changed
+
+- **Updated projects switch to the `bloquer` mode** (the guard refuses badly calibrated delegations, as in a new project). To lift one block, pass `model:` in the call or use a `kosmos-*` agent; for Opus on a search or for Fable, write « utilise opus » / « utilise fable » in the request (that message only). To change the mode, set `"mode": "prevenir"` (warn only) or `"off"` in `.agents/delegation.json`. Run `kosmos init .` then `kosmos memory refresh-hook .` after updating.
+
 ## [3.1.1] - 2026-12-08
 
 ### Fixed

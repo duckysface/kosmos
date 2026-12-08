@@ -282,5 +282,24 @@ class AgentModelsTest(unittest.TestCase):
         self.assertEqual(delegation.agent_models(self.root / "nope", self.home / "nope"), {})
 
 
+class DocsTest(unittest.TestCase):
+    def test_docs_cite_table(self):
+        ref = json.loads(REF.read_text(encoding="utf-8"))
+        doc = (SKILL / "references" / "economie-tokens.md").read_text(encoding="utf-8")
+        lines = doc.splitlines()
+        for kind, model in ref["modeles"].items():
+            self.assertTrue(any(f"`{kind}`" in ln and f"`{model}`" in ln for ln in lines),
+                            f"economie-tokens.md ne cite pas {kind} -> {model}")
+        for mode in ("bloquer", "prevenir", "off"):
+            self.assertIn(f"`{mode}`", doc)
+        for name in ("kosmos-chercheur", "kosmos-executant", "kosmos-relecteur", "kosmos-architecte",
+                     "kosmos tokens", ".agents/delegation.json", "CLAUDE_CODE_SUBAGENT_MODEL"):
+            self.assertIn(name, doc)
+
+    def test_skill_points_to_economy_doc(self):
+        self.assertIn("references/economie-tokens.md", (SKILL / "SKILL.md").read_text(encoding="utf-8"))
+        self.assertIn("haiku", (SKILL / "references" / "subagent-prompts.md").read_text(encoding="utf-8")[:1500])
+
+
 if __name__ == "__main__":
     unittest.main()

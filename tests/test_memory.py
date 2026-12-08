@@ -281,6 +281,38 @@ class MemoryTest(unittest.TestCase):
         self.assertIn("mode inconnu", self.cmd("doctor").stdout)
 
 
+    def test_doctor_flags_matcher_without_agent(self):
+        settings = self.p / ".claude" / "settings.json"
+        data = json.loads(settings.read_text(encoding="utf-8"))
+        for g in data["hooks"]["PreToolUse"]:
+            g["matcher"] = "|".join(m for m in g.get("matcher", "").split("|") if m != "Agent")
+        settings.write_text(json.dumps(data), encoding="utf-8")
+        out = self.cmd("doctor").stdout
+        self.assertIn("Agent", out)
+        self.assertIn("garde-fou", out)
+        self.assertIn("kosmos memory refresh-hook .", out)
+
+    def test_doctor_flags_missing_kosmos_agents(self):
+        for f in (self.p / ".claude" / "agents").glob("kosmos-*.md"):
+            f.unlink()
+        out = self.cmd("doctor").stdout
+        self.assertIn("agents kosmos-*", out)
+        self.assertIn("kosmos init .", out)
+
+    def test_doctor_fresh_claude_project_has_no_guard_warning(self):
+        out = self.cmd("doctor").stdout
+        self.assertNotIn("garde-fou des délégations", out)
+        self.assertNotIn("agents kosmos-*", out)
+
+    def test_doctor_silent_without_claude_dir(self):
+        other = Path(self._tmp.name) / "sans-claude"
+        other.mkdir()
+        r = run([SCAFFOLD, other, "--name", "X", "--python", PY, "--agents", "codex"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        out = run([other / ".agents" / "hooks" / "memory_hook.py", "doctor"], cwd=other).stdout
+        self.assertNotIn("garde-fou", out)
+        self.assertNotIn("agents kosmos-*", out)
+
     def test_doctor_ignores_prose_about_secrets(self):
         with (self.p / ".agents" / "memory" / "decisions.md").open("a", encoding="utf-8") as f:
             f.write("\n- les tokens expirent après 24 h ; password: <à définir> ; token: ${GITHUB_TOKEN}\n")

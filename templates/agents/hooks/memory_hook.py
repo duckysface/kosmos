@@ -491,6 +491,30 @@ def lock_problems():
     return out
 
 
+def claude_guard_problems():
+    """Projet Claude Code sans garde-fou des délégations ou sans les agents kosmos-* ; rien hors Claude Code."""
+    claude = ROOT / ".claude"
+    if not claude.is_dir():
+        return []
+    out = []
+    settings = claude / "settings.json"
+    if settings.is_file():
+        try:
+            data = json.loads(settings.read_text(encoding="utf-8-sig"))
+            groups = data.get("hooks", {}).get("PreToolUse", [])
+            ok = any("Agent" in str(g.get("matcher", "")).split("|") for g in groups if isinstance(g, dict))
+        except (OSError, ValueError, AttributeError):
+            ok = True  # fichier illisible : signalé ailleurs, on ne devine pas
+        if not ok:
+            out.append("garde-fou des délégations absent : le matcher PreToolUse de .claude/settings.json "
+                       "n'inclut pas « Agent » — lancer `kosmos init .` ou `kosmos memory refresh-hook .`")
+    names = ("kosmos-chercheur", "kosmos-executant", "kosmos-relecteur", "kosmos-architecte")
+    if not any((claude / "agents" / f"{n}.md").is_file() for n in names):
+        out.append("agents kosmos-* absents de .claude/agents/ (chercheur, exécutant, relecteur, architecte) — "
+                   "lancer `kosmos init .` ou `kosmos memory refresh-hook .`")
+    return out
+
+
 def doctor():
     problems = []
     if not MEM.is_dir():
@@ -500,6 +524,7 @@ def doctor():
         print(f"⚠ {NO_PATTERNS}")
         return 1
     problems += lock_problems()
+    problems += claude_guard_problems()
     deleg = _load_delegation()
     if deleg is not None:
         problems += deleg.load_config(ROOT)[1]

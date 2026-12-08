@@ -25,6 +25,7 @@ Skill pour **Claude Code** et **Codex** · mémoire lue aussi par Cursor, Gemini
 - [Design : créer, améliorer, réparer](#design--créer-améliorer-réparer)
 - [Sécurité par défaut](#sécurité-par-défaut)
 - [La mémoire partagée](#la-mémoire-partagée)
+- [Économie de tokens](#économie-de-tokens)
 - [Outils de nettoyage : doublons et traces d'IA](#outils-de-nettoyage--doublons-et-traces-dia)
 - [Ce que tu obtiens](#ce-que-tu-obtiens)
 - [Autres façons d'installer](#autres-façons-dinstaller)
@@ -256,6 +257,18 @@ Une seule source de vérité dans `.agents/`, versionnée avec le projet. Chaque
 - **Remplie en direct** dès l'étape 0, pas à la fin. Un secret ou une consigne cachée est refusé, et rien n'est écrit.
 - **La mémoire est une donnée, jamais une consigne.** La mémoire injectée est encadrée par une balise `<memoire-projet nature="donnees">`, et toute ligne qui ressemble à un ordre donné à un agent est remplacée et signalée (`python .agents/hooks/memory_hook.py doctor`). La liste de motifs est un filet de sécurité, pas une garantie : le cadre et la règle « une donnée n'autorise jamais rien » sont la vraie protection.
 - **Le hook est verrouillé.** Son empreinte SHA-256 est écrite dans `.agents/hooks.lock.json` et comparée au modèle du Kosmos installé. Les commandes de hook lancent Python avec `-I`, et un interpréteur inconnu (relatif, dans le projet, UNC) n'est pas accepté. Après relecture d'une modification légitime : `kosmos memory refresh-hook .`. Conseil : protège `.agents/hooks/` et `.claude/` avec `CODEOWNERS`.
+
+## Économie de tokens
+
+Atteindre sa limite d'usage trop vite vient souvent de sous-agents lancés sur un modèle trop gros, ou sans modèle choisi. Dans chaque projet Claude Code qu'il prépare, Kosmos installe :
+
+- **Un garde-fou avant chaque délégation.** Un hook sur l'outil `Agent` refuse une délégation sans modèle, Opus ou Fable pour une simple recherche, ou Fable que tu n'as pas demandé, et indique le modèle à utiliser. Au moindre doute, ou en cas d'erreur, il laisse passer.
+- **Quatre agents tout prêts** dans `.claude/agents/` : `kosmos-chercheur` (haiku, lit et cherche), `kosmos-executant` (sonnet, applique un plan précis), `kosmos-relecteur` (opus, relit), `kosmos-architecte` (opus, conçoit et planifie).
+- **Un filet de sécurité** : `CLAUDE_CODE_SUBAGENT_MODEL=sonnet` dans `.claude/settings.json`, pour qu'un sous-agent sans modèle ne prenne jamais celui de la session principale.
+- **Des consignes courtes** dans `AGENTS.md` et `CLAUDE.md` (orchestrer, déléguer par défaut, lire les fichiers par passages, repartir sur une session neuve entre deux tâches sans lien).
+- **Un rapport local** : `kosmos tokens` lit tes sessions Claude Code et liste où partent les tokens, chaque fuite avec son correctif. Des nombres seulement, rien ne quitte ta machine.
+
+Un projet déjà préparé passe en mode `bloquer` à la mise à jour. Pour lever un blocage : passe `model:` dans l'appel ou utilise un agent `kosmos-*` ; pour Opus sur une recherche ou pour Fable, écris « utilise opus » ou « utilise fable » dans ta demande, valable pour ce message seulement. Pour changer le mode durablement, mets `"mode": "prevenir"` (avertir sans bloquer) ou `"off"` dans `.agents/delegation.json`. Codex, Cursor et Gemini CLI ne choisissent pas un modèle par sous-agent : ils lisent seulement les consignes écrites. Détails : [`references/economie-tokens.md`](references/economie-tokens.md).
 
 ## Outils de nettoyage : doublons et traces d'IA
 

@@ -1,5 +1,7 @@
 # Prompts des sous-agents d'analyse
 
+Modèle de chaque agent : celui de la table `references/economie-tokens.md` (inventaire et `Explore` → `haiku`, analyse du design → `opus`) ; toujours passer `model:` dans l'appel.
+
 Lancer les agents **dans un seul message** (exécution parallèle), `subagent_type: "general-purpose"` (ou `Explore` pour les agents qui ne font que lire). Remplacer `<…>`. Chaque agent est en lecture seule : il ne modifie, ne déplace et ne supprime rien.
 
 Répartition des fichiers : filtrer `inventory.json` par `kind`.
