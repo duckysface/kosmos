@@ -501,13 +501,19 @@ def claude_guard_problems():
     if settings.is_file():
         try:
             data = json.loads(settings.read_text(encoding="utf-8-sig"))
-            groups = data["hooks"]["PreToolUse"]
+            hooks = data.get("hooks")
+            if "hooks" not in data:
+                groups = []
+            elif isinstance(hooks, dict):
+                groups = hooks.get("PreToolUse", [])
+            else:
+                raise TypeError
             if not isinstance(groups, list):
                 raise TypeError
-            groups = [g for g in groups if isinstance(g, dict)]
-            if not groups:
+            if groups and not any(isinstance(g, dict) for g in groups):
                 raise TypeError
-            ok = any(str(g.get("matcher", "")) in ("", "*") or "Agent" in str(g.get("matcher", "")).split("|")
+            ok = any(isinstance(g, dict) and (str(g.get("matcher", "")) in ("", "*")
+                                              or "Agent" in str(g.get("matcher", "")).split("|"))
                      for g in groups)
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             ok = True  # forme inconnue ou illisible : on ne devine pas, pas d'alerte

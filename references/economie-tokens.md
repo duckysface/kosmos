@@ -70,4 +70,4 @@ Les sous-agents lancés par Kosmos suivent la table : inventaire avec `Explore` 
 
 ## Mettre à jour un projet déjà préparé
 
-Deux commandes, dans cet ordre : `kosmos init . --update` (matcher du garde-fou, quatre agents, filet, consignes), puis `kosmos memory refresh-hook .` (hook et `delegation.py` de cette version, verrouillés). La première ne remplace jamais un fichier de hook : sans la seconde, `security-kit verify` reste en ❌. `kosmos init . --update` seul suffit pour corriger les alertes du `doctor` sur le matcher ou les agents. Le projet passe en mode `bloquer`.
+`kosmos init . --update` met tout à jour : matcher du garde-fou, quatre agents, filet, consignes, et le hook avec son verrou s'il n'a pas été modifié à la main. S'il l'a été (ou si `security-kit verify` signale encore ❌ sur le hook), lancer ensuite `kosmos memory refresh-hook .`, qui remet le hook et `delegation.py` de cette version et les verrouille. Le projet passe en mode `bloquer`.

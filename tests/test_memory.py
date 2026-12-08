@@ -337,6 +337,14 @@ class MemoryTest(unittest.TestCase):
         self.assertNotIn("Traceback", r.stderr)
         self.assertNotIn("garde-fou des délégations", r.stdout)
 
+    def test_doctor_warns_when_hooks_or_pretooluse_key_is_missing(self):
+        self._guard_settings(lambda d: d["hooks"].pop("PreToolUse"))
+        out = self.cmd("doctor").stdout
+        self.assertIn("garde-fou des délégations absent", out)
+        self.assertIn("kosmos init . --update", out)
+        self._guard_settings(lambda d: d.pop("hooks"))
+        self.assertIn("garde-fou des délégations absent", self.cmd("doctor").stdout)
+
     def test_doctor_star_or_empty_matcher_covers_agent(self):
         for matcher in ("*", ""):
             self._guard_settings(lambda d: d["hooks"].__setitem__(
@@ -352,6 +360,7 @@ class MemoryTest(unittest.TestCase):
         self.assertIn("kosmos init . --update", out)
 
     def test_upgrade_from_previous_version_update_then_refresh_hook(self):
+        """Hook de la version précédente modifié à la main (hors manifeste) : --update le garde, refresh-hook le remet."""
         settings = self.p / ".claude" / "settings.json"
         self._guard_settings(lambda d: [g.__setitem__("matcher", "Write|Edit|MultiEdit|NotebookEdit")
                                         for g in d["hooks"]["PreToolUse"]])
@@ -374,6 +383,34 @@ class MemoryTest(unittest.TestCase):
             self.assertTrue((self.p / ".claude" / "agents" / f"{n}.md").is_file(), n)
         self.assertIn("kosmos:tokens:start", (self.p / "AGENTS.md").read_text(encoding="utf-8"))
         self.assertIn("kosmos:tokens:start", (self.p / "CLAUDE.md").read_text(encoding="utf-8"))
+        kit = run([SKILL / "scripts" / "security_kit.py", "verify", self.p])
+        self.assertNotRegex(kit.stdout + kit.stderr, r"(?m)^\s*❌|[1-9]\d* ❌")
+        self.assertNotIn("garde-fou", self.cmd("doctor").stdout)
+
+    def test_upgrade_untouched_previous_version_needs_only_update(self):
+        """Projet de la version précédente non modifié (manifeste = hook installé) : --update seul suffit."""
+        settings = self.p / ".claude" / "settings.json"
+        self._guard_settings(lambda d: [g.__setitem__("matcher", "Write|Edit|MultiEdit|NotebookEdit")
+                                        for g in d["hooks"]["PreToolUse"]])
+        for f in (self.p / ".claude" / "agents").glob("kosmos-*.md"):
+            f.unlink()
+        (self.p / ".agents" / "hooks" / "delegation.py").unlink()
+        old = subprocess.run(["git", "show", "3a5022f:templates/agents/hooks/memory_hook.py"], cwd=SKILL,
+                             capture_output=True)
+        if old.returncode != 0:
+            self.skipTest("historique git absent")
+        self.hook.write_bytes(old.stdout)
+        import hashlib
+        mf = self.p / ".agents" / "design-to-dev.json"
+        m = json.loads(mf.read_text(encoding="utf-8"))
+        m["files"][".agents/hooks/memory_hook.py"] = hashlib.sha256(old.stdout).hexdigest()
+        m["files"].pop(".agents/hooks/delegation.py", None)
+        mf.write_text(json.dumps(m), encoding="utf-8")
+        r = self.scaffold("--update")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue((self.p / ".agents" / "hooks" / "delegation.py").is_file())
+        data = json.loads(settings.read_text(encoding="utf-8"))
+        self.assertTrue(any("Agent" in g.get("matcher", "").split("|") for g in data["hooks"]["PreToolUse"]))
         kit = run([SKILL / "scripts" / "security_kit.py", "verify", self.p])
         self.assertNotRegex(kit.stdout + kit.stderr, r"(?m)^\s*❌|[1-9]\d* ❌")
         self.assertNotIn("garde-fou", self.cmd("doctor").stdout)
