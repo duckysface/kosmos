@@ -775,7 +775,7 @@ def main():
     targets = [f".agents/memory/{f}" for f in ("MEMORY.md", "etat.md", "journal.md", "changements.md", "decisions.md",
                                                "problemes.md", "PROTOCOLE.md", "GRAPHE.md", "archives/.gitkeep")]
     targets += [*HOOK_FILES, HOOKS_LOCK_REL, ".agents/design-to-dev.json", ".agents/graph/graph.json",
-                ".agents/graph/events.jsonl", "AGENTS.md", ".gitignore"]
+                ".agents/graph/events.jsonl", ".agents/delegation.log", "AGENTS.md", ".gitignore"]
     per_agent = {"claude": [".claude/settings.json", "CLAUDE.md"], "codex": [".codex/hooks.json"],
                  "gemini": ["GEMINI.md"], "cursor": [".cursor/rules/memoire-projet.mdc"],
                  "copilot": [".github/copilot-instructions.md"]}

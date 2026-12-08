@@ -221,6 +221,38 @@ class MemoryTest(unittest.TestCase):
         r = self.agent_call({"subagent_type": "general-purpose", "description": "Find files", "prompt": "x"})
         self.assertEqual((r.returncode, r.stdout), (0, ""), r.stderr)
 
+    def _symlink_log(self):
+        outside = self.p.parent / "dehors.txt"
+        outside.write_bytes(b"intact\n")
+        log = self.p / ".agents" / "delegation.log"
+        try:
+            log.symlink_to(outside)
+        except (OSError, NotImplementedError):
+            self.skipTest("liens symboliques non créables ici")
+        return outside
+
+    def test_pretooluse_agent_symlinked_log_untouched(self):
+        outside = self._symlink_log()
+        r = self.agent_call({"subagent_type": "general-purpose", "description": "Find files", "prompt": "x"})
+        self.assertIn('"permissionDecision": "deny"', r.stdout)
+        self.assertEqual(outside.read_bytes(), b"intact\n")
+
+    def test_scaffold_refuses_symlinked_delegation_log(self):
+        outside = self._symlink_log()
+        r = self.scaffold("--update")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("refusée", r.stderr)
+        self.assertEqual(outside.read_bytes(), b"intact\n")
+
+    def test_pretooluse_agent_ignores_corrupt_graph(self):
+        g = self.p / ".agents" / "graph" / "graph.json"
+        g.parent.mkdir(parents=True, exist_ok=True)
+        g.write_bytes(b"{pas du json")
+        r = self.agent_call({"subagent_type": "general-purpose", "description": "Find files", "prompt": "x"})
+        self.assertIn('"permissionDecision": "deny"', r.stdout)
+        self.assertEqual(g.read_bytes(), b"{pas du json")
+        self.assertEqual([x.name for x in g.parent.glob("graph.json.bad-*")], [])
+
     def test_pretooluse_edit_unchanged(self):
         r = self.fire("claude", {"hook_event_name": "PreToolUse", "tool_name": "Write",
                                  "tool_input": {"file_path": str(self.p / "src" / "styles" / "tokens.css")}})

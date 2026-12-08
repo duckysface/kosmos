@@ -81,14 +81,21 @@ DELEG_LOG_MAX, DELEG_LOG_KEEP = 2000, 1000
 
 
 def _log_delegation(entry):
-    """Une ligne JSON par refus ou avertissement, sans texte de prompt ; au-delà de 2000 lignes, les 1000 dernières."""
-    path = ROOT / ".agents" / "delegation.log"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8") as f:
+    """Une ligne JSON par refus ou avertissement, sans texte de prompt ; au-delà de 2000 lignes, les 1000 dernières.
+    Rien n'est écrit si le journal ou `.agents/` est un lien (le dépôt peut le faire pointer hors du projet)."""
+    folder = ROOT / ".agents"
+    path = folder / "delegation.log"
+    if folder.is_symlink() or path.is_symlink():
+        return
+    folder.mkdir(parents=True, exist_ok=True)
+    flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+    with os.fdopen(os.open(path, flags, 0o644), "a", encoding="utf-8") as f:
         f.write(json.dumps(entry, ensure_ascii=False) + "\n")
     lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
     if len(lines) > DELEG_LOG_MAX:
-        path.write_text("\n".join(lines[-DELEG_LOG_KEEP:]) + "\n", encoding="utf-8")
+        tmp = folder / f".delegation.log.{os.getpid()}.tmp"
+        tmp.write_text("\n".join(lines[-DELEG_LOG_KEEP:]) + "\n", encoding="utf-8")
+        os.replace(tmp, path)
 
 
 def delegation_guard(ev, inp):
@@ -621,16 +628,16 @@ def hook(ev, agent):
     sid = ev.get("session_id", "unknown")
     cwd = ev.get("cwd") or ROOT
     tool, inp = ev.get("tool_name", ""), ev.get("tool_input", {}) or {}
-    g = load()
     log = {"t": now(), "agent": agent, "event": name, "session": sid}
 
-    if name == "PreToolUse":  # lecture seule : rien n'est écrit, pour rester rapide
+    if name == "PreToolUse":  # lecture seule pour le graphe : rien n'y est écrit, pour rester rapide
         if tool in EDIT_TOOLS:
-            emit(name, edit_context(g, edited_paths(tool, inp, cwd)))
+            emit(name, edit_context(load(), edited_paths(tool, inp, cwd)))
         elif tool in AGENT_TOOLS:
             delegation_guard(ev, inp)
         return
 
+    g = load()
     sess = node(g, f"session:{sid}", "session", agent=agent)
     if name == "SessionStart":
         emit(name, context_pack(g, sid))
