@@ -501,17 +501,23 @@ def claude_guard_problems():
     if settings.is_file():
         try:
             data = json.loads(settings.read_text(encoding="utf-8-sig"))
-            groups = data.get("hooks", {}).get("PreToolUse", [])
-            ok = any("Agent" in str(g.get("matcher", "")).split("|") for g in groups if isinstance(g, dict))
-        except (OSError, ValueError, AttributeError):
-            ok = True  # fichier illisible : signalé ailleurs, on ne devine pas
+            groups = data["hooks"]["PreToolUse"]
+            if not isinstance(groups, list):
+                raise TypeError
+            groups = [g for g in groups if isinstance(g, dict)]
+            if not groups:
+                raise TypeError
+            ok = any(str(g.get("matcher", "")) in ("", "*") or "Agent" in str(g.get("matcher", "")).split("|")
+                     for g in groups)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            ok = True  # forme inconnue ou illisible : on ne devine pas, pas d'alerte
         if not ok:
             out.append("garde-fou des délégations absent : le matcher PreToolUse de .claude/settings.json "
-                       "n'inclut pas « Agent » — lancer `kosmos init .` ou `kosmos memory refresh-hook .`")
+                       "n'inclut pas « Agent » — lancer `kosmos init . --update`")
     names = ("kosmos-chercheur", "kosmos-executant", "kosmos-relecteur", "kosmos-architecte")
     if not any((claude / "agents" / f"{n}.md").is_file() for n in names):
         out.append("agents kosmos-* absents de .claude/agents/ (chercheur, exécutant, relecteur, architecte) — "
-                   "lancer `kosmos init .` ou `kosmos memory refresh-hook .`")
+                   "lancer `kosmos init . --update`")
     return out
 
 

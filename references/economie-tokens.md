@@ -42,7 +42,7 @@ Chaque blocage ou avertissement est ajouté à `.agents/delegation.log` (ignoré
 ### Lever un blocage
 
 - Pas de modèle : passer `model:` dans l'appel, ou utiliser un agent `kosmos-*`.
-- Opus sur une recherche, ou Fable : l'utilisateur écrit « utilise opus » ou « utilise fable » dans sa demande. Valable pour ce message seulement.
+- Opus sur une recherche, ou Fable : l'utilisateur écrit « utilise opus » ou « utilise fable » dans sa demande (aussi « use … », « avec … », « with … » suivi du modèle ; liste complète dans `references/delegation.json`, clé `levee`). Valable pour ce message seulement.
 - Sinon : `"mode": "prevenir"` ou `"off"` dans `.agents/delegation.json`.
 
 ## Filet de sécurité
@@ -66,4 +66,8 @@ Les sous-agents lancés par Kosmos suivent la table : inventaire avec `Explore` 
 - Codex, Cursor, Gemini CLI et Copilot ne choisissent pas un modèle par sous-agent : rien n'y est bloqué, ils lisent seulement les consignes d'`AGENTS.md`.
 - Les agents intégrés `Explore` et `Plan` ont leur propre réglage : ils échappent au filet `CLAUDE_CODE_SUBAGENT_MODEL` et au garde-fou.
 - Un type d'agent inconnu (plugin) passe : dans le doute, on ne bloque pas.
-- Une session déjà ouverte garde les anciens réglages : en relancer une après `kosmos init .`.
+- Une session déjà ouverte garde les anciens réglages : en relancer une après la mise à jour.
+
+## Mettre à jour un projet déjà préparé
+
+Deux commandes, dans cet ordre : `kosmos init . --update` (matcher du garde-fou, quatre agents, filet, consignes), puis `kosmos memory refresh-hook .` (hook et `delegation.py` de cette version, verrouillés). La première ne remplace jamais un fichier de hook : sans la seconde, `security-kit verify` reste en ❌. `kosmos init . --update` seul suffit pour corriger les alertes du `doctor` sur le matcher ou les agents. Le projet passe en mode `bloquer`.

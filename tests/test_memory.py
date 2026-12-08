@@ -290,7 +290,7 @@ class MemoryTest(unittest.TestCase):
         out = self.cmd("doctor").stdout
         self.assertIn("Agent", out)
         self.assertIn("garde-fou", out)
-        self.assertIn("kosmos memory refresh-hook .", out)
+        self.assertIn("kosmos init . --update", out)
 
     def test_doctor_flags_missing_kosmos_agents(self):
         for f in (self.p / ".claude" / "agents").glob("kosmos-*.md"):
@@ -312,6 +312,71 @@ class MemoryTest(unittest.TestCase):
         out = run([other / ".agents" / "hooks" / "memory_hook.py", "doctor"], cwd=other).stdout
         self.assertNotIn("garde-fou", out)
         self.assertNotIn("agents kosmos-*", out)
+
+    def _guard_settings(self, mutate):
+        settings = self.p / ".claude" / "settings.json"
+        data = json.loads(settings.read_text(encoding="utf-8"))
+        mutate(data)
+        settings.write_text(json.dumps(data), encoding="utf-8")
+
+    def test_doctor_guard_check_never_crashes_nor_warns_when_unsure(self):
+        settings = self.p / ".claude" / "settings.json"
+        good = settings.read_text(encoding="utf-8")
+        settings.write_text("pas du json {", encoding="utf-8")
+        r = self.cmd("doctor")
+        self.assertNotIn("Traceback", r.stderr)
+        self.assertNotIn("garde-fou des délégations", r.stdout)
+        settings.write_text(good, encoding="utf-8")
+        for shape in (None, "texte", 3, {"a": 1}, [None, 4, "x"]):
+            self._guard_settings(lambda d: d.__setitem__("hooks", {"PreToolUse": shape}))
+            r = self.cmd("doctor")
+            self.assertNotIn("Traceback", r.stderr, shape)
+            self.assertNotIn("garde-fou des délégations", r.stdout, shape)
+        self._guard_settings(lambda d: d.__setitem__("hooks", None))
+        r = self.cmd("doctor")
+        self.assertNotIn("Traceback", r.stderr)
+        self.assertNotIn("garde-fou des délégations", r.stdout)
+
+    def test_doctor_star_or_empty_matcher_covers_agent(self):
+        for matcher in ("*", ""):
+            self._guard_settings(lambda d: d["hooks"].__setitem__(
+                "PreToolUse", [{"matcher": matcher, "hooks": []}]))
+            self.assertNotIn("garde-fou des délégations", self.cmd("doctor").stdout, repr(matcher))
+
+    def test_doctor_names_only_commands_that_fix(self):
+        self._guard_settings(lambda d: [g.__setitem__("matcher", "Write|Edit") for g in d["hooks"]["PreToolUse"]])
+        for f in (self.p / ".claude" / "agents").glob("kosmos-*.md"):
+            f.unlink()
+        out = self.cmd("doctor").stdout
+        self.assertNotIn("refresh-hook", out)
+        self.assertIn("kosmos init . --update", out)
+
+    def test_upgrade_from_previous_version_update_then_refresh_hook(self):
+        settings = self.p / ".claude" / "settings.json"
+        self._guard_settings(lambda d: [g.__setitem__("matcher", "Write|Edit|MultiEdit|NotebookEdit")
+                                        for g in d["hooks"]["PreToolUse"]])
+        for f in (self.p / ".claude" / "agents").glob("kosmos-*.md"):
+            f.unlink()
+        (self.p / ".agents" / "hooks" / "delegation.py").unlink()
+        old = subprocess.run(["git", "show", "3a5022f:templates/agents/hooks/memory_hook.py"], cwd=SKILL,
+                             capture_output=True)
+        if old.returncode != 0:
+            self.skipTest("historique git absent")
+        (self.hook).write_bytes(old.stdout)
+        r = self.scaffold("--update")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        r = run([SCAFFOLD, self.p, "--refresh-hook"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue((self.p / ".agents" / "hooks" / "delegation.py").is_file())
+        data = json.loads(settings.read_text(encoding="utf-8"))
+        self.assertTrue(any("Agent" in g.get("matcher", "").split("|") for g in data["hooks"]["PreToolUse"]))
+        for n in ("kosmos-chercheur", "kosmos-executant", "kosmos-relecteur", "kosmos-architecte"):
+            self.assertTrue((self.p / ".claude" / "agents" / f"{n}.md").is_file(), n)
+        self.assertIn("kosmos:tokens:start", (self.p / "AGENTS.md").read_text(encoding="utf-8"))
+        self.assertIn("kosmos:tokens:start", (self.p / "CLAUDE.md").read_text(encoding="utf-8"))
+        kit = run([SKILL / "scripts" / "security_kit.py", "verify", self.p])
+        self.assertNotRegex(kit.stdout + kit.stderr, r"(?m)^\s*❌|[1-9]\d* ❌")
+        self.assertNotIn("garde-fou", self.cmd("doctor").stdout)
 
     def test_doctor_ignores_prose_about_secrets(self):
         with (self.p / ".agents" / "memory" / "decisions.md").open("a", encoding="utf-8") as f:

@@ -260,7 +260,7 @@ One source of truth in `.agents/`, versioned with the project. Each agent reache
 
 ## Token economy
 
-Hitting your usage limit too fast usually comes from sub-agents running on a model that is too big, or on no chosen model at all. In every Claude Code project it prepares, Kosmos installs:
+Hitting your usage limit too fast usually comes from sub-agents running on a model that is too big, or on no chosen model at all. A sub-agent is an assistant that Claude launches for one part of the work; Haiku, Sonnet, Opus and Fable are Claude models, from the lightest to the most capable. In every Claude Code project it prepares, Kosmos installs:
 
 - **A guard before each delegation.** A hook on the `Agent` tool refuses a delegation with no model, Opus or Fable on a plain search, or Fable you did not ask for, and says which model to use. When in doubt, or on any error, it lets the call through.
 - **Four ready-made agents** in `.claude/agents/`: `kosmos-chercheur` (haiku, reads and searches), `kosmos-executant` (sonnet, applies a precise plan), `kosmos-relecteur` (opus, reviews), `kosmos-architecte` (opus, designs and plans).
@@ -268,7 +268,7 @@ Hitting your usage limit too fast usually comes from sub-agents running on a mod
 - **Short rules** in `AGENTS.md` and `CLAUDE.md` (orchestrate, delegate by default, read files in pieces, start fresh between unrelated tasks).
 - **A local report**: `kosmos tokens` reads your Claude Code sessions and lists where tokens go, each leak with its fix. Numbers only, nothing leaves your machine.
 
-Projects already prepared switch to the `bloquer` (block) mode when updated. To lift one block: pass `model:` in the call or use a `kosmos-*` agent; for Opus on a search or for Fable, write « utilise opus » / « utilise fable » (or "use opus" / "use fable") in your request, valid for that message only. To change the mode for good, set `"mode": "prevenir"` (warn only) or `"off"` in `.agents/delegation.json`. Codex, Cursor and Gemini CLI cannot pick a model per sub-agent: they only read the written rules. Details: [`references/economie-tokens.md`](references/economie-tokens.md).
+Projects already prepared switch to the `bloquer` (block) mode when updated. To lift one block: pass `model:` in the call or use a `kosmos-*` agent; for Opus on a search or for Fable, write « utilise opus » / « utilise fable » in your request (« use … », « avec … » and « with … » followed by the model also work; full list in `references/delegation.json`), valid for that message only. To change the mode for good, set `"mode": "prevenir"` (warn only) or `"off"` in `.agents/delegation.json`. To update a project prepared by the previous version: `kosmos init . --update`, then `kosmos memory refresh-hook .`. Codex, Cursor and Gemini CLI cannot pick a model per sub-agent: they only read the written rules. Details: [`references/economie-tokens.md`](references/economie-tokens.md).
 
 ## Cleanup tools: duplicates and AI traces
 
