@@ -49,6 +49,8 @@ HOOKS_LOCK_REL = ".agents/hooks.lock.json"
 HOOK_MARKS = ("memory_hook.py", "graph_hook.py")  # nos hooks (graph_hook.py : v1) ; les autres restent intacts
 AGENT_CHOICES = ("claude", "codex", "cursor", "gemini", "copilot")
 START, END = "<!-- design-to-dev:memoire:start -->", "<!-- design-to-dev:memoire:end -->"
+TOK_START, TOK_END = "<!-- kosmos:tokens:start -->", "<!-- kosmos:tokens:end -->"
+CLAUDE_AGENT_NAMES = ("kosmos-chercheur", "kosmos-executant", "kosmos-relecteur", "kosmos-architecte")
 LEGACY_MARK = "<!-- design-to-dev:memoire -->"
 GROUP_THRESHOLD = 5  # au-delà, les suppressions de même raison sont regroupées sur une ligne
 
@@ -522,8 +524,9 @@ def codex_entry(ev):
 
 # ---------------------------------------------------------------- fichiers d'instructions
 
-def upsert_block(path, body, header=""):
-    """Écrit `body` entre les marqueurs design-to-dev ; le reste du fichier n'est jamais touché."""
+def upsert_block(path, body, header="", start=START, end=END):
+    """Écrit `body` entre les marqueurs (design-to-dev par défaut) ; le reste du fichier n'est jamais touché."""
+    START, END = start, end
     block = f"{START}\n{body.strip()}\n{END}"
     if not path.exists():
         return write_changed(path, (header + "\n" if header else "") + block + "\n")
@@ -539,6 +542,15 @@ def upsert_block(path, body, header=""):
             notes.append(f"{path.name} : ancien bloc design-to-dev (v1, chemins .claude/memory) à retirer à la main")
         new = text.rstrip() + "\n\n" + block + "\n"
     return write_changed(path, new)
+
+
+def delegation_mode(project):
+    """Mode du garde-fou : celui de .agents/delegation.json s'il est valide, sinon « bloquer »."""
+    try:
+        mode = json.loads((project / ".agents" / "delegation.json").read_text(encoding="utf-8")).get("mode")
+    except (OSError, ValueError, AttributeError):
+        return "bloquer"
+    return mode if mode in ("bloquer", "prevenir", "off") else "bloquer"
 
 
 def agents_md(name, py):
@@ -583,6 +595,17 @@ CLAUDE_MD = """@AGENTS.md
 - `agents/` : sous-agents du projet ; `commands/` : commandes `/…` du projet.
 - `settings.json` : hooks et permissions ; ne jamais y désactiver un hook ni élargir une permission sans l'accord de l'utilisateur.
 - Vérifier le tout : `kosmos security-kit verify .` (empreintes, consignes cachées, hooks, permissions).
+"""
+
+TOKENS_MD = """## Économie de tokens
+- La session principale orchestre : elle planifie, découpe, délègue et vérifie ; pas de gros balayage ni de travail de volume elle-même.
+- Déléguer dès qu'une tâche lit plus de quelques fichiers ou produit beaucoup de sortie ; vérifier soi-même en deux ou trois appels.
+- Choisir l'agent par la table : recherche → `kosmos-chercheur` (Haiku), plan précis → `kosmos-executant` (Sonnet), relecture → `kosmos-relecteur` (Opus), conception → `kosmos-architecte` (Opus). Fable seulement sur demande.
+- Donner les fichiers par leur chemin, pas en copiant leur contenu dans le prompt ; demander une réponse courte.
+- Lire les fichiers par passages (`offset`/`limit`, ou recherche d'abord).
+- Repartir sur une session neuve entre deux tâches sans lien ; la mémoire `.agents/` porte la reprise.
+- Ne pas relancer toute une suite de tests pour confirmer ce qu'un sous-agent vient de rapporter.
+- Garde-fou : une délégation sans modèle ou au mauvais modèle est bloquée. Pour la lever, écrire « utilise fable » ou « utilise opus » dans la demande. Mode (`bloquer`, `prevenir`, `off`) : `.agents/delegation.json`.
 """
 
 GEMINI_MD = """@AGENTS.md
@@ -776,7 +799,8 @@ def main():
                                                "problemes.md", "PROTOCOLE.md", "GRAPHE.md", "archives/.gitkeep")]
     targets += [*HOOK_FILES, HOOKS_LOCK_REL, ".agents/design-to-dev.json", ".agents/graph/graph.json",
                 ".agents/graph/events.jsonl", ".agents/delegation.log", "AGENTS.md", ".gitignore"]
-    per_agent = {"claude": [".claude/settings.json", "CLAUDE.md"], "codex": [".codex/hooks.json"],
+    per_agent = {"claude": [".claude/settings.json", "CLAUDE.md",
+                            *(f".claude/agents/{n}.md" for n in CLAUDE_AGENT_NAMES)], "codex": [".codex/hooks.json"],
                  "gemini": ["GEMINI.md"], "cursor": [".cursor/rules/memoire-projet.mdc"],
                  "copilot": [".github/copilot-instructions.md"]}
     for agent in agents:
@@ -838,11 +862,16 @@ def main():
     # 3. branchements par agent
     blocks, hooks_done = [], []
     upsert_block(project / "AGENTS.md", agents_md(name, a.python), header=f"# {name}\n")
+    upsert_block(project / "AGENTS.md", TOKENS_MD, start=TOK_START, end=TOK_END)
     blocks.append("AGENTS.md")
     if "claude" in agents:
         merge_hooks(project / ".claude" / "settings.json", claude_settings, CLAUDE_HOOKS, claude_entry(a.python),
                     env=CLAUDE_ENV)
         upsert_block(project / "CLAUDE.md", CLAUDE_MD)
+        upsert_block(project / "CLAUDE.md", TOKENS_MD, start=TOK_START, end=TOK_END)
+        for agent_name in CLAUDE_AGENT_NAMES:
+            write_new(project / ".claude" / "agents" / f"{agent_name}.md",
+                      (TPL.parent / "claude-agents" / f"{agent_name}.md").read_text(encoding="utf-8"))
         blocks.append("CLAUDE.md")
         hooks_done.append("Claude Code (.claude/settings.json)")
         mirrored = mirror_skills(project)
@@ -897,6 +926,9 @@ def main():
         print("  Mémoire de préproduction rejouée : " + ", ".join(f"{k} +{v}" for k, v in imported.items()))
     for n in notes:
         print(f"  ⚠ {n}")
+    print(f"  Garde-fou des délégations : mode {delegation_mode(project)}. Pour lever un blocage le temps d'une "
+          "tâche : « utilise fable » ou « utilise opus » dans la demande ; pour changer de mode : "
+          "« mode » = « prevenir » ou « off » dans .agents/delegation.json.")
     if "codex" in agents:
         print("  Codex : les hooks de projet ne s'exécutent qu'une fois le dossier .codex/ approuvé "
               "(ouvrir `codex` dans le projet, accepter la confiance, puis valider les hooks avec /hooks).")

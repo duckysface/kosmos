@@ -294,5 +294,65 @@ class MemoryTest(unittest.TestCase):
         self.assertNotIn("SuperSecret123!", r.stdout)
 
 
+    # ---- sous-agents prêts et consignes d'économie
+
+    def _agent_models(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("deleg", self.p / ".agents" / "hooks" / "delegation.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod.agent_models(self.p, self.p / "nohome")
+
+    def test_agents_installed(self):
+        want = {"kosmos-chercheur": "haiku", "kosmos-executant": "sonnet",
+                "kosmos-relecteur": "opus", "kosmos-architecte": "opus"}
+        for name in want:
+            text = (self.p / ".claude" / "agents" / f"{name}.md").read_text(encoding="utf-8")
+            self.assertLessEqual(len(text.splitlines()), 30, name)
+            self.assertIn(f"model: {want[name]}", text)
+        self.assertEqual(self._agent_models(), want)
+        self.assertNotIn("tools:", (self.p / ".claude" / "agents" / "kosmos-executant.md").read_text(encoding="utf-8"))
+        self.assertIn("tools: Read, Grep, Glob\n",
+                      (self.p / ".claude" / "agents" / "kosmos-architecte.md").read_text(encoding="utf-8"))
+
+    def test_agents_not_overwritten(self):
+        f = self.p / ".claude" / "agents" / "kosmos-chercheur.md"
+        f.write_bytes(b"---\nname: kosmos-chercheur\nmodel: sonnet\n---\nperso\r\n")
+        before = f.read_bytes()
+        r = self.scaffold("--update")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(f.read_bytes(), before)
+
+    def test_agents_not_installed_without_claude(self):
+        other = Path(self._tmp.name) / "autre"
+        other.mkdir()
+        r = run([SCAFFOLD, other, "--name", "X", "--python", PY, "--agents", "codex"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertFalse((other / ".claude").exists())
+        self.assertIn("kosmos:tokens:start", (other / "AGENTS.md").read_text(encoding="utf-8"))
+        self.assertFalse((other / "CLAUDE.md").exists())
+
+    def test_tokens_block(self):
+        for rel in ("CLAUDE.md", "AGENTS.md"):
+            text = (self.p / rel).read_text(encoding="utf-8")
+            self.assertEqual(text.count("<!-- kosmos:tokens:start -->"), 1, rel)
+            body = text.split("<!-- kosmos:tokens:start -->")[1].split("<!-- kosmos:tokens:end -->")[0]
+            self.assertLessEqual(len(body.strip().splitlines()), 15, rel)
+            for word in ("kosmos-chercheur", "kosmos-executant", "kosmos-relecteur", "kosmos-architecte",
+                         ".agents/delegation.json", "utilise fable"):
+                self.assertIn(word, body, rel)
+        r = self.scaffold()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        for rel in ("CLAUDE.md", "AGENTS.md"):
+            self.assertEqual((self.p / rel).read_text(encoding="utf-8").count("kosmos:tokens:start"), 1, rel)
+        self.assertIn("Garde-fou des délégations : mode bloquer", r.stdout)
+
+    def test_scaffold_reports_configured_mode(self):
+        (self.p / ".agents" / "delegation.json").write_text('{"mode": "prevenir"}', encoding="utf-8")
+        r = self.scaffold()
+        self.assertIn("Garde-fou des délégations : mode prevenir", r.stdout)
+        self.assertNotIn("mode bloquer", r.stdout)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
