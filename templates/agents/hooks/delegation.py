@@ -50,8 +50,6 @@ DEFAULTS = {
         "lister",
         "resume",
         "resumer",
-        "verifie",
-        "verifier",
         "explore",
         "explorer",
         "inventaire",
@@ -82,22 +80,48 @@ DEFAULTS = {
         "write",
         "edit",
         "build",
-        "apply"
+        "apply",
+        "add",
+        "create",
+        "update",
+        "remove",
+        "delete",
+        "rename",
+        "debug",
+        "refactorise",
+        "migrate",
+        "test",
+        "run",
+        "mets a jour",
+        "redige",
+        "genere",
+        "supprime",
+        "remplace",
+        "renomme",
+        "debogue",
+        "teste",
+        "execute",
+        "lance",
+        "installe",
+        "implementation",
+        "correction",
+        "creation",
+        "modification"
     ],
     "mots_jugement": [
         "relis",
         "relire",
+        "relecture",
         "revue",
         "audite",
         "auditer",
         "juge",
         "juger",
-        "critique",
         "review",
         "audit",
-        "design",
-        "architecture",
-        "plan"
+        "conformite",
+        "verify",
+        "check"
     ],
     "levee": [
         "utilise fable",
@@ -108,6 +132,17 @@ DEFAULTS = {
         "use opus",
         "avec opus",
         "with opus"
+    ],
+    "mots_conception": [
+        "concois",
+        "concevoir",
+        "conception",
+        "architecture",
+        "architecte",
+        "planifie",
+        "planifier",
+        "design the",
+        "design an"
     ]
 }
 
@@ -116,7 +151,7 @@ MODES = ("bloquer", "prevenir", "off")
 BUILTIN = ("general-purpose", "Explore", "Plan", "fork")
 KINDS = ("recherche", "execution", "relecture", "conception")
 WORD_KEYS = ("chers", "sur_demande", "agents_lecture", "agents_modele_propre", "mots_recherche", "mots_action",
-             "mots_jugement", "levee")
+             "mots_jugement", "mots_conception", "levee")
 
 
 def _norm(text):
@@ -200,19 +235,24 @@ def agent_models(root, config_home):
     return found
 
 
+def _injected(text):
+    return text.lstrip().startswith(("<system-reminder>", "<command-"))
+
+
 def _user_text(entry):
-    if not isinstance(entry, dict):
+    if not isinstance(entry, dict) or entry.get("isMeta") or entry.get("isCompactSummary"):
         return None
     msg = entry.get("message")
     if entry.get("type") != "user" and not (isinstance(msg, dict) and msg.get("role") == "user"):
         return None
     content = msg.get("content") if isinstance(msg, dict) else entry.get("content")
     if isinstance(content, str):
-        return content
+        return None if _injected(content) else content
     if isinstance(content, list):
         if any(isinstance(b, dict) and b.get("type") == "tool_result" for b in content):
             return None
-        parts = [b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text"]
+        parts = [b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text"
+                 and isinstance(b.get("text"), str) and not _injected(b["text"])]
         return "\n".join(p for p in parts if isinstance(p, str)) if parts else None
     return None
 
@@ -246,11 +286,12 @@ def task_kind(subagent_type, description, prompt, cfg):
     if isinstance(subagent_type, str) and subagent_type in cfg.get("agents_lecture", ()):
         return "recherche"
     text = _norm(" ".join(s for s in (description, (prompt or "")[:600] if isinstance(prompt, str) else "") if isinstance(s, str)))
-    word = _has_word(text, cfg.get("mots_jugement", ()))
-    if word:
-        return "conception" if _norm(word) in ("design", "architecture", "plan") else "relecture"
     if _has_word(text, cfg.get("mots_action", ())):
         return "execution"
+    if _has_word(text, cfg.get("mots_jugement", ())):
+        return "relecture"
+    if _has_word(text, cfg.get("mots_conception", ())):
+        return "conception"
     if _has_word(text, cfg.get("mots_recherche", ())):
         return "recherche"
     return "execution"
@@ -282,7 +323,7 @@ def decide(tool_input, user_text, cfg, models):
         return None
     model = _norm(model) if isinstance(model, str) else ""
     desc, prompt = tool_input.get("description"), tool_input.get("prompt")
-    if stype in cfg.get("agents_modele_propre", ()):
+    if stype == "fork" or (not model and stype in cfg.get("agents_modele_propre", ())):
         return None
     if not model and models.get(stype) is not None:
         return None

@@ -102,6 +102,41 @@ class DecideTest(unittest.TestCase):
         self.assertEqual(delegation.task_kind("kosmos-chercheur", "Truc", "", CFG), "recherche")
         self.assertEqual(delegation.task_kind("general-purpose", "Truc", "", CFG), "execution")
 
+    def test_writing_tasks_are_execution_and_opus_allowed(self):
+        for desc in ("Add a search bar to the header", "Debug the search endpoint", "Mets à jour la liste des écrans",
+                     "Update the README list of commands", "Create the list component",
+                     "Rédige le résumé du projet", "Correction du bug de la recherche"):
+            with self.subTest(desc=desc):
+                self.assertEqual(delegation.task_kind("general-purpose", desc, "", CFG), "execution")
+                self.assertIsNone(decide(call(desc, "opus")))
+
+    def test_review_tasks_are_relecture_and_opus_allowed(self):
+        for desc, prompt in (("Relecture de la tâche 1", "Lis le diff, vérifie les tests"),
+                             ("Vérifie la conformité de la tâche 2", "...")):
+            with self.subTest(desc=desc):
+                self.assertEqual(delegation.task_kind("general-purpose", desc, prompt, CFG), "relecture")
+                self.assertIsNone(decide(call(desc, "opus", prompt=prompt)))
+
+    def test_bare_design_plan_critique_do_not_trigger(self):
+        for desc, kind in (("Implémente le design de l'écran", "execution"),
+                           ("Implement Task 3 from the plan", "execution"),
+                           ("Corrige le bug critique", "execution"),
+                           ("Find all design token files", "recherche"),
+                           ("Recherche les fichiers de design", "recherche"),
+                           ("Conçois l'architecture du module", "conception"),
+                           ("Design the API", "conception")):
+            with self.subTest(desc=desc):
+                self.assertEqual(delegation.task_kind("general-purpose", desc, "", CFG), kind)
+        self.assertEqual(decide(call("Find all design token files", "opus"))["action"], "deny")
+
+    def test_own_model_agents_judged_when_call_has_model(self):
+        self.assertEqual(decide(call("Find files", "opus", stype="Explore"))["action"], "deny")
+        self.assertEqual(decide(call("Find files", "fable", stype="Explore"))["action"], "deny")
+        self.assertEqual(decide(call("Implement X", "fable", stype="Plan"))["action"], "deny")
+        self.assertIsNone(decide(call("Find files", stype="Explore")))
+        self.assertIsNone(decide(call("Find files", stype="Plan")))
+        self.assertIsNone(decide(call("Implement X", "fable", stype="fork")))
+
     def test_warn_mode(self):
         cfg = dict(CFG, mode="prevenir")
         d = decide(call("Find config files"), cfg=cfg)
@@ -188,6 +223,23 @@ class TranscriptTest(unittest.TestCase):
         self.assertGreater(self.path.stat().st_size, 5 * 1024 * 1024)
         self.assertEqual(delegation.last_user_text(str(self.path)), "dernier message")
         self.assertEqual(delegation.last_user_text(str(self.path), max_bytes=1024), "dernier message")
+
+    def test_injected_text_is_not_user_text(self):
+        real = json.dumps({"type": "user", "message": {"role": "user", "content": "utilise Fable"}})
+        meta = json.dumps({"type": "user", "isMeta": True,
+                           "message": {"role": "user", "content": [{"type": "text", "text": "Skill: use fable"}]}})
+        summ = json.dumps({"type": "user", "isCompactSummary": True,
+                           "message": {"role": "user", "content": "résumé: use opus"}})
+        rem = self.user([{"type": "text", "text": "<system-reminder>use opus</system-reminder>"}])
+        cmd = self.user("<command-name>/x</command-name>")
+        self.path.write_text("\n".join([real, meta, summ, rem, cmd]) + "\n", encoding="utf-8")
+        text = delegation.last_user_text(str(self.path))
+        self.assertEqual(text, "utilise Fable")
+        self.assertIsNone(decide(call("Implémente", "fable"), text))
+        self.path.write_text("\n".join([self.user("fais ça"), meta]) + "\n", encoding="utf-8")
+        text = delegation.last_user_text(str(self.path))
+        self.assertEqual(text, "fais ça")
+        self.assertEqual(decide(call("Implémente", "fable"), text)["action"], "deny")
 
     def test_missing_file_empty(self):
         self.assertEqual(delegation.last_user_text(str(self.path)), "")
