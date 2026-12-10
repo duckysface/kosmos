@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [3.2.0] - 2026-12-10
+
 ### Added
 
 - **Token economy for Claude Code projects.** A guard on the `Agent` tool (PreToolUse) refuses a delegation with no model, Opus or Fable on a plain search, or Fable without an explicit request, with the reason and the advised model; any doubt or error lets the call through. Four ready-made agents in `.claude/agents/` (`kosmos-chercheur` haiku, `kosmos-executant` sonnet, `kosmos-relecteur` opus, `kosmos-architecte` opus; existing files are never overwritten). A safety net, `CLAUDE_CODE_SUBAGENT_MODEL=sonnet` in `.claude/settings.json` (an existing value is kept). Written rules in `AGENTS.md` and `CLAUDE.md` (`kosmos:tokens` block). Defaults in `references/delegation.json`, overridable in `.agents/delegation.json`; decisions logged in `.agents/delegation.log` (git-ignored).
@@ -552,7 +554,8 @@ every project Kosmos prepares, so these fixes protect generated projects too.
 - Project security kit: pinned, scanned third-party security skills in `.claude/skills`.
 - Dependency, runtime and API audit (`deps`, `--online`).
 
-[Unreleased]: https://github.com/duckysface/kosmos/compare/v3.1.1...HEAD
+[Unreleased]: https://github.com/duckysface/kosmos/compare/v3.2.0...HEAD
+[3.2.0]: https://github.com/duckysface/kosmos/compare/v3.1.1...v3.2.0
 [3.1.1]: https://github.com/duckysface/kosmos/compare/v3.1.0...v3.1.1
 [3.1.0]: https://github.com/duckysface/kosmos/compare/v3.0.0...v3.1.0
 [3.0.0]: https://github.com/duckysface/kosmos/compare/v2.7.0...v3.0.0
