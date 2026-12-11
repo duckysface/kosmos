@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **GitLab personal access tokens are now masked and detected** (`glpat-` followed by 20 or more characters, `gitlab` format in `patterns.py`).
+- **`memory_hook.py note <subject> <text>` now checks the subject too.** The subject becomes a node name in the graph and was written as is: a secret or an instruction for an agent placed there reached the graph. A subject that contains a secret, or looks like an instruction, is now refused and nothing is written.
+
 ## [3.2.1] - 2026-12-11
 
 ### Fixed
