@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [3.2.2] - 2026-12-11
+
 ### Fixed
 
 - **GitLab personal access tokens are now masked and detected** (`glpat-` followed by 20 or more characters, `gitlab` format in `patterns.py`).
@@ -565,7 +567,8 @@ every project Kosmos prepares, so these fixes protect generated projects too.
 - Project security kit: pinned, scanned third-party security skills in `.claude/skills`.
 - Dependency, runtime and API audit (`deps`, `--online`).
 
-[Unreleased]: https://github.com/duckysface/kosmos/compare/v3.2.1...HEAD
+[Unreleased]: https://github.com/duckysface/kosmos/compare/v3.2.2...HEAD
+[3.2.2]: https://github.com/duckysface/kosmos/compare/v3.2.1...v3.2.2
 [3.2.1]: https://github.com/duckysface/kosmos/compare/v3.2.0...v3.2.1
 [3.2.0]: https://github.com/duckysface/kosmos/compare/v3.1.1...v3.2.0
 [3.1.1]: https://github.com/duckysface/kosmos/compare/v3.1.0...v3.1.1
