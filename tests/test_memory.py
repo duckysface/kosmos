@@ -174,6 +174,10 @@ class MemoryTest(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.cmd("note", "cle", "api_key=ABCD1234SECRETVALUE99")
         self.assertNotIn("ABCD1234SECRETVALUE99", json.dumps(self.graph()))
+        # clé secrète « RW… » écrite seule, sans nom de clé (factice, assemblée à l'exécution)
+        cle_rw = "RW" + "RTY0Iy" + "Qm4Lk8Vb2Np7Rt" * 10
+        self.cmd("note", "cle-rw", "cle a garder " + cle_rw)
+        self.assertNotIn(cle_rw, json.dumps(self.graph()))
 
     def test_recall_finds_memory(self):
         decisions = self.p / ".agents" / "memory" / "decisions.md"

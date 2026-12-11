@@ -57,6 +57,7 @@ SAMPLES = {  # format → (fichier, contenu) ; un fichier par extension ajoutée
     "ghu": ("run.ps1", "$t = '" + "gh" + "u_" + A40[:36] + "'\n"),
     "rk_live": ("main.tf", 'stripe = "' + "rk" + "_live_" + A40[:24] + '"\n'),
     "age": ("conf.ini", "cle = " + "AGE-SECRET" + "-KEY-1" + "QWERTYUIOPASDFGHJKLZXCVBNM0123456789QWERTYUIOPASDFGHJK" + "\n"),
+    "minisign": ("cles.md", "cle de signature : " + "RW" + "RTY0Iy" + (A40 * 4)[:150] + "\n"),
     "openssh": ("app.cfg", "-----BEGIN " + "OPENSSH PRIVATE" + " KEY-----\n"),
     "encrypted": ("app.properties", "-----BEGIN " + "ENCRYPTED PRIVATE" + " KEY-----\n"),
     "jwt": ("main.go", 'var t = "' + "eyJ" + "hbGciOiJIUzI1NiJ9" + ".eyJ" + "zdWIiOiIxMjM0NTY3ODkwIn0" + ".dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U" + '"\n'),
@@ -500,6 +501,12 @@ class SecretsTest(Base):
         for _, text in SAMPLES.values():
             for token in re.findall(r"[A-Za-z0-9_\-]{24,}", text):
                 self.assertNotIn(token, r.stdout)
+
+    def test_minisign_public_key_is_not_a_secret(self):
+        root = self.tmp / "s"
+        write(root, "install.sh", "PUBKEY=" + "RW" + A40[:40] + "aB3dE5fG7hJ9kL" + "\n")
+        _, found = self.scan(root)
+        self.assertEqual(found, [])
 
     def test_files_without_extension_and_env_variants(self):
         root = self.tmp / "s"

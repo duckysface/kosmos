@@ -137,6 +137,8 @@ SECRET_FORMATS = (
     ("google", re.compile(r"\bAIza[0-9A-Za-z_-]{30,}")),
     ("jwt", re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")),
     ("age", re.compile(r"\bAGE-SECRET-KEY-1[0-9A-Z]{20,}")),
+    # clé secrète minisign : « RW » + base64 de 100 caractères ou plus (la clé publique, 56 caractères, reste lisible)
+    ("minisign", re.compile(r"(?<![A-Za-z0-9+/])RW[A-Za-z0-9+/]{100,}={0,2}")),
     ("private-key", re.compile(r"-----BEGIN [A-Z ]{0,20}PRIVATE KEY(?: BLOCK)?-----")),
     ("url-credentials", re.compile(r"\b[a-z][a-z0-9+.-]{1,20}://[^/\s:@'\"]+:(?P<v>[^@\s/'\"]{3,})@")),
 )
