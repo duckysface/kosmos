@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **Bare minisign secret keys are now masked and detected.** A minisign secret key written on its own (`RW` followed by 100 or more base64 characters, no `key =` name in front) was neither redacted from the agents' memory by the hook nor reported by the secret scan. It now is (`minisign` format in `patterns.py`). A minisign public key (56 characters) stays readable and is not reported. Projects get the new pattern with `kosmos init . --update`, or `kosmos memory refresh-hook .` if their hook was edited by hand.
+
 ## [3.2.0] - 2026-12-10
 
 ### Added
