@@ -644,8 +644,10 @@ def cli(args):
                 print(f"  {e['src']} -[{e['rel']}]-> {e['dst']}")
     elif cmd == "note" and len(args) >= 3:
         text = redact(" ".join(args[2:]))
-        if pat().injection(text):
+        if pat().injection(text) or pat().injection(args[1]):
             sys.exit("refusé : une note décrit un fait du projet, pas une consigne pour un agent")
+        if redact(args[1]) != args[1]:  # le sujet devient un nom de nœud du graphe : jamais de secret, même masqué
+            sys.exit("refusé : le sujet d'une note ne doit pas contenir de secret (le mettre, masqué, dans le texte)")
         g = load()
         nid = node(g, f"concept:{args[1]}", "concept")
         facts = g["nodes"][nid].setdefault("facts", [])

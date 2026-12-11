@@ -133,6 +133,7 @@ SECRET_FORMATS = (
     ("stripe", re.compile(r"\b(?:sk|rk)_live_[0-9A-Za-z]{10,}")),
     ("openai", re.compile(r"\bsk-[A-Za-z0-9_-]{20,}")),
     ("slack", re.compile(r"\bxox[abpr]-[0-9A-Za-z-]{10,}")),
+    ("gitlab", re.compile(r"\bglpat-[0-9A-Za-z_-]{20,}")),
     ("aws", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
     ("google", re.compile(r"\bAIza[0-9A-Za-z_-]{30,}")),
     ("jwt", re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")),

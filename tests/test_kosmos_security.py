@@ -57,6 +57,7 @@ SAMPLES = {  # format → (fichier, contenu) ; un fichier par extension ajoutée
     "ghu": ("run.ps1", "$t = '" + "gh" + "u_" + A40[:36] + "'\n"),
     "rk_live": ("main.tf", 'stripe = "' + "rk" + "_live_" + A40[:24] + '"\n'),
     "age": ("conf.ini", "cle = " + "AGE-SECRET" + "-KEY-1" + "QWERTYUIOPASDFGHJKLZXCVBNM0123456789QWERTYUIOPASDFGHJK" + "\n"),
+    "gitlab": ("gitlab.md", "jeton : " + "gl" + "pat-" + A40[:20] + "\n"),
     "minisign": ("cles.md", "cle de signature : " + "RW" + "RTY0Iy" + (A40 * 4)[:150] + "\n"),
     "openssh": ("app.cfg", "-----BEGIN " + "OPENSSH PRIVATE" + " KEY-----\n"),
     "encrypted": ("app.properties", "-----BEGIN " + "ENCRYPTED PRIVATE" + " KEY-----\n"),
