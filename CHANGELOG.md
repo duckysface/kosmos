@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [3.2.1] - 2026-12-11
+
 ### Fixed
 
 - **Bare minisign secret keys are now masked and detected.** A minisign secret key written on its own (`RW` followed by 100 or more base64 characters, no `key =` name in front) was neither redacted from the agents' memory by the hook nor reported by the secret scan. It now is (`minisign` format in `patterns.py`). A minisign public key (56 characters) stays readable and is not reported. Projects get the new pattern with `kosmos init . --update`, or `kosmos memory refresh-hook .` if their hook was edited by hand.
@@ -558,7 +560,8 @@ every project Kosmos prepares, so these fixes protect generated projects too.
 - Project security kit: pinned, scanned third-party security skills in `.claude/skills`.
 - Dependency, runtime and API audit (`deps`, `--online`).
 
-[Unreleased]: https://github.com/duckysface/kosmos/compare/v3.2.0...HEAD
+[Unreleased]: https://github.com/duckysface/kosmos/compare/v3.2.1...HEAD
+[3.2.1]: https://github.com/duckysface/kosmos/compare/v3.2.0...v3.2.1
 [3.2.0]: https://github.com/duckysface/kosmos/compare/v3.1.1...v3.2.0
 [3.1.1]: https://github.com/duckysface/kosmos/compare/v3.1.0...v3.1.1
 [3.1.0]: https://github.com/duckysface/kosmos/compare/v3.0.0...v3.1.0

@@ -1,6 +1,6 @@
 {
   "name": "kosmos-skill",
-  "version": "3.2.0",
+  "version": "3.2.1",
   "description": "Pre-production skill for Claude Code and Codex: turns any design export (Claude Design, Figma, v0, Lovable…) into a coding-ready project — clean structure, safe duplicate merging, AI trace removal with proof, a shared multi-agent memory from day one, and a design path to create, improve or repair the UI (tokens, WCAG contrast audit, QA out of 100).",
   "bin": {
     "kosmos": "bin/cli.js",
